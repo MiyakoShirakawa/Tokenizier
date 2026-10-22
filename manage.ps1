@@ -1,0 +1,455 @@
+[CmdletBinding()]
+param(
+    [ValidateSet('DryRun', 'Apply', 'Status', 'Revert')]
+    [string]$Action = 'DryRun',
+    [string]$IstaPath = 'E:\ISTA',
+    [string]$PackagePath = (Join-Path $PSScriptRoot 'dist')
+)
+
+Set-StrictMode -Version Latest
+
+function Get-BmaProperty {
+    param($Value, [string]$Name)
+    if ($null -eq $Value -or $null -eq $Value.PSObject.Properties[$Name]) {
+        throw "Missing manifest property: $Name"
+    }
+    return $Value.$Name
+}
+
+function Assert-BmaHash {
+    param($Value, [string]$Label)
+    if ($Value -isnot [string] -or $Value -cnotmatch '^[a-fA-F0-9]{64}$') {
+        throw "Invalid SHA-256: $Label"
+    }
+}
+
+function Assert-BmaVersionLabel {
+    param($Value)
+    if ($Value -isnot [string] -or [string]::IsNullOrWhiteSpace($Value) -or $Value.Length -gt 128 -or $Value -match '[\x00-\x1F]') {
+        throw 'Invalid version label in installation metadata.'
+    }
+}
+
+function Assert-BmaName {
+    param($Name)
+    if ($Name -isnot [string] -or [string]::IsNullOrWhiteSpace($Name) -or
+        $Name -match '[\x00-\x1F\\/:*?"<>|]' -or $Name -in @('.', '..') -or
+        $Name.TrimEnd(' ', '.') -cne $Name -or
+        $Name -match '^(CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])(?:\.|$)') {
+        throw "Manifest file names must be single file names: $Name"
+    }
+}
+
+function Resolve-BmaRoot {
+    param([string]$Path)
+    $resolved = (Resolve-Path -LiteralPath $Path -ErrorAction Stop).ProviderPath
+    $item = Get-Item -LiteralPath $resolved -Force -ErrorAction Stop
+    if (-not $item.PSIsContainer -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+        throw "Expected a directory without a reparse point: $Path"
+    }
+    $fullPath = [IO.Path]::GetFullPath($resolved)
+    if ($fullPath -eq [IO.Path]::GetPathRoot($fullPath)) { return $fullPath }
+    return $fullPath.TrimEnd([IO.Path]::DirectorySeparatorChar)
+}
+
+function Join-BmaPath {
+    param([string]$Root, [string]$Child)
+    $candidate = [IO.Path]::GetFullPath((Join-Path $Root $Child))
+    $prefix = $Root.TrimEnd([IO.Path]::DirectorySeparatorChar) + [IO.Path]::DirectorySeparatorChar
+    if (-not $candidate.StartsWith($prefix, [StringComparison]::OrdinalIgnoreCase)) {
+        throw "Path escapes its explicit root: $candidate"
+    }
+    $relative = $candidate.Substring($prefix.Length)
+    $cursor = $Root
+    foreach ($segment in $relative.Split([IO.Path]::DirectorySeparatorChar)) {
+        $cursor = Join-Path $cursor $segment
+        if (Test-Path -LiteralPath $cursor) {
+            $item = Get-Item -LiteralPath $cursor -Force -ErrorAction Stop
+            if ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) {
+                throw "Reparse points are not allowed in managed paths: $cursor"
+            }
+        }
+    }
+    return $candidate
+}
+
+function Get-BmaHash {
+    param([string]$Path)
+    if (-not (Test-Path -LiteralPath $Path -PathType Leaf)) { return $null }
+    return (Get-FileHash -LiteralPath $Path -Algorithm SHA256 -ErrorAction Stop).Hash.ToLowerInvariant()
+}
+
+function Assert-BmaFileHash {
+    param([string]$Path, [string]$Expected)
+    $actual = Get-BmaHash $Path
+    if ($actual -ne $Expected) { throw "File hash mismatch: $Path" }
+}
+
+function Assert-BmaFilesSchema {
+    param($Files, [bool]$Journal = $false)
+    $expected = @{
+        'RheingoldVehicleCommunication.dll' = 'replace'
+        'RheingoldProgramming.dll' = 'replace'
+        'RheingoldSessionController.dll' = 'replace'
+        'Bridge.IstaManualAuth.dll' = 'add'
+        'QRCoder.dll' = 'add'
+    }
+    $seen = @{}
+    if (@($Files).Count -ne $expected.Count) { throw 'The package must contain exactly the five approved files.' }
+    foreach ($file in @($Files)) {
+        $name = Get-BmaProperty $file 'name'
+        Assert-BmaName $name
+        if (-not $expected.ContainsKey($name) -or $seen.ContainsKey($name)) { throw "Unexpected or duplicate package file: $name" }
+        $seen[$name] = $true
+        $operation = Get-BmaProperty $file 'action'
+        if ($operation -cne $expected[$name]) { throw "Unexpected file action: $name" }
+        Assert-BmaHash (Get-BmaProperty $file 'sha256') $name
+        if ($operation -eq 'replace') {
+            Assert-BmaHash (Get-BmaProperty $file 'originalSha256') "$name original"
+            if ($file.originalSha256 -eq $file.sha256) { throw "Replacement equals the original file: $name" }
+        }
+        if ($Journal) {
+            $exists = Get-BmaProperty $file 'originalExists'
+            if ($exists -isnot [bool] -or $exists -ne ($operation -eq 'replace')) { throw "Invalid original-existence record: $name" }
+        }
+    }
+}
+
+function Assert-BmaRequirementsSchema {
+    param($Requirements, $Files)
+    $seen = @{}
+    foreach ($file in @($Files)) { $seen[$file.name] = $true }
+    foreach ($requirement in @($Requirements)) {
+        $name = Get-BmaProperty $requirement 'name'
+        Assert-BmaName $name
+        if ($seen.ContainsKey($name)) { throw "Duplicate dependency or payload name: $name" }
+        $seen[$name] = $true
+        Assert-BmaHash (Get-BmaProperty $requirement 'sha256') $name
+    }
+}
+
+function Read-BmaPackage {
+    param([string]$Root)
+    $manifestPath = Join-BmaPath $Root 'package.json'
+    $package = Get-Content -LiteralPath $manifestPath -Encoding UTF8 -Raw -ErrorAction Stop | ConvertFrom-Json -ErrorAction Stop
+    if ((Get-BmaProperty $package 'schemaVersion') -ne 1) { throw 'Unsupported package schema.' }
+    Assert-BmaVersionLabel (Get-BmaProperty $package 'targetVersion')
+    $files = @(Get-BmaProperty $package 'files')
+    $requirements = @(Get-BmaProperty $package 'requirements')
+    Assert-BmaFilesSchema $files
+    Assert-BmaRequirementsSchema $requirements $files
+    foreach ($file in $files) {
+        Assert-BmaFileHash (Join-BmaPath $Root $file.name) $file.sha256
+    }
+    return [pscustomobject]@{ Manifest = $package; Sha256 = (Get-BmaHash $manifestPath); Root = $Root }
+}
+
+function Read-BmaState {
+    param([string]$Root, [string]$BackupRoot)
+    $statePath = Join-BmaPath $BackupRoot 'state.json'
+    if (-not (Test-Path -LiteralPath $statePath)) { return $null }
+    $state = Get-Content -LiteralPath $statePath -Encoding UTF8 -Raw -ErrorAction Stop | ConvertFrom-Json -ErrorAction Stop
+    if ((Get-BmaProperty $state 'schemaVersion') -ne 1 -or
+        (Get-BmaProperty $state 'istaRoot') -ine $Root -or
+        (Get-BmaProperty $state 'sessionId') -cnotmatch '^[a-f0-9]{32}$' -or
+        (Get-BmaProperty $state 'status') -cnotin @('Prepared', 'Applying', 'Applied', 'Reverting', 'Reverted', 'RolledBack', 'RecoveryFailed')) {
+        throw 'Invalid or unsupported installation journal.'
+    }
+    Assert-BmaVersionLabel (Get-BmaProperty $state 'targetVersion')
+    Assert-BmaHash (Get-BmaProperty $state 'packageSha256') 'journal package'
+    Assert-BmaFilesSchema (Get-BmaProperty $state 'files') $true
+    Assert-BmaRequirementsSchema (Get-BmaProperty $state 'requirements') $state.files
+    [void](Join-BmaPath $BackupRoot $state.sessionId)
+    return $state
+}
+
+function Write-BmaJson {
+    param([string]$Root, [string]$Path, $Value)
+    [void](Join-BmaPath $Root $Path.Substring(($Root + [IO.Path]::DirectorySeparatorChar).Length))
+    $temporary = Join-BmaPath $Root ((Split-Path -Leaf $Path) + '.' + [guid]::NewGuid().ToString('N') + '.tmp')
+    $stream = $null
+    try {
+        $bytes = (New-Object Text.UTF8Encoding($false)).GetBytes(($Value | ConvertTo-Json -Depth 12))
+        $stream = New-Object IO.FileStream($temporary, [IO.FileMode]::CreateNew, [IO.FileAccess]::Write, [IO.FileShare]::None)
+        $stream.Write($bytes, 0, $bytes.Length)
+        $stream.Flush($true)
+        $stream.Dispose()
+        $stream = $null
+        if (Test-Path -LiteralPath $Path) { [IO.File]::Replace($temporary, $Path, [Management.Automation.Language.NullString]::Value) }
+        else { [IO.File]::Move($temporary, $Path) }
+    }
+    finally {
+        if ($null -ne $stream) { $stream.Dispose() }
+        if (Test-Path -LiteralPath $temporary) { Remove-Item -LiteralPath $temporary -ErrorAction Stop }
+    }
+}
+
+function Save-BmaState {
+    param([string]$BackupRoot, $State)
+    $State.updatedUtc = [DateTime]::UtcNow.ToString('o')
+    $sessionRoot = Join-BmaPath $BackupRoot $State.sessionId
+    Write-BmaJson $sessionRoot (Join-BmaPath $sessionRoot 'manifest.json') $State
+    Write-BmaJson $BackupRoot (Join-BmaPath $BackupRoot 'state.json') $State
+}
+
+function Assert-BmaInstallNotInUse {
+    $processes = @(Get-Process -ErrorAction Stop | Where-Object { $_.ProcessName -in @('ISTAGUI', 'IstaOperation', 'ISTAResizeHost', 'IstaServicesHost') })
+    foreach ($process in $processes) {
+        if ($process.ProcessName -ne 'IstaServicesHost') { throw "ISTA is active: $($process.ProcessName) (PID $($process.Id)). Close it before changing files." }
+        try {
+            $modules = @($process.Modules)
+            if ($modules.Count -eq 0) { throw 'The module list is empty.' }
+            foreach ($module in $modules) {
+                if ($module.ModuleName -in @('RheingoldVehicleCommunication.dll', 'RheingoldProgramming.dll', 'RheingoldSessionController.dll')) {
+                    throw "Target module is loaded: $($module.ModuleName)"
+                }
+            }
+        }
+        catch { throw "Cannot modify files while IstaServicesHost PID $($process.Id) is active: $($_.Exception.Message)" }
+    }
+}
+
+function Assert-BmaRequirements {
+    param([string]$Bin, $Requirements)
+    foreach ($requirement in @($Requirements)) {
+        Assert-BmaFileHash (Join-BmaPath $Bin $requirement.name) $requirement.sha256
+    }
+}
+
+function Get-BmaFileState {
+    param([string]$Bin, $File)
+    $path = Join-BmaPath $Bin $File.name
+    if (Test-Path -LiteralPath $path -PathType Container) { return 'Changed' }
+    $hash = Get-BmaHash $path
+    if ($null -eq $hash) {
+        if ($File.action -eq 'add') { return 'Original' }
+        return 'Missing'
+    }
+    if ($hash -eq $File.sha256) { return 'Applied' }
+    if ($File.action -eq 'replace' -and $hash -eq $File.originalSha256) { return 'Original' }
+    return 'Changed'
+}
+
+function Assert-BmaTargetState {
+    param([string]$Bin, $Files, [string[]]$Allowed)
+    foreach ($file in @($Files)) {
+        $current = Get-BmaFileState $Bin $file
+        if ($current -notin $Allowed) { throw "Target file has an unexpected state ($current): $($file.name). No files were overwritten." }
+    }
+}
+
+function Assert-BmaBackup {
+    param([string]$BackupRoot, $State)
+    $sessionRoot = Join-BmaPath $BackupRoot $State.sessionId
+    Assert-BmaFileHash (Join-BmaPath $sessionRoot 'payload\package.json') $State.packageSha256
+    foreach ($file in @($State.files)) {
+        Assert-BmaFileHash (Join-BmaPath $sessionRoot ('payload\' + $file.name)) $file.sha256
+        if ($file.action -eq 'replace') {
+            Assert-BmaFileHash (Join-BmaPath $sessionRoot ('originals\' + $file.name)) $file.originalSha256
+        }
+    }
+}
+
+function Copy-BmaTargetFile {
+    param([string]$Source, [string]$Target, [string]$Expected, [string]$Bin)
+    [void](Join-BmaPath $Bin (Split-Path -Leaf $Target))
+    Assert-BmaFileHash $Source $Expected
+    $temporary = Join-BmaPath $Bin ('.manualauth-' + [guid]::NewGuid().ToString('N') + '.tmp')
+    try {
+        [IO.File]::Copy($Source, $temporary, $false)
+        Assert-BmaFileHash $temporary $Expected
+        if (Test-Path -LiteralPath $Target) { [IO.File]::Replace($temporary, $Target, [Management.Automation.Language.NullString]::Value) }
+        else { [IO.File]::Move($temporary, $Target) }
+        Assert-BmaFileHash $Target $Expected
+    }
+    finally {
+        if (Test-Path -LiteralPath $temporary) { Remove-Item -LiteralPath $temporary -ErrorAction Stop }
+    }
+}
+
+function Set-BmaTargetState {
+    param([string]$Bin, [string]$BackupRoot, $State, [ValidateSet('Original', 'Applied')][string]$Desired)
+    Assert-BmaBackup $BackupRoot $State
+    Assert-BmaTargetState $Bin $State.files @('Original', 'Applied')
+    $sessionRoot = Join-BmaPath $BackupRoot $State.sessionId
+    foreach ($file in @($State.files)) {
+        if ((Get-BmaFileState $Bin $file) -eq $Desired) { continue }
+        $target = Join-BmaPath $Bin $file.name
+        if ($Desired -eq 'Applied') {
+            Copy-BmaTargetFile (Join-BmaPath $sessionRoot ('payload\' + $file.name)) $target $file.sha256 $Bin
+        }
+        elseif ($file.action -eq 'replace') {
+            Copy-BmaTargetFile (Join-BmaPath $sessionRoot ('originals\' + $file.name)) $target $file.originalSha256 $Bin
+        }
+        else {
+            Assert-BmaFileHash $target $file.sha256
+            Remove-Item -LiteralPath $target -ErrorAction Stop
+        }
+    }
+    Assert-BmaTargetState $Bin $State.files @($Desired)
+}
+
+function New-BmaBackup {
+    param([string]$Root, [string]$Bin, [string]$BackupRoot, $Package)
+    $sessionId = [guid]::NewGuid().ToString('N')
+    $sessionRoot = Join-BmaPath $BackupRoot $sessionId
+    if (-not (Test-Path -LiteralPath $BackupRoot)) { [void](New-Item -ItemType Directory -Path $BackupRoot -ErrorAction Stop) }
+    [void](New-Item -ItemType Directory -Path $sessionRoot -ErrorAction Stop)
+    $originalRoot = Join-BmaPath $sessionRoot 'originals'
+    $payloadRoot = Join-BmaPath $sessionRoot 'payload'
+    [void](New-Item -ItemType Directory -Path $originalRoot -ErrorAction Stop)
+    [void](New-Item -ItemType Directory -Path $payloadRoot -ErrorAction Stop)
+    [IO.File]::Copy((Join-BmaPath $Package.Root 'package.json'),(Join-BmaPath $payloadRoot 'package.json'),$false)
+    $records = @()
+    foreach ($file in @($Package.Manifest.files)) {
+        $record = [pscustomobject]@{
+            name = $file.name
+            action = $file.action
+            originalExists = ($file.action -eq 'replace')
+            originalSha256 = $null
+            sha256 = $file.sha256.ToLowerInvariant()
+        }
+        if ($file.action -eq 'replace') {
+            $record.originalSha256 = $file.originalSha256.ToLowerInvariant()
+            $source = Join-BmaPath $Bin $file.name
+            Assert-BmaFileHash $source $record.originalSha256
+            [IO.File]::Copy($source, (Join-BmaPath $originalRoot $file.name), $false)
+        }
+        $source = Join-BmaPath $Package.Root $file.name
+        Assert-BmaFileHash $source $record.sha256
+        [IO.File]::Copy($source, (Join-BmaPath $payloadRoot $file.name), $false)
+        $records += $record
+    }
+    $state = [pscustomobject]@{
+        schemaVersion = 1
+        targetVersion = $Package.Manifest.targetVersion
+        istaRoot = $Root
+        sessionId = $sessionId
+        packageSha256 = $Package.Sha256
+        status = 'Prepared'
+        createdUtc = [DateTime]::UtcNow.ToString('o')
+        updatedUtc = [DateTime]::UtcNow.ToString('o')
+        files = $records
+        requirements = @($Package.Manifest.requirements)
+        lastError = $null
+    }
+    Assert-BmaBackup $BackupRoot $state
+    Assert-BmaTargetState $Bin $state.files @('Original')
+    Save-BmaState $BackupRoot $state
+    return $state
+}
+
+function Get-BmaResult {
+    param([string]$Action, [string]$Status, [string]$Root, [string]$BackupRoot, $State, [string]$Bin)
+    $rows = @()
+    if ($null -ne $State) {
+        $rows = @($State.files | ForEach-Object { [pscustomobject]@{ Name = $_.name; State = (Get-BmaFileState $Bin $_) } })
+    }
+    return [pscustomobject]@{ Action = $Action; Status = $Status; IstaRoot = $Root; BackupRoot = $BackupRoot; Files = $rows }
+}
+
+function Invoke-IstaManualAuthManagement {
+    [CmdletBinding()]
+    param(
+        [ValidateSet('DryRun', 'Apply', 'Status', 'Revert')][string]$Action = 'DryRun',
+        [string]$IstaPath = 'E:\ISTA',
+        [string]$PackagePath = (Join-Path $PSScriptRoot 'dist')
+    )
+    $ErrorActionPreference = 'Stop'
+    $root = Resolve-BmaRoot $IstaPath
+    $bin = Join-BmaPath $root 'TesterGUI\bin\Release'
+    if (-not (Test-Path -LiteralPath $bin -PathType Container)) { throw "ISTA Release directory is missing: $bin" }
+    $backupRoot = Join-BmaPath $root '_manual-auth-backup'
+    $state = Read-BmaState $root $backupRoot
+    if ($Action -eq 'Status') {
+        if ($null -eq $state) { return Get-BmaResult $Action 'NotInstalled' $root $backupRoot $null $bin }
+        $expected = if ($state.status -eq 'Applied') { 'Applied' } else { 'Original' }
+        $drift = @($state.files | Where-Object { (Get-BmaFileState $bin $_) -ne $expected }).Count -gt 0
+        $status = $state.status
+        if ($drift) { $status += 'WithDrift' }
+        return Get-BmaResult $Action $status $root $backupRoot $state $bin
+    }
+    if ($Action -eq 'Revert') {
+        if ($null -eq $state) { return Get-BmaResult $Action 'NotInstalled' $root $backupRoot $null $bin }
+        if ($state.status -in @('Reverted', 'RolledBack')) {
+            Assert-BmaTargetState $bin $state.files @('Original')
+            return Get-BmaResult $Action 'AlreadyReverted' $root $backupRoot $state $bin
+        }
+        Assert-BmaBackup $backupRoot $state
+        $wasApplied = $state.status -eq 'Applied'
+        if ($wasApplied) { Assert-BmaTargetState $bin $state.files @('Applied') }
+        else { Assert-BmaTargetState $bin $state.files @('Original', 'Applied') }
+        Assert-BmaInstallNotInUse
+        $state.status = 'Reverting'
+        Save-BmaState $backupRoot $state
+        try {
+            Set-BmaTargetState $bin $backupRoot $state 'Original'
+            $state.status = 'Reverted'
+            $state.lastError = $null
+            Save-BmaState $backupRoot $state
+        }
+        catch {
+            $failure = $_.Exception.Message
+            try {
+                $restore = if ($wasApplied) { 'Applied' } else { 'Original' }
+                Set-BmaTargetState $bin $backupRoot $state $restore
+                $state.status = if ($wasApplied) { 'Applied' } else { 'RolledBack' }
+                $state.lastError = $failure
+                Save-BmaState $backupRoot $state
+            }
+            catch {
+                $state.status = 'RecoveryFailed'
+                $state.lastError = "$failure; recovery: $($_.Exception.Message)"
+                try { Save-BmaState $backupRoot $state } catch { }
+                throw "Revert and recovery failed. Retained backup: $backupRoot. $($state.lastError)"
+            }
+            throw "Revert failed; the complete prior state was restored. $failure"
+        }
+        return Get-BmaResult $Action 'Reverted' $root $backupRoot $state $bin
+    }
+    $package = Read-BmaPackage (Resolve-BmaRoot $PackagePath)
+    Assert-BmaRequirements $bin $package.Manifest.requirements
+    if ($null -ne $state -and $state.status -eq 'Applied') {
+        if ($state.packageSha256 -ne $package.Sha256) { throw 'A different package is installed. Revert it before applying this package.' }
+        Assert-BmaBackup $backupRoot $state
+        Assert-BmaTargetState $bin $state.files @('Applied')
+        return Get-BmaResult $Action 'AlreadyApplied' $root $backupRoot $state $bin
+    }
+    if ($null -ne $state -and $state.status -notin @('Reverted', 'RolledBack')) {
+        throw "An incomplete transaction is recorded ($($state.status)). Run Revert before applying a package."
+    }
+    Assert-BmaTargetState $bin $package.Manifest.files @('Original')
+    Assert-BmaInstallNotInUse
+    if ($Action -eq 'DryRun') { return Get-BmaResult $Action 'Ready' $root $backupRoot $null $bin }
+    $state = New-BmaBackup $root $bin $backupRoot $package
+    Assert-BmaRequirements $bin $package.Manifest.requirements
+    Assert-BmaInstallNotInUse
+    $state.status = 'Applying'
+    Save-BmaState $backupRoot $state
+    try {
+        Set-BmaTargetState $bin $backupRoot $state 'Applied'
+        $state.status = 'Applied'
+        Save-BmaState $backupRoot $state
+    }
+    catch {
+        $failure = $_.Exception.Message
+        try {
+            Set-BmaTargetState $bin $backupRoot $state 'Original'
+            $state.status = 'RolledBack'
+            $state.lastError = $failure
+            Save-BmaState $backupRoot $state
+        }
+        catch {
+            $state.status = 'RecoveryFailed'
+            $state.lastError = "$failure; recovery: $($_.Exception.Message)"
+            try { Save-BmaState $backupRoot $state } catch { }
+            throw "Apply and recovery failed. Retained backup: $backupRoot. $($state.lastError)"
+        }
+        throw "Apply failed; all original files were restored. $failure"
+    }
+    return Get-BmaResult $Action 'Applied' $root $backupRoot $state $bin
+}
+
+if ($MyInvocation.InvocationName -ne '.') {
+    Invoke-IstaManualAuthManagement -Action $Action -IstaPath $IstaPath -PackagePath $PackagePath
+}

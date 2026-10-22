@@ -1,0 +1,306 @@
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.Drawing;
+using System.IO;
+using System.Linq;
+using System.Reflection;
+using System.Runtime.InteropServices;
+using System.Text;
+using System.Threading;
+using System.Web.Script.Serialization;
+using System.Windows.Forms;
+using Bridge.SfaPatch;
+using Mono.Cecil;
+
+internal static class InstallerTests
+{
+    private static string stage,root;
+    private static int count;
+    private static void Check(bool value,string label)
+    {if(!value) throw new Exception(label);count++;Console.WriteLine("PASS "+label);}
+    private static string Hash(string path) {return PackageWorkspace.Hash(File.ReadAllBytes(path));}
+    private sealed class Payload {public string name {get;set;} public string action {get;set;} public string sha256 {get;set;} public string originalSha256 {get;set;}}
+    private sealed class Package {public Payload[] files {get;set;} public Payload[] requirements {get;set;}}
+    private static Package package;
+    private static readonly List<string> dependencies=new List<string>();
+    [DllImport("kernel32.dll",CharSet=CharSet.Unicode,SetLastError=true)]
+    private static extern bool CreateHardLink(string fileName,string existingName,IntPtr securityAttributes);
+    private static void PrepareDependencies()
+    {
+        string cache=Path.Combine(root,"dependencies");Directory.CreateDirectory(cache);
+        Queue<string> queue=new Queue<string>();HashSet<string> seen=new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach(Payload file in package.files.Where(f=>f.action=="replace")) queue.Enqueue(file.name);
+        foreach(Payload file in package.requirements) queue.Enqueue(file.name);
+        while(queue.Count>0) {
+            string name=queue.Dequeue();if(!seen.Add(name)) continue;
+            string source=Path.Combine(@"E:\ISTA\TesterGUI\bin\Release",name);
+            if(!File.Exists(source)) continue;
+            try {using(ModuleDefinition module=ModuleDefinition.ReadModule(source)) foreach(AssemblyNameReference reference in module.AssemblyReferences) queue.Enqueue(reference.Name+".dll");}
+            catch(BadImageFormatException) { }
+            if(package.files.Any(f=>f.name==name) || package.requirements.Any(f=>f.name==name)) continue;
+            string copy=Path.Combine(cache,name);File.Copy(source,copy);dependencies.Add(copy);
+        }
+    }
+    private static string Fixture()
+    {
+        string path=Path.Combine(root,"ISTA '中文 & $() [x] "+Guid.NewGuid().ToString("N"));
+        string bin=Path.Combine(path,@"TesterGUI\bin\Release");Directory.CreateDirectory(bin);
+        foreach(Payload file in package.files.Where(f=>f.action=="replace")) {
+            string original=file.name=="RheingoldSessionController.dll"?Path.Combine(stage,@"inputs\"+file.name):
+                Path.Combine(stage,@"inputs\originals\"+file.name);
+            File.Copy(original,Path.Combine(bin,file.name));
+        }
+        foreach(Payload file in package.requirements) File.Copy(Path.Combine(@"E:\ISTA\TesterGUI\bin\Release",file.name),Path.Combine(bin,file.name));
+        foreach(string dependency in dependencies) {
+            string destination=Path.Combine(bin,Path.GetFileName(dependency));
+            if(!CreateHardLink(destination,dependency,IntPtr.Zero)) File.Copy(dependency,destination);
+        }
+        File.WriteAllText(Path.Combine(bin,"ISTAGUI.exe.config"),"synthetic protected configuration");
+        File.WriteAllText(Path.Combine(path,"license-test.txt"),"synthetic protected file");
+        return path;
+    }
+    private static string Bin(string path,string name) {return Path.Combine(path,@"TesterGUI\bin\Release\"+name);}
+    private static string Snapshot(string path)
+    {
+        return String.Join("\n",Directory.GetFileSystemEntries(path,"*",SearchOption.AllDirectories).OrderBy(f=>f,StringComparer.Ordinal)
+            .Select(f=>f.Substring(path.Length)+(Directory.Exists(f)?"/":":"+Hash(f))).ToArray());
+    }
+    private static void State(string path,bool applied)
+    {
+        Package journal=new JavaScriptSerializer().Deserialize<Package>(File.ReadAllText(Path.Combine(path,@"_manual-auth-backup\state.json")));
+        foreach(Payload file in journal.files) {
+            string target=Bin(path,file.name);
+            Check(applied?Hash(target)==file.sha256:file.action=="add"?!File.Exists(target):Hash(target)==file.originalSha256,
+                (applied?"installed ":"restored ")+file.name);
+        }
+        Check(File.ReadAllText(Bin(path,"ISTAGUI.exe.config"))=="synthetic protected configuration" &&
+            File.ReadAllText(Path.Combine(path,"license-test.txt"))=="synthetic protected file","protected configuration and license fixture remain unchanged");
+    }
+    private static OperationResult Run(string path,string action)
+    {
+        string[] before=Directory.GetDirectories(Path.GetTempPath(),"SFA-Patch-*");
+        OperationResult result=new InstallerEngine(path).Execute(action);
+        Check(!Directory.GetDirectories(Path.GetTempPath(),"SFA-Patch-*").Except(before,StringComparer.OrdinalIgnoreCase).Any(),"temporary payload cleanup after "+action);
+        Console.WriteLine("RESULT "+action+" "+result.status+" "+result.ok+" "+result.message);
+        if(!result.ok && !String.IsNullOrEmpty(result.error)) Console.WriteLine("ERROR "+result.error);
+        return result;
+    }
+
+    private static void ClrProbe(string path,string label)
+    {
+        string bin=Path.GetDirectoryName(Bin(path,"Bridge.IstaManualAuth.dll"));
+        ProcessStartInfo start=new ProcessStartInfo {
+            FileName=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.System),@"WindowsPowerShell\v1.0\powershell.exe"),
+            Arguments="-NoLogo -NoProfile -NonInteractive -File \""+Path.Combine(stage,@"tests\Test-ClrLoad.ps1")+"\" -Bin \""+bin+
+                "\" -DependencyBin \""+bin+"\" -MethodManifest \""+Path.Combine(stage,@"evidence\patch-verification.json")+"\"",
+            UseShellExecute=false,CreateNoWindow=true,RedirectStandardOutput=true,RedirectStandardError=true
+        };
+        start.EnvironmentVariables["PSModulePath"]=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.System),@"WindowsPowerShell\v1.0\Modules");
+        using(Process process=Process.Start(start)) {
+            string output=process.StandardOutput.ReadToEnd(),error=process.StandardError.ReadToEnd();process.WaitForExit();
+            if(process.ExitCode!=0) throw new Exception(label+": "+error+output);
+            Dictionary<string,object> result=new JavaScriptSerializer().Deserialize<Dictionary<string,object>>(output);
+            Check((bool)result["helperSignatureVerified"],label+" adapter strong-name signature is valid");
+            Check(((System.Collections.ICollection)result["integrationMethodsResolved"]).Count==11,label+" all native integration methods pass isolated CLR JIT preparation");
+        }
+    }
+
+    private static void EndToEnd()
+    {
+        string path=Fixture(),before=Snapshot(path);
+        OperationResult ready=Run(path,"Inspect");
+        Check(ready.ok && ready.status=="Ready" && ready.canInstall && !ready.canRestore,"read-only inspection accepts the exact supported original files");
+        Check(Snapshot(path)==before,"inspection performs no installation-directory writes");
+        OperationResult applied=Run(path,"Apply");
+        Check(applied.ok && applied.canRestore && !applied.canInstall,"single operation backs up and installs the embedded payload");State(path,true);
+        ClrProbe(path,"baseline generated package");
+        string appliedSnapshot=Snapshot(path);
+        Check(Run(path,"Apply").status=="AlreadyApplied" && Snapshot(path)==appliedSnapshot,"repeated installation makes no additional backup or target writes");
+        Check(Run(path,"Inspect").status=="AlreadyApplied","installed status is detected from the verified journal and payload");
+        OperationResult restored=Run(path,"Revert");
+        Check(restored.ok && restored.canInstall && !restored.canRestore,"restore makes the installation available for another install");State(path,false);
+        string reverted=Snapshot(path);
+        Check(Run(path,"Revert").status=="AlreadyReverted" && Snapshot(path)==reverted,"repeated restoration makes no target or backup changes");
+        Check(Directory.Exists(Path.Combine(path,"_manual-auth-backup")),"restoration retains the verified backup");
+    }
+
+    private static void Rejections()
+    {
+        foreach(string changed in new[] {"ISTAGUI.exe","RheingoldVehicleCommunication.dll","RheingoldProgramming.dll","Bridge.IstaManualAuth.dll"}) {
+            string path=Fixture();File.WriteAllText(Bin(path,changed),"unsupported content");string before=Snapshot(path);
+            OperationResult failed=Run(path,"Apply");
+            Check(!failed.ok && !failed.canInstall && Snapshot(path)==before,"file mismatch refuses before mutation: "+changed);
+            Check(!Directory.Exists(Path.Combine(path,"_manual-auth-backup")),"mismatch creates no installation backup");
+        }
+        string unsupported=Path.Combine(root,"not-an-installation");Directory.CreateDirectory(unsupported);
+        try {new InstallerEngine(unsupported);throw new Exception("missing root accepted");}
+        catch(InvalidDataException) {Check(true,"missing ISTA directory is rejected");}
+        try {new InstallerEngine(@"\\server\share\ISTA");throw new Exception("network root accepted");}
+        catch(InvalidDataException) {Check(true,"network path is rejected before filesystem probing");}
+        string drift=Fixture();Check(Run(drift,"Apply").ok,"prepare drift fixture");
+        File.WriteAllText(Bin(drift,"Bridge.IstaManualAuth.dll"),"later external change");string snapshot=Snapshot(drift);
+        Check(!Run(drift,"Revert").ok && Snapshot(drift)==snapshot,"restore refuses external changes before overwriting files");
+    }
+
+    private static void RewriteVehicle(string path,Action<ModuleDefinition> edit)
+    {
+        string file=Bin(path,"RheingoldVehicleCommunication.dll"),temporary=file+".test";
+        DefaultAssemblyResolver resolver=new DefaultAssemblyResolver();resolver.AddSearchDirectory(Path.GetDirectoryName(file));
+        resolver.AddSearchDirectory(System.Runtime.InteropServices.RuntimeEnvironment.GetRuntimeDirectory());
+        using(ModuleDefinition module=ModuleDefinition.ReadModule(file,new ReaderParameters {InMemory=true,AssemblyResolver=resolver})) {edit(module);module.Write(temporary);}
+        File.Delete(file);File.Move(temporary,file);
+    }
+
+    private static void VersionAndStructure()
+    {
+        string path=Fixture(),gui=Bin(path,"ISTAGUI.exe");
+        string oldVersion=FileVersionInfo.GetVersionInfo(gui).FileVersion,newVersion="9.99.99.99999";
+        byte[] bytes=File.ReadAllBytes(gui),oldText=Encoding.Unicode.GetBytes(oldVersion),newText=Encoding.Unicode.GetBytes(newVersion);
+        Check(oldText.Length==newText.Length,"synthetic version label has the original resource width");
+        for(int offset=0;offset<=bytes.Length-oldText.Length;offset++) {
+            bool matches=true;
+            for(int n=0;n<oldText.Length;n++) if(bytes[offset+n]!=oldText[n]) {matches=false;break;}
+            if(!matches) continue;
+            Buffer.BlockCopy(newText,0,bytes,offset,newText.Length);offset+=newText.Length-1;
+        }
+        File.WriteAllBytes(gui,bytes);
+        Check(FileVersionInfo.GetVersionInfo(gui).FileVersion==newVersion,"synthetic GUI version label differs from the verified baseline");
+        RewriteVehicle(path,delegate(ModuleDefinition module) {
+            TypeDefinition ecu=module.Types.Single(t=>t.FullName=="BMW.Rheingold.VehicleCommunication.ECUKom");
+            MethodDefinition extra=new MethodDefinition("FixtureMetadataShift",Mono.Cecil.MethodAttributes.Private|Mono.Cecil.MethodAttributes.Static,module.TypeSystem.Void);
+            extra.Body.Instructions.Add(Mono.Cecil.Cil.Instruction.Create(Mono.Cecil.Cil.OpCodes.Ret));ecu.Methods.Insert(0,extra);
+        });
+        Dictionary<string,string> originals=package.files.Where(f=>f.action=="replace").ToDictionary(f=>f.name,f=>Hash(Bin(path,f.name)));
+        Check(Run(path,"Inspect").ok,"different version label and shifted method tokens are accepted by structural matching");
+        Check(Run(path,"Apply").ok,"installer generates a package from the synthetic nonbaseline native files");
+        using(ModuleDefinition changed=ModuleDefinition.ReadModule(Bin(path,"RheingoldVehicleCommunication.dll")))
+            Check(changed.Types.Single(t=>t.FullName=="BMW.Rheingold.VehicleCommunication.ECUKom").Methods.Single(m=>m.Name=="FixtureMetadataShift").Body.Instructions.Single().OpCode==Mono.Cecil.Cil.OpCodes.Ret,
+                "unrelated native method introduced by the target build is preserved");
+        Check(Run(path,"Revert").ok && originals.All(f=>Hash(Bin(path,f.Key))==f.Value),"rollback restores the exact synthetic nonbaseline originals");
+        foreach(bool changedTransport in new[] {false,true}) {
+            string unsupported=Fixture();
+            RewriteVehicle(unsupported,delegate(ModuleDefinition module) {
+                MethodDefinition request=module.Types.Single(t=>t.FullName=="BMW.Rheingold.VehicleCommunication.ECUKom").Methods.Single(m=>m.Name=="RequestCertificate");
+                if(!changedTransport) request.Name="UnknownCertificateEntry";
+                else {
+                    var backend=request.Body.Instructions.Single(i=>i.Operand is MethodReference && ((MethodReference)i.Operand).Name=="SendDataToBackend");
+                    request.Body.GetILProcessor().InsertBefore(backend,Mono.Cecil.Cil.Instruction.Create(Mono.Cecil.Cil.OpCodes.Nop));
+                }
+            });
+            string before=Snapshot(unsupported);OperationResult failed=Run(unsupported,"Apply");
+            Check(!failed.ok && Snapshot(unsupported)==before && !Directory.Exists(Path.Combine(unsupported,"_manual-auth-backup")),
+                (changedTransport?"changed native transport block":"missing native integration signature")+" is refused before installation writes");
+        }
+        string recovery=Fixture();Check(Run(recovery,"Apply").ok,"prepare recovery independence fixture");
+        File.AppendAllText(Bin(recovery,"RheingoldCoreFramework.dll"),"synthetic external dependency change");
+        Check(Run(recovery,"Revert").ok,"rollback does not depend on regenerating a package or matching a dependency version");State(recovery,false);
+        string adapted=Fixture(),dependency=Bin(adapted,"RheingoldCoreFramework.dll"),rewritten=dependency+".test";
+        DefaultAssemblyResolver dependencyResolver=new DefaultAssemblyResolver();dependencyResolver.AddSearchDirectory(Path.GetDirectoryName(dependency));
+        dependencyResolver.AddSearchDirectory(System.Runtime.InteropServices.RuntimeEnvironment.GetRuntimeDirectory());
+        using(ModuleDefinition module=ModuleDefinition.ReadModule(dependency,new ReaderParameters {InMemory=true,AssemblyResolver=dependencyResolver})) {
+            module.Assembly.Name.Version=new Version(9,8,7,6);module.Write(rewritten);
+        }
+        File.Delete(dependency);File.Move(rewritten,dependency);
+        foreach(Payload file in package.files.Where(f=>f.action=="replace")) {
+            string native=Bin(adapted,file.name),temporary=native+".test";
+            using(ModuleDefinition module=ModuleDefinition.ReadModule(native,new ReaderParameters {InMemory=true,AssemblyResolver=dependencyResolver})) {
+                foreach(AssemblyNameReference reference in module.AssemblyReferences.Where(r=>r.Name=="RheingoldCoreFramework")) reference.Version=new Version(9,8,7,6);
+                module.Write(temporary);
+            }
+            File.Delete(native);File.Move(temporary,native);
+        }
+        Check(Run(adapted,"Apply").ok,"changed dependency version is adapted without changing trust settings");
+        using(ModuleDefinition helper=ModuleDefinition.ReadModule(Bin(adapted,"Bridge.IstaManualAuth.dll"))) {
+            Check(helper.AssemblyReferences.Single(r=>r.Name=="RheingoldCoreFramework").Version==new Version(9,8,7,6),"adapter binds the target dependency version");
+        }
+        ClrProbe(adapted,"dependency-adapted generated package");
+        Check(Run(adapted,"Revert").ok,"dependency-adapted package rolls back");
+    }
+
+    private static void TransactionFailures()
+    {
+        string path=Fixture();
+        using(FileStream locked=new FileStream(Bin(path,"RheingoldSessionController.dll"),FileMode.Open,FileAccess.Read,FileShare.Read)) {
+            OperationResult failed=Run(path,"Apply");
+            Check(!failed.ok && failed.error.Contains("all original files were restored"),"actual target-write failure reports successful automatic rollback");
+        }
+        State(path,false);
+        Check(!Directory.GetFiles(Path.Combine(path,@"TesterGUI\bin\Release"),".manualauth-*.tmp").Any(),"failed installation leaves no target staging files");
+        Check(Run(path,"Apply").ok,"installation after successful rollback works");State(path,true);
+        using(FileStream locked=new FileStream(Bin(path,"RheingoldProgramming.dll"),FileMode.Open,FileAccess.Read,FileShare.Read)) {
+            OperationResult failed=Run(path,"Revert");
+            Check(!failed.ok && failed.error.Contains("complete prior state was restored"),"actual restore-write failure restores the complete applied state");
+        }
+        State(path,true);Check(Run(path,"Revert").ok,"restore after releasing the file lock works");State(path,false);
+    }
+
+    private static void ResourcesAndIsolation()
+    {
+        string exe=Path.Combine(stage,@"release\SFA安全认证补丁.exe");
+        Assembly built=Assembly.LoadFile(exe);
+        Check(built.GetManifestResourceNames().Length==PayloadCatalog.Files.Length,"production exe embeds exactly the approved resource list");
+        foreach(EmbeddedFile file in PayloadCatalog.Files) {
+            using(Stream input=built.GetManifestResourceStream("SfaPayload."+file.Name))
+            using(MemoryStream copy=new MemoryStream()) {input.CopyTo(copy);Check(PackageWorkspace.Hash(copy.ToArray())==file.Hash,"production embedded hash: "+file.Name);}
+        }
+        Check(FileVersionInfo.GetVersionInfo(exe).ProductName=="SFA安全认证补丁","production executable product name matches the requested name");
+        Check(Encoding.UTF8.GetString(File.ReadAllBytes(exe)).Contains("requireAdministrator"),"production executable requests elevation through its embedded manifest");
+        using(PackageWorkspace workspace=new PackageWorkspace()) {
+            string file=Path.Combine(workspace.Root,"Runner.ps1");
+            try {File.AppendAllText(file,"changed");throw new Exception("mutable staged script accepted");}
+            catch(IOException) {Check(true,"staged script remains locked against replacement while the child runs");}
+        }
+        string path=Fixture(),lockName=@"Global\BridgeMobility.SfaPatch."+PackageWorkspace.Hash(Encoding.UTF8.GetBytes(path.ToUpperInvariant()));
+        using(Mutex gate=new Mutex(false,lockName)) {
+            gate.WaitOne();OperationResult blocked=null;
+            Thread competing=new Thread(delegate() {blocked=new InstallerEngine(path).Execute("Apply");});
+            competing.Start();competing.Join();gate.ReleaseMutex();
+            Check(blocked!=null && !blocked.ok && !Directory.Exists(Path.Combine(path,"_manual-auth-backup")),"another installer operation cannot write concurrently to the same root");
+        }
+    }
+
+    private static IEnumerable<Control> Controls(Control owner)
+    {foreach(Control control in owner.Controls) {yield return control;foreach(Control nested in Controls(control)) yield return nested;}}
+    private static void UserInterface()
+    {
+        string path=Fixture();InstallerWindow window=new InstallerWindow(path);Exception failure=null;int phase=0;
+        DateTime limit=DateTime.UtcNow.AddSeconds(45);
+        System.Windows.Forms.Timer timer=new System.Windows.Forms.Timer {Interval=100};
+        timer.Tick+=delegate {
+            try {
+                if(DateTime.UtcNow>limit) throw new Exception("UI workflow timed out");
+                if(window.Busy) return;
+                Check(window.LastResult!=null && window.LastResult.ok,"UI operation reaches a successful result at phase "+phase);
+                string caption=phase==0?"Ready":phase==1?"Applied":"Reverted";
+                using(Bitmap bitmap=new Bitmap(window.Width,window.Height)) {
+                    window.DrawToBitmap(bitmap,new Rectangle(0,0,window.Width,window.Height));bitmap.Save(Path.Combine(root,"installer-"+caption.ToLowerInvariant()+".png"));
+                }
+                Check(window.Text=="SFA安全认证补丁","installer window uses the requested title");
+                if(phase==0) {
+                    Check(window.LastResult.canInstall && !window.LastResult.canRestore,"UI enables installation only after inspection");
+                    window.Start("Apply");window.Close();
+                    Check(!window.IsDisposed && window.Busy && !Controls(window).OfType<Button>().Any(b=>b.Enabled),"in-flight transaction blocks window closure and repeat clicks");
+                }
+                else if(phase==1) {Check(window.LastResult.canRestore && !window.LastResult.canInstall,"installed UI offers restoration");window.Start("Revert");}
+                else {State(path,false);timer.Stop();window.Close();}
+                phase++;
+            } catch(Exception error) {failure=error;timer.Stop();if(!window.Busy) window.Close();}
+        };
+        window.Shown+=delegate {timer.Start();};Application.Run(window);timer.Dispose();
+        if(failure!=null) throw failure;
+        Check(phase==3,"GUI performs inspect install and restore as a complete workflow");
+    }
+
+    [STAThread]
+    private static int Main(string[] args)
+    {
+        try {
+            stage=Path.GetFullPath(args[0]);root=Path.GetFullPath(args[1]);Directory.CreateDirectory(root);
+            package=new JavaScriptSerializer().Deserialize<Package>(File.ReadAllText(Path.Combine(stage,@"dist\package.json")));
+            PrepareDependencies();EndToEnd();Rejections();TransactionFailures();VersionAndStructure();ResourcesAndIsolation();
+            Application.EnableVisualStyles();Application.SetCompatibleTextRenderingDefault(false);UserInterface();
+            Console.WriteLine("Passed "+count+" installer checks. Fixtures: "+root);return 0;
+        } catch(Exception error) {Console.Error.WriteLine(error);return 1;}
+    }
+}

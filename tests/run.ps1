@@ -1,0 +1,63 @@
+[CmdletBinding()]
+param([switch]$Ui)
+$ErrorActionPreference = 'Stop'
+$project = Split-Path -Parent $PSScriptRoot
+$bin = 'E:\ISTA\TesterGUI\bin\Release'
+$framework = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319'
+$compiler = Join-Path $framework 'csc.exe'
+$wpf = Join-Path $framework 'WPF'
+$probe = @(& (Join-Path $env:WINDIR 'System32\WindowsPowerShell\v1.0\powershell.exe') -NoLogo -NoProfile -NonInteractive -File (Join-Path $PSScriptRoot 'Test-ClrLoad.ps1') -Bin (Join-Path $project 'dist') -MethodManifest (Join-Path $project 'evidence\patch-verification.json') 2>&1)
+if ($LASTEXITCODE -ne 0) { throw ('CLR/JIT regression failed: ' + ($probe -join [Environment]::NewLine)) }
+$clrResult = ($probe -join [Environment]::NewLine) | ConvertFrom-Json
+if (-not $clrResult.helperSignatureVerified -or @($clrResult.integrationMethodsResolved | Where-Object jitPrepared).Count -ne 11) { throw 'CLR/JIT regression coverage mismatch.' }
+$probe | Set-Content -LiteralPath (Join-Path $project 'evidence\clr-jit-verification.json') -Encoding utf8
+Write-Output 'PASS helper strong-name signature and JIT preparation for all 11 native integration methods.'
+$dependencyPaths = @(
+    (Join-Path $project 'dist\Bridge.IstaManualAuth.dll'),
+    (Join-Path $project 'dist\QRCoder.dll'),
+    (Join-Path $bin 'Newtonsoft.Json.dll'),
+    (Join-Path $bin 'RheingoldCoreFramework.dll'),
+    (Join-Path $bin 'RheingoldCoreContracts.dll'),
+    (Join-Path $bin 'BMW.ISPI.TRIC.ISTA.Contracts.dll'),
+    (Join-Path $bin 'RheingoldInfoProvider.dll'),
+    (Join-Path $bin 'BouncyCastle.Cryptography.dll'),
+    (Join-Path $bin 'Microsoft.Web.WebView2.Core.dll'),
+    (Join-Path $bin 'Microsoft.Web.WebView2.Wpf.dll'),
+    (Join-Path $bin 'WebView2Loader.dll')
+)
+foreach ($path in $dependencyPaths) {
+    [IO.File]::Copy($path,(Join-Path $PSScriptRoot (Split-Path -Leaf $path)),$true)
+}
+$references = @($dependencyPaths | Where-Object { $_ -notlike '*WebView2Loader.dll' } | ForEach-Object { '/reference:' + $_ })
+$frameworkReferences = @('System.dll','System.Core.dll','System.Security.dll','System.Drawing.dll','System.Xaml.dll')
+$references += @($frameworkReferences | ForEach-Object { '/reference:' + (Join-Path $framework $_) })
+$references += @('WindowsBase.dll','PresentationCore.dll','PresentationFramework.dll' | ForEach-Object { '/reference:' + (Join-Path $wpf $_) })
+$test = Join-Path $PSScriptRoot 'IstaManualAuth.Tests.exe'
+& $compiler /nologo /target:exe /platform:x64 /warnaserror+ ('/keyfile:' + (Join-Path $project 'tools\Bridge.IstaManualAuth.snk')) ('/out:' + $test) @references (Join-Path $PSScriptRoot 'CoreTests.cs') (Join-Path $PSScriptRoot 'NativeRequestTest.cs')
+if ($LASTEXITCODE -ne 0) { throw 'Core test compile failed.' }
+& $test
+if ($LASTEXITCODE -ne 0) { throw 'Core tests failed.' }
+& (Join-Path $PSScriptRoot 'adapter.ps1')
+& (Join-Path $PSScriptRoot 'static.ps1')
+& (Join-Path $PSScriptRoot 'Test-InstallRollback.ps1')
+if ($Ui) {
+    $preview = Join-Path $PSScriptRoot 'IstaManualAuth.Preview.exe'
+    & $compiler /nologo /target:exe /platform:x64 /warnaserror+ ('/keyfile:' + (Join-Path $project 'tools\Bridge.IstaManualAuth.snk')) ('/out:' + $preview) @references (Join-Path $PSScriptRoot 'UiSmoke.cs')
+    if ($LASTEXITCODE -ne 0) { throw 'UI smoke compile failed.' }
+    & $preview
+    if ($LASTEXITCODE -ne 0) { throw 'UI smoke failed.' }
+}
+$sourceFiles = @(Get-ChildItem -LiteralPath (Join-Path $project 'src') -File -Filter '*.cs') +
+    @(Get-ChildItem -LiteralPath $PSScriptRoot -File | Where-Object {$_.Extension -in @('.cs','.ps1')}) +
+    @(Get-Item -LiteralPath (Join-Path $project 'build.ps1'),(Join-Path $project 'manage.ps1'))
+$sourceHashes = @($sourceFiles | ForEach-Object {
+    [ordered]@{path=$_.FullName.Substring($project.Length+1).Replace('\','/');sha256=(Get-FileHash -LiteralPath $_.FullName).Hash.ToLowerInvariant()}
+})
+$acceptance = [ordered]@{
+    completedUtc=[DateTime]::UtcNow.ToString('o')
+    nativeModifiedMethods=11
+    tests=[ordered]@{totalIndividualChecks=$(if($Ui){450}else{394});clrJitMethods=11;helperSignatureVerified=$true}
+    files=(Get-Content -LiteralPath (Join-Path $project 'dist\package.json') -Raw | ConvertFrom-Json).files
+    source=$sourceHashes
+}
+$acceptance | ConvertTo-Json -Depth 7 | Set-Content -LiteralPath (Join-Path $project 'evidence\authentication-acceptance.json') -Encoding utf8

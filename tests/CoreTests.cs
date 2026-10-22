@@ -1,0 +1,74 @@
+using System;
+using System.IO;
+using System.Security.Cryptography;
+using System.Text;
+using Bridge.IstaManualAuth;
+using Newtonsoft.Json.Linq;
+
+internal static class CoreTests
+{
+    private static int count;
+    private static void Check(bool value, string label)
+    {
+        if (!value) throw new Exception(label);
+        count++;
+        Console.WriteLine("PASS " + label);
+    }
+    private static void Throws<T>(Action action, string label) where T : Exception
+    {
+        try { action(); } catch (T) { Check(true, label); return; }
+        throw new Exception("Expected " + typeof(T).Name + ": " + label);
+    }
+    private static bool Equal(byte[] first, byte[] second)
+    {
+        return Convert.ToBase64String(first) == Convert.ToBase64String(second);
+    }
+    private static int Main(string[] args)
+    {
+        string root = Path.Combine(Path.GetTempPath(), "IstaManualAuthTests-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(root);
+        try {
+            count += NativeRequestTest.Run();
+            string json = "{\"VIN17\":\"TEST0000000000000\",\"request\":\"synthetic\"}\r\n";
+            byte[] body = Encoding.UTF8.GetBytes(json);
+            byte[] bytes = new byte[body.Length + 3];
+            bytes[0]=239; bytes[1]=187; bytes[2]=191; Buffer.BlockCopy(body,0,bytes,3,body.Length);
+            string nativeFile = Path.Combine(root,"native.json"); File.WriteAllBytes(nativeFile,bytes);
+            AuthRequest request = AuthRequest.FromTokenFile(nativeFile);
+            Check(request.Payload == json && request.Vin == "TEST0000000000000", "native JSON read without BOM in QR text");
+            string export = Path.Combine(root,"export.json"); CaptureStore.ExportRequest(request,export);
+            Check(Equal(bytes,File.ReadAllBytes(export)), "export preserves native bytes including BOM and CRLF");
+            CaptureStore store = new CaptureStore(Path.Combine(root,"sessions"));
+            string reply = "  示例 +/= \r\nline-2\n终行  ";
+            string session = store.Save(request,reply);
+            byte[] entropy;
+            using (SHA256 sha = SHA256.Create()) entropy=sha.ComputeHash(Encoding.UTF8.GetBytes("Bridge.IstaManualAuth.Reply.v3\n"+request.RequestId+"\n"+request.RequestSha256));
+            byte[] ciphertext = File.ReadAllBytes(Path.Combine(session,"reply.dpapi"));
+            byte[] clear = ProtectedData.Unprotect(ciphertext,entropy,DataProtectionScope.CurrentUser);
+            Check(Encoding.UTF8.GetString(clear)==reply,"manual reply retains whitespace, Unicode and line endings");
+            Array.Clear(clear,0,clear.Length);
+            Check(!Equal(ciphertext,Encoding.UTF8.GetBytes(reply)), "reply saved encrypted");
+            Check(Equal(bytes,File.ReadAllBytes(Path.Combine(session,"request.json"))),"session request retains native bytes");
+            JObject metadata=JObject.Parse(File.ReadAllText(Path.Combine(session,"session.json")));
+            Check((bool)metadata["authenticationCompleted"]==false && (string)metadata["replyProtection"]=="DPAPI.CurrentUser", "collected reply does not authorize operation");
+            byte[] wrong=(byte[])entropy.Clone(); wrong[0]^=1;
+            Throws<CryptographicException>(delegate { ProtectedData.Unprotect(ciphertext,wrong,DataProtectionScope.CurrentUser); },"reply bound to original request");
+            Throws<IOException>(delegate { store.Save(request,reply); },"duplicate session cannot overwrite saved reply");
+            Throws<InvalidOperationException>(delegate { store.Save(request," \r\n "); },"empty reply rejected");
+            Check(store.ReadReply(request,session)==reply,"DPAPI read preserves complete reply");
+            JObject changed=(JObject)metadata.DeepClone();changed["requestId"]=Guid.NewGuid().ToString("N");
+            File.WriteAllText(Path.Combine(session,"session.json"),changed.ToString());
+            Throws<InvalidOperationException>(delegate {store.ReadReply(request,session);},"metadata cannot select another request");
+            File.WriteAllText(Path.Combine(session,"session.json"),metadata.ToString());
+            request.PayloadBytes[0]^=1;
+            Throws<InvalidOperationException>(delegate {store.ReadReply(request,session);},"in-memory request mutation is rejected");
+            request.PayloadBytes[0]^=1;
+            Throws<InvalidOperationException>(delegate { AuthRequest.FromSec4Diag(new object()); },"unexpected request model rejected");
+            File.WriteAllText(nativeFile,"not-json");
+            Throws<Newtonsoft.Json.JsonReaderException>(delegate { AuthRequest.FromTokenFile(nativeFile); },"malformed token request rejected");
+            Check(EntryPoints.CaptureTokenFile("nonexistent","nonexistent",null,true)==null,"background token export skips popup and payload access");
+            Console.WriteLine("Passed " + count + " core checks. Synthetic sessions: " + root);
+            return 0;
+        } catch(Exception error) { Console.Error.WriteLine(error); return 1; }
+    }
+}
