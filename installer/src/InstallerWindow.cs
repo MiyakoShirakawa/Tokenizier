@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.ComponentModel;
 using System.Drawing;
 using System.IO;
@@ -15,7 +15,7 @@ namespace Bridge.SfaPatch
 {
     internal sealed class InstallerWindow : Form
     {
-        private readonly string root;
+        private readonly InstallerEngine engine;
         private readonly Button install,restore,close;
         private readonly Label status;
         internal bool Busy {get;private set;}
@@ -23,7 +23,7 @@ namespace Bridge.SfaPatch
 
         internal InstallerWindow(string root)
         {
-            this.root=root;Text="SFA安全认证补丁";StartPosition=FormStartPosition.CenterScreen;
+            engine=new InstallerEngine(root);Text="SFA安全认证补丁";StartPosition=FormStartPosition.CenterScreen;
             ClientSize=new Size(720,380);MinimumSize=new Size(680,400);Font=new Font("Microsoft YaHei UI",10);
             AutoScaleMode=AutoScaleMode.Dpi;BackColor=Color.FromArgb(243,245,247);ForeColor=Color.FromArgb(24,43,67);
             TableLayoutPanel layout=new TableLayoutPanel {Dock=DockStyle.Fill,ColumnCount=1,RowCount=3,Margin=Padding.Empty};
@@ -58,13 +58,19 @@ namespace Bridge.SfaPatch
             button.FlatAppearance.BorderColor=primary?button.BackColor:Color.FromArgb(219,225,232);return button;
         }
 
+        protected override void Dispose(bool disposing)
+        {
+            if(disposing && engine!=null) engine.Dispose();
+            base.Dispose(disposing);
+        }
+
         internal void Start(string action)
         {
             if(Busy) return;Busy=true;install.Enabled=restore.Enabled=close.Enabled=false;ControlBox=false;
             status.ForeColor=Color.FromArgb(88,106,126);
             status.Text=action=="Apply"?"正在备份并安装…":action=="Revert"?"正在恢复原版…":"正在检查 ISTA…";
             BackgroundWorker worker=new BackgroundWorker();
-            worker.DoWork+=delegate(object sender,DoWorkEventArgs e) {e.Result=new InstallerEngine(root).Execute(action);};
+            worker.DoWork+=delegate(object sender,DoWorkEventArgs e) {e.Result=engine.Execute(action);};
             worker.RunWorkerCompleted+=delegate(object sender,RunWorkerCompletedEventArgs e) {
                 Busy=false;ControlBox=true;close.Enabled=true;
                 LastResult=e.Error==null?(OperationResult)e.Result:OperationResult.Failure(e.Error.Message);

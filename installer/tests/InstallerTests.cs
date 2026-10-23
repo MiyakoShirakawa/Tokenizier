@@ -80,7 +80,7 @@ internal static class InstallerTests
     private static OperationResult Run(string path,string action)
     {
         string[] before=Directory.GetDirectories(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows),"Temp"),"SFA-Patch-*");
-        OperationResult result=new InstallerEngine(path).Execute(action);
+        OperationResult result;using(InstallerEngine engine=new InstallerEngine(path)) result=engine.Execute(action);
         Check(!Directory.GetDirectories(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows),"Temp"),"SFA-Patch-*").Except(before,StringComparer.OrdinalIgnoreCase).Any(),"temporary payload cleanup after "+action);
         Console.WriteLine("RESULT "+action+" "+result.status+" "+result.ok+" "+result.message);
         if(!result.ok && !String.IsNullOrEmpty(result.error)) Console.WriteLine("ERROR "+result.error);
@@ -256,10 +256,19 @@ internal static class InstallerTests
             try {File.AppendAllText(file,"changed");throw new Exception("mutable staged script accepted");}
             catch(IOException) {Check(true,"staged script remains locked against replacement while the child runs");}
         }
+        string selection=Fixture();
+        using(InstallerEngine engine=new InstallerEngine(selection)) {
+            bool blocked=false;try {Directory.Move(selection,selection+"-swapped");} catch(IOException) {blocked=true;}
+            Check(blocked,"selected real ISTA directory cannot be rename-swapped before first action");
+            Check(engine.Execute("Inspect").ok,"retained selected directory supports normal inspection");
+            blocked=false;try {Directory.Move(selection,selection+"-swapped");} catch(IOException) {blocked=true;}
+            Check(blocked,"selected directory remains bound between GUI actions");
+        }
+        Directory.Move(selection,selection+"-closed");Check(Directory.Exists(selection+"-closed"),"closing installer releases selected tree identity");
         string path=Fixture(),lockName=@"Global\BridgeMobility.SfaPatch."+PackageWorkspace.Hash(Encoding.UTF8.GetBytes(path.ToUpperInvariant()));
         using(Mutex gate=new Mutex(false,lockName)) {
             gate.WaitOne();OperationResult blocked=null;
-            Thread competing=new Thread(delegate() {blocked=new InstallerEngine(path).Execute("Apply");});
+            Thread competing=new Thread(delegate() {using(InstallerEngine engine=new InstallerEngine(path)) blocked=engine.Execute("Apply");});
             competing.Start();competing.Join();gate.ReleaseMutex();
             Check(blocked!=null && !blocked.ok && !Directory.Exists(Path.Combine(path,"_manual-auth-backup")),"another installer operation cannot write concurrently to the same root");
         }

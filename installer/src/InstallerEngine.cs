@@ -103,9 +103,10 @@ namespace Bridge.SfaPatch
         }
     }
 
-    internal sealed class InstallerEngine
+    internal sealed class InstallerEngine : IDisposable
     {
         internal readonly string Root;
+        private readonly PathGuard selection=new PathGuard();
         internal InstallerEngine(string root)
         {
             if(String.IsNullOrWhiteSpace(root)) throw new InvalidDataException("请将程序放入 ISTA 根目录后重新运行。");
@@ -113,11 +114,13 @@ namespace Bridge.SfaPatch
             Root=full==Path.GetPathRoot(full)?full:full.TrimEnd(Path.DirectorySeparatorChar);
             if(Root.StartsWith(@"\\",StringComparison.Ordinal) || new DriveInfo(Path.GetPathRoot(Root)).DriveType==DriveType.Network)
                 throw new InvalidDataException("请使用本地磁盘上的 ISTA 目录。");
-            RejectLinks(Root);
-            string bin=Path.Combine(Root,@"TesterGUI\bin\Release");
-            RejectLinks(bin);
-            if(!Directory.Exists(bin) || !File.Exists(Path.Combine(bin,"ISTAGUI.exe")))
-                throw new InvalidDataException("请将程序放入 ISTA 根目录后重新运行。");
+            try {
+                string bin=Path.Combine(Root,@"TesterGUI\bin\Release");
+                selection.Pin(bin);
+                using(FileStream gui=selection.Read(Path.Combine(bin,"ISTAGUI.exe"))) { }
+            } catch(IOException error) {selection.Dispose();throw new InvalidDataException("请将程序放入 ISTA 根目录后重新运行。",error);}
+            catch {selection.Dispose();throw;}
+
         }
 
         internal static void RejectLinks(string path)
@@ -139,9 +142,8 @@ namespace Bridge.SfaPatch
                 try {acquired=gate.WaitOne(0);} catch(AbandonedMutexException) {acquired=true;}
                 if(!acquired) return OperationResult.Failure("另一项补丁操作正在进行，请稍后重试。");
                 try {
-                    using(PathGuard installation=new PathGuard())
+                    selection.Pin(Path.Combine(Root,@"TesterGUI\bin\Release"));
                     using(PackageWorkspace workspace=new PackageWorkspace()) {
-                        installation.Pin(Path.Combine(Root,@"TesterGUI\bin\Release"));
                         string script="$ProgressPreference='SilentlyContinue'\n$ErrorActionPreference='Stop'\n[Console]::OutputEncoding=New-Object Text.UTF8Encoding($false)\n"+
                             "$ctx=$env:SFA_PATCH_CONTEXT | ConvertFrom-Json\n"+
                             "Add-Type -Path (Join-Path $ctx.PackagePath 'PathGuard.cs')\n"+
@@ -179,6 +181,8 @@ namespace Bridge.SfaPatch
                 } finally {gate.ReleaseMutex();}
             }
         }
+
+        public void Dispose() {selection.Dispose();}
 
         private static string Pin(string name)
         {return Array.Find(PayloadCatalog.Files,f=>f.Name==name).Hash;}
