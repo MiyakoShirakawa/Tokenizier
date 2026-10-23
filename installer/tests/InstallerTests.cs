@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Drawing;
@@ -102,7 +102,7 @@ internal static class InstallerTests
             if(process.ExitCode!=0) throw new Exception(label+": "+error+output);
             Dictionary<string,object> result=new JavaScriptSerializer().Deserialize<Dictionary<string,object>>(output);
             Check((bool)result["helperSignatureVerified"],label+" adapter strong-name signature is valid");
-            Check(((System.Collections.ICollection)result["integrationMethodsResolved"]).Count==11,label+" all native integration methods pass isolated CLR JIT preparation");
+            Check(((System.Collections.ICollection)result["integrationMethodsResolved"]).Count==16,label+" all native integration methods pass isolated CLR JIT preparation");
         }
     }
 

@@ -67,6 +67,23 @@ internal static class CoreTests
             File.WriteAllText(nativeFile,"not-json");
             Throws<Newtonsoft.Json.JsonReaderException>(delegate { AuthRequest.FromTokenFile(nativeFile); },"malformed token request rejected");
             Check(EntryPoints.CaptureTokenFile("nonexistent","nonexistent",null,true)==null,"background token export skips popup and payload access");
+            Throws<TimeoutException>(delegate { EntryPoints.Collect(request,store,delegate(string text) {return null;},
+                delegate(AuthRequest input,CaptureStore target,Func<string,PreparedReply> prepare) {return new CaptureOutcome {Action=CaptureAction.TimedOut};}); },
+                "expired reply reports timeout instead of user cancellation");
+            foreach (bool cancelled in new[] {false,true}) {
+                AuthRequest aborted = AuthRequest.Create("SecureToken",json,bytes,"TEST0000000000000","request.json");
+                string abortedDirectory = Path.Combine(root,"sessions",aborted.RequestId);
+                Action save = delegate {store.Save(aborted,reply,delegate {
+                    Check(File.Exists(Path.Combine(abortedDirectory,"request.json")) &&
+                        File.Exists(Path.Combine(abortedDirectory,"reply.dpapi")) && File.Exists(Path.Combine(abortedDirectory,"session.json")),
+                        "commit validation runs after all reply files are written; cancelled="+cancelled);
+                    if(cancelled) throw new OperationCanceledException();
+                    throw new TimeoutException();
+                });};
+                if(cancelled) Throws<OperationCanceledException>(save,"save preserves cancellation at commit");
+                else Throws<TimeoutException>(save,"save preserves timeout at commit");
+                Check(!Directory.Exists(abortedDirectory),"aborted commit removes its complete reply session; cancelled="+cancelled);
+            }
             Console.WriteLine("Passed " + count + " core checks. Synthetic sessions: " + root);
             return 0;
         } catch(Exception error) { Console.Error.WriteLine(error); return 1; }

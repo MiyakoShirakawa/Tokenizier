@@ -1,4 +1,4 @@
-[CmdletBinding()]
+﻿[CmdletBinding()]
 param([switch]$Ui)
 $ErrorActionPreference = 'Stop'
 $project = Split-Path -Parent $PSScriptRoot
@@ -9,9 +9,9 @@ $wpf = Join-Path $framework 'WPF'
 $probe = @(& (Join-Path $env:WINDIR 'System32\WindowsPowerShell\v1.0\powershell.exe') -NoLogo -NoProfile -NonInteractive -File (Join-Path $PSScriptRoot 'Test-ClrLoad.ps1') -Bin (Join-Path $project 'dist') -MethodManifest (Join-Path $project 'evidence\patch-verification.json') 2>&1)
 if ($LASTEXITCODE -ne 0) { throw ('CLR/JIT regression failed: ' + ($probe -join [Environment]::NewLine)) }
 $clrResult = ($probe -join [Environment]::NewLine) | ConvertFrom-Json
-if (-not $clrResult.helperSignatureVerified -or @($clrResult.integrationMethodsResolved | Where-Object jitPrepared).Count -ne 11) { throw 'CLR/JIT regression coverage mismatch.' }
+if (-not $clrResult.helperSignatureVerified -or @($clrResult.integrationMethodsResolved | Where-Object jitPrepared).Count -ne 16) { throw 'CLR/JIT regression coverage mismatch.' }
 $probe | Set-Content -LiteralPath (Join-Path $project 'evidence\clr-jit-verification.json') -Encoding utf8
-Write-Output 'PASS helper strong-name signature and JIT preparation for all 11 native integration methods.'
+Write-Output 'PASS helper strong-name signature and JIT preparation for all 16 native integration methods.'
 $dependencyPaths = @(
     (Join-Path $project 'dist\Bridge.IstaManualAuth.dll'),
     (Join-Path $project 'dist\QRCoder.dll'),
@@ -35,16 +35,21 @@ $references += @('WindowsBase.dll','PresentationCore.dll','PresentationFramework
 $test = Join-Path $PSScriptRoot 'IstaManualAuth.Tests.exe'
 & $compiler /nologo /target:exe /platform:x64 /warnaserror+ ('/keyfile:' + (Join-Path $project 'tools\Bridge.IstaManualAuth.snk')) ('/out:' + $test) @references (Join-Path $PSScriptRoot 'CoreTests.cs') (Join-Path $PSScriptRoot 'NativeRequestTest.cs')
 if ($LASTEXITCODE -ne 0) { throw 'Core test compile failed.' }
-& $test
+$coreOutput=@(& $test)
+$coreOutput | Write-Output
 if ($LASTEXITCODE -ne 0) { throw 'Core tests failed.' }
-& (Join-Path $PSScriptRoot 'adapter.ps1')
-& (Join-Path $PSScriptRoot 'static.ps1')
+$adapterOutput=@(& (Join-Path $PSScriptRoot 'adapter.ps1'))
+$adapterOutput | Write-Output
+$staticOutput=@(& (Join-Path $PSScriptRoot 'static.ps1'))
+$staticOutput | Write-Output
 & (Join-Path $PSScriptRoot 'Test-InstallRollback.ps1')
+$uiOutput=@()
 if ($Ui) {
     $preview = Join-Path $PSScriptRoot 'IstaManualAuth.Preview.exe'
-    & $compiler /nologo /target:exe /platform:x64 /warnaserror+ ('/keyfile:' + (Join-Path $project 'tools\Bridge.IstaManualAuth.snk')) ('/out:' + $preview) @references (Join-Path $PSScriptRoot 'UiSmoke.cs')
+    & $compiler /nologo /target:exe /platform:x64 /warnaserror+ ('/keyfile:' + (Join-Path $project 'tools\Bridge.IstaManualAuth.snk')) ('/out:' + $preview) @references (Join-Path $PSScriptRoot 'UiSmoke.cs') (Join-Path $PSScriptRoot 'SfaPackageTests.cs') (Join-Path $PSScriptRoot 'ProtectionReplyTests.cs')
     if ($LASTEXITCODE -ne 0) { throw 'UI smoke compile failed.' }
-    & $preview
+    $uiOutput=@(& $preview)
+    $uiOutput | Write-Output
     if ($LASTEXITCODE -ne 0) { throw 'UI smoke failed.' }
 }
 $sourceFiles = @(Get-ChildItem -LiteralPath (Join-Path $project 'src') -File -Filter '*.cs') +
@@ -55,8 +60,8 @@ $sourceHashes = @($sourceFiles | ForEach-Object {
 })
 $acceptance = [ordered]@{
     completedUtc=[DateTime]::UtcNow.ToString('o')
-    nativeModifiedMethods=11
-    tests=[ordered]@{totalIndividualChecks=$(if($Ui){450}else{394});clrJitMethods=11;helperSignatureVerified=$true}
+    nativeModifiedMethods=16
+    tests=[ordered]@{totalIndividualChecks=@(@($coreOutput)+@($adapterOutput)+@($staticOutput)+@($uiOutput) | Where-Object {$_ -cmatch "^PASS "}).Count;clrJitMethods=16;helperSignatureVerified=$true;uiVerified=[bool]$Ui}
     files=(Get-Content -LiteralPath (Join-Path $project 'dist\package.json') -Raw | ConvertFrom-Json).files
     source=$sourceHashes
 }

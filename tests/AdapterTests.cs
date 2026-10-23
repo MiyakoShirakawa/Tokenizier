@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Text;
 using System.IO;
 using System.Linq;
@@ -88,7 +88,7 @@ internal static class AdapterTests
         Reject(delegate {ReplyAdapter.ParseToken(request,detail.ToString());},"status details must belong to requested targets");
         string multi=TokenRequest.Replace("\"ECU-UID\":\"0x1234\"}","\"ECU-UID\":\"0x1234\"},{\"Feature\":\"0x2\",\"DiagnosisAddress\":\"0x13\"}");
         AuthRequest partial=AuthRequest.Create("SecureToken",multi,Encoding.UTF8.GetBytes(multi),Vin,"request.json");
-        Check(ReplyAdapter.ParseToken(partial,TokenReply).Length>0,"partial response is left for native status handling");
+        Reject(delegate {ReplyAdapter.ParseToken(partial,TokenReply);},"partial response cannot complete all requested targets");
         Reject(delegate {ReplyAdapter.ParseToken(request,"{\"VIN17\":\""+Vin+"\",\"MessageFormatVersion\":2,\"Status\":{\"Overall\":1,\"Detailed\":[]}}");},"status-only reply cannot manufacture a response");
         Reject(delegate {ReplyAdapter.ReadObject(TokenReply+" {}");},"trailing JSON is rejected");
     }
@@ -219,7 +219,7 @@ internal static class AdapterTests
     private static int Main()
     {
         string root=Path.Combine(Path.GetTempPath(),"IstaManualAdapter-"+Guid.NewGuid().ToString("N"));Directory.CreateDirectory(root);
-        try { NativeJson(); RejectionsAndToken(); TokenContracts(); CertificateExchange(root); Registry(root); ContextGetter(); count+=ReviewTests.Run(root); count+=ResultTests.Run(root); count+=Sec4DiagResultTests.Run(root); Console.WriteLine("Passed " + count + " adapter checks. Synthetic evidence: "+root); return 0; }
+        try { NativeJson(); RejectionsAndToken(); TokenContracts(); CertificateExchange(root); Registry(root); ContextGetter(); count+=ReviewTests.Run(root); count+=ResultTests.Run(root); count+=Sec4DiagResultTests.Run(root); count+=SfaPackageTests.Run(root); count+=ProtectionReplyTests.Run(root); count+=SfaPlanningTests.Run(); count+=ProtectionLifecycleTests.Run(root); Console.WriteLine("Passed " + count + " adapter checks. Synthetic evidence: "+root); return 0; }
         catch (Exception error) { Console.Error.WriteLine(error); return 1; }
     }
 }

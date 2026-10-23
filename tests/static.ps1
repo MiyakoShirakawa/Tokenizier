@@ -1,8 +1,19 @@
-$ErrorActionPreference = 'Stop'
+﻿$ErrorActionPreference = 'Stop'
 $projectPath = Split-Path -Parent $PSScriptRoot
 $compilerPath = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
 $toolPath = Join-Path $projectPath 'tools\PatchRoutesTests.exe'
-& $compilerPath /nologo /target:exe /platform:x64 /warnaserror+ ('/out:' + $toolPath) ('/reference:' + (Join-Path $projectPath 'tools\Mono.Cecil.dll')) (Join-Path $PSScriptRoot 'PatchRoutesTests.cs')
+& $compilerPath /nologo /target:exe /platform:x64 /warnaserror+ ('/out:' + $toolPath) ('/reference:' + (Join-Path $projectPath 'tools\Mono.Cecil.dll')) (Join-Path $PSScriptRoot 'PatchRoutesTests.cs') (Join-Path $PSScriptRoot 'ProtectionRouteTests.cs')
 if ($LASTEXITCODE -ne 0) { throw 'Static route test compilation failed.' }
-& $toolPath (Join-Path $projectPath 'dist') 'E:\ISTA\TesterGUI\bin\Release' (Join-Path $projectPath 'evidence\staged-methods.txt')
+$originalVehicle = Join-Path $projectPath 'inputs\originals\RheingoldVehicleCommunication.dll'
+$originalSession = Join-Path $projectPath 'inputs\RheingoldSessionController.dll'
+$originalProgramming = Join-Path $projectPath 'inputs\originals\RheingoldProgramming.dll'
+$manifest = Get-Content (Join-Path $projectPath 'dist\package.json') -Raw | ConvertFrom-Json
+foreach ($original in @($originalVehicle, $originalSession, $originalProgramming)) {
+    $name = Split-Path -Leaf $original
+    $entry = @($manifest.files | Where-Object { $_.name -eq $name })
+    if ($entry.Count -ne 1 -or (Get-FileHash -LiteralPath $original -Algorithm SHA256).Hash -ine $entry[0].originalSha256) {
+        throw "Static verification original hash mismatch: $name"
+    }
+}
+& $toolPath (Join-Path $projectPath 'dist') 'E:\ISTA\TesterGUI\bin\Release' (Join-Path $projectPath 'evidence\staged-methods.txt') $originalVehicle $originalSession $originalProgramming
 if ($LASTEXITCODE -ne 0) { throw 'Static route tests failed.' }

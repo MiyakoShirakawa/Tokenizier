@@ -1,4 +1,4 @@
-[CmdletBinding()]
+﻿[CmdletBinding()]
 param(
     [string]$OriginalBin = (Join-Path $PSScriptRoot 'inputs\originals'),
     [string]$DependencyBin = 'E:\ISTA\TesterGUI\bin\Release',
@@ -98,7 +98,7 @@ $friendSource = @('IstaManualAuth.Tests','IstaManualAuth.Preview') | ForEach-Obj
 }
 [IO.File]::WriteAllText($friends, ($friendSource -join [Environment]::NewLine), (New-Object Text.UTF8Encoding($false)))
 $helper = Join-Path $output 'Bridge.IstaManualAuth.dll'
-& $compiler /nologo /target:library /platform:x64 /optimize+ /warnaserror+ "/keyfile:$keyPath" "/out:$helper" @references $friends (Join-Path $source 'ManualAuth.cs') (Join-Path $source 'AuthWindow.cs') (Join-Path $source 'BrandHeader.cs') (Join-Path $source 'NativeResultPresenter.cs') (Join-Path $source 'ReplyAdapter.cs') (Join-Path $source 'TokenReplyRegistry.cs') (Join-Path $source 'Sec4DiagResultRegistry.cs')
+& $compiler /nologo /target:library /platform:x64 /optimize+ /warnaserror+ "/keyfile:$keyPath" "/out:$helper" @references $friends (Join-Path $source 'ManualAuth.cs') (Join-Path $source 'AuthWindow.cs') (Join-Path $source 'BrandHeader.cs') (Join-Path $source 'NativeResultPresenter.cs') (Join-Path $source 'ReplyAdapter.cs') (Join-Path $source 'TokenReplyRegistry.cs') (Join-Path $source 'Sec4DiagResultRegistry.cs') (Join-Path $source 'SfaPlanningGuard.cs')
 if ($LASTEXITCODE -ne 0) { throw 'Support assembly compilation failed.' }
 [IO.File]::Copy((Join-Path $tools 'QRCoder.dll'), (Join-Path $output 'QRCoder.dll'), $true)
 if ($HelperOnly) { return }

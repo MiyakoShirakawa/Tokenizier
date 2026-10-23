@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
@@ -180,6 +180,50 @@ internal static class PatchRoutesTests
             "outer observation cannot replace the original native return or swallow a native throw");
         Dump(dump,outer);
     }
+    private static void SfaTransport(ModuleDefinition module,StringBuilder dump)
+    {
+        var method=Types(module.Types).Single(t=>t.FullName=="BMW.Rheingold.Programming.Common.SfaService").Methods.Single(m=>m.Name=="TryRetrieveSecureTokensFromServer");
+        var body=method.Body.Instructions;
+        var receive=body.Single(i=>Hook(i,"ReceiveSfaReply"));
+        var signature=(MethodReference)receive.Operand;
+        Check(signature.ReturnType.FullName=="System.String" && signature.Parameters.Select(p=>p.ParameterType.FullName).SequenceEqual(new[] {"System.String","System.String","System.Object"}),"SFA manual transport accepts request path, original text and live session and returns only text");
+        Check(receive.Previous.OpCode==OpCodes.Ldfld && ((FieldReference)receive.Previous.Operand).Name=="session" &&
+            receive.Previous.Previous.OpCode==OpCodes.Ldarg_0 && receive.Previous.Previous.Previous.OpCode==OpCodes.Ldloc_1 &&
+            receive.Previous.Previous.Previous.Previous.OpCode==OpCodes.Ldarg && receive.Previous.Previous.Previous.Previous.Operand==method.Parameters[0],
+            "SFA manual transport receives the original request and owning session");
+        Check(body.Count(i=>Call(i,"ReadAllText"))==1 && body.Single(i=>Call(i,"ReadAllText")).Next.OpCode==OpCodes.Stloc_1 &&
+            body.Single(i=>Call(i,"ReadAllText")).Offset<receive.Offset,"SFA reads the request once before manual collection");
+        Check(!body.Any(i=>Call(i,"GetBackendServiceUrl") || Call(i,"PostJsonRequestToServer") || Call(i,"PromptUser")),"SFA manual transport removes backend lookup, HTTP and DNS-only prompt");
+        var save=body.Single(i=>Call(i,"TrySaveValidationJson"));
+        var reply=receive.Next.Operand as VariableDefinition;
+        Check(receive.Next.OpCode==OpCodes.Stloc && reply!=null && reply.VariableType.FullName=="System.String" &&
+            save.Previous.Previous.Previous.Previous.OpCode==OpCodes.Ldloc && save.Previous.Previous.Previous.Previous.Operand==reply,
+            "SFA delivers the collected text unchanged to native JSON saving");
+        Check(receive.Next.Next==body.Single(i=>Call(i,"get_SavingDefaultPath")) &&
+            body.Count(i=>Call(i,"GetConventionalName"))==1 && body.Count(i=>Call(i,"Combine"))==1,
+            "SFA resumes at native reply path generation");
+        Check(save.Next.OpCode==OpCodes.Ldloc_0 && save.Next.Next.OpCode==OpCodes.Newobj &&
+            ((MethodReference)save.Next.Next.Operand).DeclaringType.FullName==method.ReturnType.FullName,
+            "SFA returns the native save result with its original response path");
+        Check(!body.Any(i=>Call(i,"get_SuccessResult") || Call(i,"set_Result") ||
+            i.OpCode==OpCodes.Newobj && ((MethodReference)i.Operand).DeclaringType.FullName.Contains("ValueTuple")),
+            "SFA transport creates no synthetic success or transport tuple");
+        var handler=method.Body.ExceptionHandlers.Single();
+        Check(handler.HandlerType==ExceptionHandlerType.Catch && receive.Offset>=handler.TryStart.Offset && receive.Offset<handler.TryEnd.Offset &&
+            save.Offset>=handler.TryStart.Offset && save.Offset<handler.TryEnd.Offset,
+            "SFA cancellation, timeout and save exceptions remain inside the native catch");
+        var failure=Reach(method,i=>null,handler.HandlerStart);
+        Check(failure.Any(i=>Call(i,"GetBoolResultObjectAndLogException")) && !failure.Contains(save) && !failure.Contains(receive) &&
+            failure.Any(i=>i.OpCode==OpCodes.Ret),"SFA exceptional collection returns the native failure without saving or collecting again");
+        Check(!body.Any(i=>Call(i,"WriteSecureToken") || Call(i,"WriteSecureTokens") || Call(i,"FetchCalculationOfSecureTokensOffline") || Call(i,"TryGenerateTargetState")),
+            "SFA transport adds no token parsing, target-state generation or vehicle write");
+        var normal=Reach(method,i=>null);
+        Check(normal.Contains(save) && !normal.Any(i=>Call(i,"GetBoolResultObjectAndLogException")) &&
+            normal.Count(i=>i.OpCode==OpCodes.Ret)==1 && method.Parameters.Count==1 && !method.Parameters[0].ParameterType.IsByReference,
+            "SFA normal completion preserves one native result return and no out parameter");
+        Dump(dump,method);
+    }
+
     private static void Programming(ModuleDefinition module,StringBuilder dump)
     {
         var manager=Types(module.Types).Single(t=>t.FullName=="BMW.Rheingold.Programming.Controller.SecureECUMode.SecureECUModeManualManager");
@@ -285,10 +329,11 @@ internal static class PatchRoutesTests
             var resolver=new DefaultAssemblyResolver();resolver.AddSearchDirectory(args[0]);resolver.AddSearchDirectory(args[1]);
             var reader=new ReaderParameters {AssemblyResolver=resolver,InMemory=true};StringBuilder dump=new StringBuilder();
             using(var module=ModuleDefinition.ReadModule(Path.Combine(args[0],"RheingoldVehicleCommunication.dll"),reader))
-            using(var native=ModuleDefinition.ReadModule(Path.Combine(args[1],"RheingoldVehicleCommunication.dll"),reader)) {Certificate(module,dump);CertificateResultScopes(module,native,dump);}
-            using(var module=ModuleDefinition.ReadModule(Path.Combine(args[0],"RheingoldProgramming.dll"),reader)) Programming(module,dump);
+            using(var native=ModuleDefinition.ReadModule(args[3],reader)) {Certificate(module,dump);CertificateResultScopes(module,native,dump);}
+            using(var module=ModuleDefinition.ReadModule(Path.Combine(args[0],"RheingoldProgramming.dll"),reader))
+            using(var native=ModuleDefinition.ReadModule(args[5],reader)) {Programming(module,dump);SfaTransport(module,dump);count+=ProtectionRouteTests.Run(module,native);}
             using(var module=ModuleDefinition.ReadModule(Path.Combine(args[0],"RheingoldSessionController.dll"),reader))
-            using(var native=ModuleDefinition.ReadModule(Path.Combine(args[1],"RheingoldSessionController.dll"),reader)) OuterCertificateScope(module,native,dump);
+            using(var native=ModuleDefinition.ReadModule(args[4],reader)) OuterCertificateScope(module,native,dump);
             File.WriteAllText(args[2],dump.ToString(),new UTF8Encoding(false));Console.WriteLine("Passed "+count+" static route checks; no native methods executed.");return 0;
         } catch(Exception error) {Console.Error.WriteLine(error);return 1;}
     }

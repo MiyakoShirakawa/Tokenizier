@@ -16,7 +16,7 @@ using Org.BouncyCastle.X509;
 
 namespace Bridge.IstaManualAuth
 {
-    internal enum CaptureAction { Cancelled, Saved }
+    internal enum CaptureAction { Cancelled, Saved, TimedOut }
 
     internal sealed class CaptureOutcome
     {
@@ -68,6 +68,21 @@ namespace Bridge.IstaManualAuth
 
         internal static AuthRequest FromTokenFile(string path, string nativeFileName = null)
         {
+            return FromFile(path,nativeFileName,"SecureToken");
+        }
+
+        internal static AuthRequest FromSfaFile(string path)
+        {
+            return FromFile(path,null,"SfaPackage");
+        }
+
+        internal static AuthRequest FromProtectionFile(string path,string nativeFileName=null)
+        {
+            return FromFile(path,nativeFileName,"ProgrammingProtection");
+        }
+
+        private static AuthRequest FromFile(string path,string nativeFileName,string kind)
+        {
             FileInfo file = new FileInfo(path);
             if (!file.Exists || file.Length == 0 || file.Length > 8 * 1024 * 1024)
                 throw new InvalidOperationException("无法读取认证请求。");
@@ -79,7 +94,7 @@ namespace Bridge.IstaManualAuth
                 text = reader.ReadToEnd();
             JObject model = JObject.Parse(text);
             string vin = (string)model["VIN17"] ?? (string)model["vin17"];
-            return Create("SecureToken", text, bytes, vin, nativeFileName??file.Name);
+            return Create(kind, text, bytes, vin, nativeFileName??file.Name);
         }
 
         internal static AuthRequest Create(string kind, string text, byte[] bytes, string vin, string fileName)
@@ -100,6 +115,11 @@ namespace Bridge.IstaManualAuth
         }
 
         internal string Save(AuthRequest request, string reply)
+        {
+            return Save(request, reply, null);
+        }
+
+        internal string Save(AuthRequest request, string reply, Action validateBeforeCommit)
         {
             if (request == null || String.IsNullOrWhiteSpace(reply) || reply.Length > 1024 * 1024)
                 throw new InvalidOperationException("请填写认证回复。");
@@ -132,6 +152,7 @@ namespace Bridge.IstaManualAuth
                     replyProtection = "DPAPI.CurrentUser", authenticationCompleted = false
                 }, Formatting.Indented);
                 WriteNew(Path.Combine(directory, "session.json"), new UTF8Encoding(false).GetBytes(metadata));
+                if (validateBeforeCommit != null) validateBeforeCommit();
                 return directory;
             }
             catch
@@ -252,10 +273,73 @@ namespace Bridge.IstaManualAuth
             if(isBackground) return null;
             CancellationToken cancellation=SessionCancellation(session);
             cancellation.ThrowIfCancellationRequested();
-            AuthRequest request=AuthRequest.FromTokenFile(path,nativeFileName);
+            AuthRequest request=ProtectionCaptureScope.IsCurrent(session) ? AuthRequest.FromProtectionFile(path,nativeFileName) : AuthRequest.FromTokenFile(path,nativeFileName);
             TokenReplyRegistry registry=tokenRegistry.Value;
             return ExchangeToken(request,session,delegate {return SessionVin(session);},cancellation,new CaptureStore(CaptureStore.DefaultRoot),registry,
                 delegate(AuthRequest value,CaptureStore store,Func<string,PreparedReply> prepare) {return Show(value,store,prepare,cancellation);});
+        }
+
+        public static string ReceiveSfaReply(string requestFilePath,string originalRequest,object session)
+        {
+            CancellationToken cancellation=SessionCancellation(session);
+            cancellation.ThrowIfCancellationRequested();
+            AuthRequest request=AuthRequest.FromSfaFile(requestFilePath);
+            if(!String.Equals(request.Payload,originalRequest,StringComparison.Ordinal))
+                throw new InvalidOperationException("认证请求已改变，请重新生成。");
+            return ExchangeSfa(request,requestFilePath,delegate {return SessionVin(session);},cancellation,
+                new CaptureStore(CaptureStore.DefaultRoot),
+                delegate(AuthRequest value,CaptureStore store,Func<string,PreparedReply> prepare) {return Show(value,store,prepare,cancellation);});
+        }
+
+        public static object BeginProtectionCapture(object session) {return ProtectionCaptureScope.Begin(session);}
+        public static void EndProtectionCapture(object scope) {ProtectionCaptureScope.End(scope);}
+
+        public static string ReceiveProtectionReply(string requestFilePath,object session)
+        {
+            CancellationToken cancellation=SessionCancellation(session);
+            cancellation.ThrowIfCancellationRequested();
+            AuthRequest request=AuthRequest.FromProtectionFile(requestFilePath);
+            return ExchangeProtection(request,requestFilePath,delegate {return SessionVin(session);},cancellation,
+                new CaptureStore(CaptureStore.DefaultRoot),
+                delegate(AuthRequest value,CaptureStore store,Func<string,PreparedReply> prepare) {return Show(value,store,prepare,cancellation);});
+        }
+
+        internal static string ExchangeProtection(AuthRequest request,string requestFilePath,Func<string> currentVin,CancellationToken cancellation,
+            CaptureStore store,CaptureHandler capture)
+        {
+            if(request==null || request.Kind!="ProgrammingProtection") throw new InvalidOperationException("无法匹配认证请求。");
+            return ExchangeFileReply(request,requestFilePath,currentVin,cancellation,store,capture,ReplyAdapter.ParseProtection);
+        }
+
+        internal static string ExchangeSfa(AuthRequest request,string requestFilePath,Func<string> currentVin,CancellationToken cancellation,
+            CaptureStore store,CaptureHandler capture)
+        {
+            return ExchangeFileReply(request,requestFilePath,currentVin,cancellation,store,capture,ReplyAdapter.ParseSfaPackage);
+        }
+
+        private static string ExchangeFileReply(AuthRequest request,string requestFilePath,Func<string> currentVin,CancellationToken cancellation,
+            CaptureStore store,CaptureHandler capture,Func<AuthRequest,string,byte[]> parse)
+        {
+            Action verify=delegate {
+                cancellation.ThrowIfCancellationRequested();
+                request.Verify();
+                if(!String.Equals(request.Vin,currentVin(),StringComparison.OrdinalIgnoreCase))
+                    throw new InvalidOperationException("请求与当前车辆不匹配。");
+                if(AuthRequest.Hash(File.ReadAllBytes(requestFilePath))!=request.RequestSha256)
+                    throw new InvalidOperationException("认证请求已改变，请重新生成。");
+            };
+            verify();
+            CaptureOutcome outcome=Collect(request,store,delegate(string text) {
+                verify();
+                return new PreparedReply {TokenBytes=parse(request,text)};
+            },capture);
+            try {
+                verify();
+                if(outcome.Reply==null || outcome.Reply.TokenBytes==null) throw new InvalidOperationException("回复内容不完整。");
+                // The native caller owns saving and consuming the original response.
+                return new UTF8Encoding(false,true).GetString(outcome.Reply.TokenBytes);
+            }
+            finally {if(outcome.Reply!=null && outcome.Reply.TokenBytes!=null) Array.Clear(outcome.Reply.TokenBytes,0,outcome.Reply.TokenBytes.Length);}
         }
 
         public static object BeginSec4DiagOuter(object owner,object outerDevice)
@@ -321,7 +405,7 @@ namespace Bridge.IstaManualAuth
                 CaptureOutcome outcome=Collect(request,store,delegate(string text) {
                     cancellation.ThrowIfCancellationRequested();
                     if(!String.Equals(currentVin(),request.Vin,StringComparison.OrdinalIgnoreCase)) throw new InvalidOperationException("请求与当前车辆不匹配。");
-                    return new PreparedReply {TokenBytes=ReplyAdapter.ParseToken(request,text)};
+                    return new PreparedReply {TokenBytes=request.Kind=="ProgrammingProtection" ? ReplyAdapter.ParseProtection(request,text) : ReplyAdapter.ParseToken(request,text)};
                 },capture);
                 try {
                     cancellation.ThrowIfCancellationRequested();
@@ -346,7 +430,8 @@ namespace Bridge.IstaManualAuth
         public static bool TryGetTokenReplyPath(object session,out string path)
         {
             path=null;
-            return tokenRegistry.IsValueCreated && tokenRegistry.Value.TryAcquire(session,delegate {return SessionVin(session);},out path,NativeTokenImportScope.Current(session));
+            NativeTokenImportScope scope=NativeTokenImportScope.Current(session) as NativeTokenImportScope;
+            return tokenRegistry.IsValueCreated && tokenRegistry.Value.TryAcquire(session,delegate {return SessionVin(session);},out path,scope,scope==null?"SecureToken":scope.Kind);
         }
 
         public static void BeginTokenReplyProcessing(object session,string path)
@@ -373,6 +458,31 @@ namespace Bridge.IstaManualAuth
         {
             return NativeTokenImportScope.Begin(session);
         }
+
+        public static object BeginProtectionImport(object session)
+        {
+            string requestId=tokenRegistry.IsValueCreated ? tokenRegistry.Value.GetPendingRequestId(session,"ProgrammingProtection") : null;
+            return NativeTokenImportScope.Begin(session,"ProgrammingProtection",requestId);
+        }
+
+        public static void EndProtectionImport(object session,object scope)
+        {
+            NativeTokenImportScope activeScope=scope as NativeTokenImportScope;
+            if(activeScope==null || activeScope.Kind!="ProgrammingProtection" || !Object.ReferenceEquals(activeScope.Owner,session) ||
+                !Object.ReferenceEquals(NativeTokenImportScope.Current(session),scope)) return;
+            try {
+                if(tokenRegistry.IsValueCreated) {
+                    tokenRegistry.Value.FinishNativeImport(session,scope);
+                    tokenRegistry.Value.FinishPendingCapture(session,activeScope.PendingRequestId,"ProgrammingProtection");
+                }
+            }
+            finally {NativeTokenImportScope.End(scope);}
+        }
+
+        public static object BeginSfaPlanning(object session) {return SfaPlanningGuard.Begin(session);}
+        public static void CheckSfaPlanningResult(object nativeResult,object scope) {SfaPlanningGuard.CheckResult(nativeResult,scope);}
+        public static void CompleteSfaPlanning(object scope) {SfaPlanningGuard.Complete(scope);}
+        public static void EndSfaPlanning(object scope) {SfaPlanningGuard.End(scope);}
 
         public static void EndNativeTokenImport(object scope)
         {
@@ -424,6 +534,7 @@ namespace Bridge.IstaManualAuth
                 throw new InvalidOperationException("请先完成当前认证操作。");
             try {
                 CaptureOutcome outcome=capture(request,store,prepare);
+                if(outcome!=null && outcome.Action==CaptureAction.TimedOut) throw new TimeoutException("等待认证回复超时。");
                 if(outcome==null || outcome.Action!=CaptureAction.Saved) throw new OperationCanceledException("认证已取消。");
                 return outcome;
             }
