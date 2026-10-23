@@ -431,7 +431,8 @@ namespace Bridge.IstaManualAuth
                 try {
                     cancellation.ThrowIfCancellationRequested();
                     if(!String.Equals(currentVin(),request.Vin,StringComparison.OrdinalIgnoreCase)) throw new InvalidOperationException("请求与当前车辆不匹配。");
-                    string directory=registry.Attach(session,outcome.SessionDirectory);completed=true;return directory;
+                    string directory=registry.Attach(session,outcome.SessionDirectory);
+                    cancellation.ThrowIfCancellationRequested();completed=true;return directory;
                 }
                 catch {store.Discard(request,outcome.SessionDirectory);throw;}
                 finally {if(outcome.Reply!=null && outcome.Reply.TokenBytes!=null) Array.Clear(outcome.Reply.TokenBytes,0,outcome.Reply.TokenBytes.Length);}

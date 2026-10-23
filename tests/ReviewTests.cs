@@ -84,6 +84,23 @@ internal static class ReviewTests
             Reject<OperationCanceledException>(delegate {registry.TryAcquire(owner,delegate {return Vin;},out path);},"cancelled saved response cannot become importable");
             Check(Directory.GetFiles(Path.Combine(root,"cancel-after-work"),"*_response.json",SearchOption.AllDirectories).Length==0,"cancelled collection never materializes plaintext");
         }
+        using(CancellationTokenSource cts=new CancellationTokenSource()) {
+            CaptureStore store=new CaptureStore(Path.Combine(root,"cancel-attached-sessions"));
+            using(TokenReplyRegistry registry=new TokenReplyRegistry(store,Path.Combine(root,"cancel-attached-work"))) {
+                object owner=new object();AuthRequest request=Token();registry.Reserve(owner,request,Vin,cts.Token);
+                string saved=store.Save(request,Reply);registry.Attach(owner,saved);cts.Cancel();
+                Check(SpinWait.SpinUntil(delegate {return registry.GetPendingRequestId(owner,"SecureToken")==null;},3000),"cancellation after attachment completes registry cleanup");
+                Check(!Directory.Exists(saved),"cancellation after attachment removes encrypted capture before export");
+            }
+        }
+        using(CancellationTokenSource cts=new CancellationTokenSource())
+        using(Fixture fixture=new Fixture(Path.Combine(root,"cancel-confirmed"),cts.Token)) {
+            cts.Cancel();
+            Check(SpinWait.SpinUntil(delegate {return fixture.Registry.GetPendingRequestId(fixture.Owner,"SecureToken")==null;},3000),"cancellation after confirmation completes registry cleanup");
+            string saved=Path.GetDirectoryName(fixture.Export);
+            Check(!File.Exists(Path.Combine(saved,"reply.dpapi")) && !File.Exists(Path.Combine(saved,"session.json")),"cancellation after confirmation removes encrypted reply and session metadata");
+            Check(File.Exists(Path.Combine(fixture.Export,"native.json")),"capture cleanup preserves native-owned request export");
+        }
         using(CancellationTokenSource cts=new CancellationTokenSource())
         using(Fixture fixture=new Fixture(Path.Combine(root,"review-cancel-selected"),cts.Token)) {
             object scope=new object();string path=fixture.Acquire(scope);cts.Cancel();

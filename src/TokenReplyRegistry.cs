@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
@@ -114,7 +114,9 @@ namespace Bridge.IstaManualAuth
                 if(item.Finished) throw new InvalidOperationException("请重新生成认证请求。");
                 store.ReadReply(item.Request,savedDirectory);
                 item.SavedDirectory=savedDirectory;
-                return OwnedFiles.EnsureDirectory(savedDirectory,Path.Combine(savedDirectory,"request-export"));
+                string directory=OwnedFiles.EnsureDirectory(savedDirectory,Path.Combine(savedDirectory,"request-export"));
+                item.Cancellation.ThrowIfCancellationRequested();
+                return directory;
             }
         }
 
@@ -159,6 +161,12 @@ namespace Bridge.IstaManualAuth
         {
             lock(gate) {
                 item.Ready=false;
+                if(item.SavedDirectory!=null) {
+                    try {store.Discard(item.Request,item.SavedDirectory);}
+                    catch(IOException) {CleanupFailures++;}
+                    catch(UnauthorizedAccessException) {CleanupFailures++;}
+                    catch(InvalidOperationException) {CleanupFailures++;}
+                }
                 if(!item.NativeResultPending) Finish(item);
                 foreach(Lease lease in leases.Values.Where(l=>l.Pending==item && !l.Parsing).ToArray()) Release(lease.Path);
             }

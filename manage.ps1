@@ -162,6 +162,7 @@ function Read-BmaState {
     $ownedGuard = $null
     if ($null -eq $bmaPathGuard) { $ownedGuard = New-Object Bridge.SfaPatch.PathGuard; $bmaPathGuard = $ownedGuard }
     try {
+    if (Test-Path -LiteralPath $BackupRoot) { $bmaPathGuard.VerifyPrivateTree($BackupRoot) }
     $statePath = Join-BmaPath $BackupRoot 'state.json'
     if (-not (Test-Path -LiteralPath $statePath)) { return $null }
     $state = $bmaPathGuard.ReadText($statePath) | ConvertFrom-Json -ErrorAction Stop
@@ -312,7 +313,8 @@ function New-BmaBackup {
     param([string]$Root, [string]$Bin, [string]$BackupRoot, $Package)
     $sessionId = [guid]::NewGuid().ToString('N')
     $sessionRoot = Join-BmaPath $BackupRoot $sessionId
-    if (-not (Test-Path -LiteralPath $BackupRoot)) { $bmaPathGuard.CreateDirectory($BackupRoot) }
+    if (-not (Test-Path -LiteralPath $BackupRoot)) { $bmaPathGuard.CreatePrivateTree($BackupRoot) }
+    $bmaPathGuard.VerifyPrivateTree($BackupRoot)
     if ($null -ne $bmaPathGuard) { $bmaPathGuard.Pin($BackupRoot) }
     $bmaPathGuard.CreateDirectory($sessionRoot)
     if ($null -ne $bmaPathGuard) { $bmaPathGuard.Pin($sessionRoot) }

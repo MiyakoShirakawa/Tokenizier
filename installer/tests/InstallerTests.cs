@@ -132,6 +132,11 @@ internal static class InstallerTests
 
     private static void Rejections()
     {
+        string unsafeRoot=Fixture();Directory.CreateDirectory(Path.Combine(unsafeRoot,"_manual-auth-backup"));
+        string unchanged=Snapshot(unsafeRoot);OperationResult unsafeResult=Run(unsafeRoot,"Apply");
+        Check(!unsafeResult.ok && unsafeResult.message=="备份目录权限异常，已停止操作。","installer rejects a precreated untrusted backup before applying");
+        Check(Snapshot(unsafeRoot)==unchanged,"rejected backup leaves the selected tree untouched");
+
         foreach(string changed in new[] {"ISTAGUI.exe","RheingoldVehicleCommunication.dll","RheingoldProgramming.dll","Bridge.IstaManualAuth.dll"}) {
             string path=Fixture();File.WriteAllText(Bin(path,changed),"unsupported content");string before=Snapshot(path);
             OperationResult failed=Run(path,"Apply");

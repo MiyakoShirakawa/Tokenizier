@@ -65,7 +65,7 @@ namespace Bridge.SfaPatch
         private static extern int NtCreateFile(out SafeFileHandle file,uint access,ref ObjectAttributes attributes,out IoStatus status,
             IntPtr allocation,uint fileAttributes,uint share,uint disposition,uint options,IntPtr ea,uint eaLength);
 
-        private SafeFileHandle Relative(string path,uint access,uint disposition,bool directory)
+        private SafeFileHandle Relative(string path,uint access,uint disposition,bool directory,IntPtr security=default(IntPtr))
         {
             string full=Path.GetFullPath(path),parent=Path.GetDirectoryName(full),leaf=Path.GetFileName(full);
             if(leaf.Length==0 || leaf.IndexOf(':')>=0) throw new IOException("Invalid managed filename.");
@@ -75,7 +75,7 @@ namespace Bridge.SfaPatch
             IntPtr text=Marshal.StringToHGlobalUni(leaf),name=Marshal.AllocHGlobal(Marshal.SizeOf(typeof(UnicodeString)));
             try {
                 Marshal.StructureToPtr(new UnicodeString {Length=(ushort)(leaf.Length*2),Maximum=(ushort)(leaf.Length*2+2),Buffer=text},name,false);
-                ObjectAttributes attributes=new ObjectAttributes {Length=Marshal.SizeOf(typeof(ObjectAttributes)),Root=root.DangerousGetHandle(),Name=name,Attributes=0x40};
+                ObjectAttributes attributes=new ObjectAttributes {Length=Marshal.SizeOf(typeof(ObjectAttributes)),Root=root.DangerousGetHandle(),Name=name,Attributes=0x40,Security=security};
                 SafeFileHandle file;IoStatus result;
                 int status=NtCreateFile(out file,access|0x100080,ref attributes,out result,IntPtr.Zero,0, directory?3u:1u,disposition,0x200020u|(directory?1u:0x40u),IntPtr.Zero,0);
                 if(status<0) {if(file!=null) file.Dispose();throw new IOException("Cannot open managed path: "+path,new Win32Exception((int)RtlNtStatusToDosError(status)));}
@@ -95,6 +95,53 @@ namespace Bridge.SfaPatch
             using(SafeFileHandle file=Relative(full,0x80000000,2,true)) { }
             Pin(full);
         }
+        public void CreatePrivateTree(string path)
+        {
+            IntPtr descriptor;uint size;
+            if(!ConvertStringSecurityDescriptorToSecurityDescriptor("O:BAG:BAD:P(A;OICI;FA;;;BA)(A;OICI;FA;;;SY)",1,out descriptor,out size)) throw new Win32Exception();
+            try {
+                using(SafeFileHandle file=Relative(path,0x80080000,2,true,descriptor)) {
+                    IntPtr label;uint labelSize;
+                    if(!ConvertStringSecurityDescriptorToSecurityDescriptor("S:(ML;OICI;NW;;;HI)",1,out label,out labelSize)) throw new Win32Exception();
+                    try {
+                        bool present,defaulted;IntPtr sacl;
+                        if(!GetSecurityDescriptorSacl(label,out present,out sacl,out defaulted) || !present) throw new Win32Exception();
+                        uint error=SetSecurityInfo(file,1,0x10,IntPtr.Zero,IntPtr.Zero,IntPtr.Zero,sacl);
+                        if(error!=0) throw new Win32Exception((int)error);
+                    } finally {LocalFree(label);}
+                    Pin(path);
+                }
+            } finally {LocalFree(descriptor);}
+            VerifyPrivateTree(path);
+        }
+
+        public void VerifyPrivateTree(string path)
+        {
+            Pin(path);
+            using(SafeFileHandle file=Relative(path,0x20000,1,true)) {
+                uint size;GetKernelObjectSecurity(file,0x15,null,0,out size);
+                if(size==0) throw new Win32Exception();
+                byte[] bytes=new byte[size];
+                if(!GetKernelObjectSecurity(file,0x15,bytes,size,out size)) throw new Win32Exception();
+                var descriptor=new System.Security.AccessControl.RawSecurityDescriptor(bytes,0);
+                bool owner=descriptor.Owner!=null && (descriptor.Owner.Value=="S-1-5-32-544" || descriptor.Owner.Value=="S-1-5-18");
+                bool dacl=(descriptor.ControlFlags & System.Security.AccessControl.ControlFlags.DiscretionaryAclProtected)!=0 && descriptor.DiscretionaryAcl!=null && descriptor.DiscretionaryAcl.Count==2;
+                bool admin=false,system=false,label=false;
+                if(dacl) foreach(System.Security.AccessControl.GenericAce ace in descriptor.DiscretionaryAcl) {
+                    var allowed=ace as System.Security.AccessControl.CommonAce;
+                    if(allowed==null || allowed.AceQualifier!=System.Security.AccessControl.AceQualifier.AccessAllowed || allowed.AccessMask!=0x1f01ff || (int)allowed.AceFlags!=3) {dacl=false;break;}
+                    if(allowed.SecurityIdentifier.Value=="S-1-5-32-544") admin=true;
+                    else if(allowed.SecurityIdentifier.Value=="S-1-5-18") system=true;
+                    else dacl=false;
+                }
+                if(descriptor.SystemAcl!=null) foreach(System.Security.AccessControl.GenericAce ace in descriptor.SystemAcl) {
+                    byte[] raw=new byte[ace.BinaryLength];ace.GetBinaryForm(raw,0);
+                    if(raw[0]==0x11 && (raw[1]&3)==3 && (BitConverter.ToInt32(raw,4)&1)!=0 && new System.Security.Principal.SecurityIdentifier(raw,8).Value=="S-1-16-12288") label=true;
+                }
+                if(!owner || !dacl || !admin || !system || !label) throw new IOException("Installation backup permissions are not trusted.");
+            }
+        }
+
         public void Delete(string path) {
             using(SafeFileHandle file=Relative(path,0x10000,1,false)) {
                 IntPtr data=Marshal.AllocHGlobal(1);
