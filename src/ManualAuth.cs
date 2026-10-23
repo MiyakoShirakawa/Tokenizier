@@ -105,6 +105,7 @@ namespace Bridge.IstaManualAuth
 
     internal sealed class CaptureStore
     {
+        private static readonly object discardGate=new object();
         private readonly string root;
         internal CaptureStore(string rootPath) { root = Path.GetFullPath(rootPath); }
 
@@ -174,15 +175,17 @@ namespace Bridge.IstaManualAuth
             string expected=Path.Combine(root,request.RequestId);
             if(!String.Equals(Path.GetFullPath(directory),expected,StringComparison.OrdinalIgnoreCase))
                 throw new InvalidOperationException("无法匹配认证请求。");
-            OwnedFiles.CheckPath(root,expected);
-            if(!Directory.Exists(expected)) return;
-            foreach(string name in new[] {"session.json","reply.dpapi","request.json"}) {
-                string path=Path.Combine(expected,name);OwnedFiles.CheckPath(root,path);File.Delete(path);
-            }
-            string exports=Path.Combine(expected,"request-export");
-            OwnedFiles.CheckPath(root,exports);
-            if(Directory.Exists(exports) && Directory.GetFileSystemEntries(exports).Length==0) Directory.Delete(exports,false);
-            if(Directory.GetFileSystemEntries(expected).Length==0) Directory.Delete(expected,false);
+            lock(discardGate) try {
+                OwnedFiles.CheckPath(root,expected);
+                if(!Directory.Exists(expected)) return;
+                foreach(string name in new[] {"session.json","reply.dpapi","request.json"}) {
+                    string path=Path.Combine(expected,name);OwnedFiles.CheckPath(root,path);File.Delete(path);
+                }
+                string exports=Path.Combine(expected,"request-export");
+                OwnedFiles.CheckPath(root,exports);
+                if(Directory.Exists(exports) && Directory.GetFileSystemEntries(exports).Length==0) Directory.Delete(exports,false);
+                if(Directory.GetFileSystemEntries(expected).Length==0) Directory.Delete(expected,false);
+            } catch(DirectoryNotFoundException) { }
         }
 
         internal static void ExportRequest(AuthRequest request, string path)

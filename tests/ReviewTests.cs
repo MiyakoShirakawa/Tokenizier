@@ -63,6 +63,25 @@ internal static class ReviewTests
     }
     private static void Cancellation(string root)
     {
+        bool noCleanupErrors=true,noCaptures=true;
+        for(int iteration=0;iteration<100;iteration++) {
+            CaptureStore store=new CaptureStore(Path.Combine(root,"concurrent-discard"));AuthRequest request=Token();
+            string saved=store.Save(request,Reply);Directory.CreateDirectory(Path.Combine(saved,"request-export"));
+            Exception failure=null;
+            using(ManualResetEvent start=new ManualResetEvent(false)) {
+                Thread[] workers=new Thread[4];
+                for(int i=0;i<workers.Length;i++) {
+                    workers[i]=new Thread(delegate() {start.WaitOne();try {new CaptureStore(Path.GetDirectoryName(saved)).Discard(request,saved);} catch(Exception error) {Interlocked.CompareExchange(ref failure,error,null);}});
+                    workers[i].Start();
+                }
+                start.Set();foreach(Thread worker in workers) worker.Join();
+            }
+            noCleanupErrors &= failure==null;noCaptures &= !Directory.Exists(saved);
+            store.Discard(request,saved);
+        }
+        Check(noCleanupErrors,"concurrent cancellation cleanup never replaces the cancellation result with a filesystem error");
+        Check(noCaptures,"concurrent and repeated cleanup remove all owned capture files");
+
         using(CancellationTokenSource cts=new CancellationTokenSource())
         using(TokenReplyRegistry registry=new TokenReplyRegistry(new CaptureStore(Path.Combine(root,"cancel-before-sessions")),Path.Combine(root,"cancel-before-work"))) {
             cts.Cancel();bool shown=false;CaptureStore store=new CaptureStore(Path.Combine(root,"cancel-before-sessions"));
