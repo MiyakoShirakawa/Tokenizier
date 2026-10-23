@@ -16,6 +16,83 @@ namespace Bridge.IstaManualAuth
     }
     internal static class ReplyAdapter
     {
+        internal static byte[] ParseProtection(AuthRequest request,string text)
+        {
+            if(request==null || request.Kind!="ProgrammingProtection") throw new InvalidOperationException("无法匹配认证请求。");
+            request.Verify();
+            JObject input=ReadObject(request.Payload);
+            RequireVin(input,"VIN17",request.Vin);
+            if(Integer(input,"MessageFormatVersion")!=2 || input["RebuildToken"]!=null)
+                throw new InvalidOperationException("请求格式不正确。");
+            foreach(string field in new[] {"Host","System","Date"}) RequireString(input,field);
+            JArray groups=input["TokenRequests"] as JArray;
+            if(groups==null || groups.Count!=1) throw new InvalidOperationException("编程保护请求须包含一个功能。");
+            JObject group=groups[0] as JObject;
+            if(group==null || RequireString(group,"Type")!="vin") throw new InvalidOperationException("请求格式不正确。");
+            JArray features=group["Features"] as JArray;
+            if(features==null || features.Count!=1) throw new InvalidOperationException("编程保护请求须包含一个功能。");
+            JObject feature=features[0] as JObject;
+            if(feature==null || feature["DiagnosisAddress"]!=null || feature["ECU-UID"]!=null)
+                throw new InvalidOperationException("请求格式不正确。");
+            long requestedFeature=DecodeNumber(RequireString(feature,"Feature"),Int64.MaxValue);
+
+            JObject response=ReadObject(text);
+            RequireVin(response,"VIN17",request.Vin);
+            if(Integer(response,"MessageFormatVersion")!=2) throw new InvalidOperationException("回复格式不正确。");
+            JObject status=response["Status"] as JObject;
+            JArray details=status==null?null:status["Detailed"] as JArray;
+            if(details==null) throw new InvalidOperationException("回复内容不完整。");
+            Integer(status,"Overall");
+            foreach(JToken entry in details) {
+                JObject detail=entry as JObject;
+                if(detail==null || DecodeNumber(RequireString(detail,"Feature"),Int64.MaxValue)!=requestedFeature)
+                    throw new InvalidOperationException("回复与认证请求不匹配。");
+                Integer(detail,"StatusCode");
+                JToken address=detail["DiagnosisAddress"];
+                if(address!=null && address.Type!=JTokenType.Null &&
+                    (address.Type!=JTokenType.String || DecodeNumber((string)address,Int32.MaxValue)!=0))
+                    throw new InvalidOperationException("回复与认证请求不匹配。");
+            }
+            JArray tokens=response["TokenPackage"] as JArray;
+            if(tokens==null || tokens.Count!=1) throw new InvalidOperationException("编程保护回复须包含一个令牌。");
+            JObject token=tokens[0] as JObject;
+            if(token==null || DecodeNumber(RequireString(token,"Feature"),Int64.MaxValue)!=requestedFeature)
+                throw new InvalidOperationException("回复与认证请求不匹配。");
+            JToken target=token["DiagnosisAddress"];
+            if(target!=null && (target.Type!=JTokenType.String || (string)target!=String.Empty))
+                throw new InvalidOperationException("回复与认证请求不匹配。");
+            RequireString(token,"TokenId");
+            RequireString(token,"TokenRaw");
+            if(RequireString(token,"SigningCert").Length<2) throw new InvalidOperationException("回复内容不完整。");
+            // Native processing owns the signed token and the separately supplied ECU target set.
+            return new UTF8Encoding(false,true).GetBytes(text);
+        }
+
+        internal static byte[] ParseSfaPackage(AuthRequest request,string text)
+        {
+            if(request==null || request.Kind!="SfaPackage") throw new InvalidOperationException("无法匹配认证请求。");
+            request.Verify();
+            JObject input=ReadObject(request.Payload);
+            RequireVin(input,"VIN17",request.Vin);
+            if(Integer(input,"MessageFormatVersion")!=2 || input["TokenRequests"]!=null ||
+                input["RebuildToken"]==null || input["RebuildToken"].Type!=JTokenType.Boolean)
+                throw new InvalidOperationException("请求格式不正确。");
+            foreach(string field in new[] {"Host","System","Date"}) RequireString(input,field);
+            JObject response=ReadObject(text);
+            RequireVin(response,"VIN17",request.Vin);
+            long version=Integer(response,"MessageFormatVersion");
+            if(version!=1 && version!=2) throw new InvalidOperationException("回复格式不正确。");
+            JObject status=response["Status"] as JObject;
+            if(status==null) throw new InvalidOperationException("回复内容不完整。");
+            long overall=Integer(status,"Overall");
+            JToken details=status["Detailed"],tokens=response["TokenPackage"];
+            if((details!=null && !(details is JArray)) || (tokens!=null && !(tokens is JArray)) ||
+                (overall==0 && (details==null || tokens==null)))
+                throw new InvalidOperationException("回复内容不完整。");
+            // Vehicle-package requests carry no target list. Native SFA owns package/status interpretation.
+            return new UTF8Encoding(false,true).GetBytes(text);
+        }
+
         internal static byte[] ParseToken(AuthRequest request, string text)
         {
             if (request == null || request.Kind != "SecureToken") throw new InvalidOperationException("无法匹配认证请求。");
@@ -67,6 +144,7 @@ namespace Bridge.IstaManualAuth
                 RequireString(token,version == 1 ? "TokenWithCert" : "TokenRaw");
                 if (version == 2 && RequireString(token,"SigningCert").Length < 2) throw new InvalidOperationException("回复内容不完整。");
             }
+            if(!received.SetEquals(targets)) throw new InvalidOperationException("回复未包含全部请求目标。");
             return new UTF8Encoding(false,true).GetBytes(text);
         }
 

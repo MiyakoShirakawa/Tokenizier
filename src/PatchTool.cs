@@ -255,6 +255,103 @@ internal static class PatchTool
         ExpandBranches(m);d.VerifyNativeProjection();return d;
     }
 
+    private static Delta PatchSfaTransport(ModuleDefinition module,TypeDefinition helper,MethodDefinition m)
+    {
+        Delta d=new Delta(m);Instruction[] o=d.Original;
+        FieldDefinition session=m.DeclaringType.Fields.Single(f=>f.Name=="session");
+        Instruction read=o.Single(i=>Calls(i,"ReadAllText")),save=o.Single(i=>Calls(i,"TrySaveValidationJson"));
+        Instruction resume=o.Single(i=>Calls(i,"get_SavingDefaultPath"));
+        Instruction body=o.Single(i=>i.OpCode==OpCodes.Ldfld && ((FieldReference)i.Operand).Name=="Item1");
+        if(m.Parameters.Count!=1 || m.Parameters[0].ParameterType.FullName!="System.String" ||
+            read.Next.OpCode!=OpCodes.Stloc_1 || body.Previous.OpCode!=OpCodes.Ldloc_3 ||
+            save.Next.OpCode!=OpCodes.Ldloc_0 || save.Next.Next.OpCode!=OpCodes.Newobj ||
+            !o.Any(i=>Calls(i,"GetBackendServiceUrl")) || !o.Any(i=>Calls(i,"PostJsonRequestToServer")))
+            throw new InvalidDataException("Unexpected SFA transport boundary.");
+        VariableDefinition reply=Local(m,module.TypeSystem.String);
+        Instruction start=read.Next.Next;
+        InsertBefore(m,start,new[] {Instruction.Create(OpCodes.Ldarg,m.Parameters[0]),Instruction.Create(OpCodes.Ldloc_1),
+            Instruction.Create(OpCodes.Ldarg_0),Instruction.Create(OpCodes.Ldfld,session),
+            Instruction.Create(OpCodes.Call,Hook(module,helper,"ReceiveSfaReply")),Instruction.Create(OpCodes.Stloc,reply)});
+        int first=Array.IndexOf(o,start),last=Array.IndexOf(o,resume);
+        foreach(Instruction i in o.Skip(first).Take(last-first)) d.Removed.Add(i);
+        d.Removed.Add(body.Previous);d.Removed.Add(body);
+        InsertBefore(m,body.Previous,new[] {Instruction.Create(OpCodes.Ldloc,reply)});
+        foreach(Instruction i in o.Where(i=>!d.Removed.Contains(i))) {
+            if(i.Operand is Instruction && d.Removed.Contains((Instruction)i.Operand) ||
+                i.Operand is Instruction[] && ((Instruction[])i.Operand).Any(d.Removed.Contains))
+                throw new InvalidDataException("SFA transport has an external branch entry.");
+        }
+        foreach(Instruction i in d.Removed) m.Body.Instructions.Remove(i);
+        ExpandBranches(m);d.VerifyNativeProjection();return d;
+    }
+
+    private static Delta PatchProtectionScope(ModuleDefinition module,TypeDefinition helper,MethodDefinition m,bool capture)
+    {
+        if(m.Name!=(capture?"GenerateProgrammingProtectionTokenRequestFile":"ImportProgrammingProtectionTokens") ||
+            m.Parameters.Count!=(capture?2:1)) throw new InvalidDataException("Unexpected protection scope signature.");
+        Delta d=new Delta(m);FieldDefinition session=m.DeclaringType.Fields.Single(f=>f.Name=="_session");
+        VariableDefinition scope=Local(m,module.TypeSystem.Object);
+        InsertBefore(m,d.Original[0],new[] {Instruction.Create(OpCodes.Ldarg_0),Instruction.Create(OpCodes.Ldfld,session),
+            Instruction.Create(OpCodes.Call,Hook(module,helper,capture?"BeginProtectionCapture":"BeginProtectionImport")),Instruction.Create(OpCodes.Stloc,scope)});
+        List<Instruction> cleanup=new List<Instruction>();
+        if(!capture) {cleanup.Add(Instruction.Create(OpCodes.Ldarg_0));cleanup.Add(Instruction.Create(OpCodes.Ldfld,session));}
+        cleanup.Add(Instruction.Create(OpCodes.Ldloc,scope));
+        cleanup.Add(Instruction.Create(OpCodes.Call,Hook(module,helper,capture?"EndProtectionCapture":"EndProtectionImport")));
+        Finally(d,cleanup);ExpandBranches(m);d.VerifyNativeProjection();return d;
+    }
+
+    private static Delta PatchProtectionTransport(ModuleDefinition module,TypeDefinition helper,MethodDefinition m)
+    {
+        Delta d=new Delta(m);Instruction[] o=d.Original;
+        Instruction network=o.Single(i=>Calls(i,"RetrieveSfaResponseFromServer"));
+        Instruction save=o.Single(i=>Calls(i,"SaveResponseJson"));
+        Instruction body=save.Previous.Previous;
+        Instruction resume=body.Previous.Previous.Previous;
+        if(m.Parameters.Count!=1 || m.Parameters[0].ParameterType.MetadataType!=MetadataType.String ||
+            !Calls(body,"get_ResultObject") || body.Previous.OpCode!=OpCodes.Ldloc_0 ||
+            resume.OpCode!=OpCodes.Ldarg_0 || resume.Next.OpCode!=OpCodes.Ldfld ||
+            !Calls(save.Previous,"get_SavingProgrammingProtectionDefaultPath") || Array.IndexOf(o,network)!=5)
+            throw new InvalidDataException("Unexpected protection transport boundary.");
+        VariableDefinition reply=Local(m,module.TypeSystem.String);
+        FieldDefinition session=m.DeclaringType.Fields.Single(f=>f.Name=="_session");
+        InsertBefore(m,o[0],new[] {Instruction.Create(OpCodes.Ldarg,m.Parameters[0]),Instruction.Create(OpCodes.Ldarg_0),
+            Instruction.Create(OpCodes.Ldfld,session),Instruction.Create(OpCodes.Call,Hook(module,helper,"ReceiveProtectionReply")),
+            Instruction.Create(OpCodes.Stloc,reply)});
+        foreach(Instruction i in o.Take(Array.IndexOf(o,resume))) d.Removed.Add(i);
+        d.Removed.Add(body.Previous);d.Removed.Add(body);
+        InsertBefore(m,body.Previous,new[] {Instruction.Create(OpCodes.Ldloc,reply)});
+        foreach(Instruction i in o.Where(i=>!d.Removed.Contains(i))) {
+            if(i.Operand is Instruction && d.Removed.Contains((Instruction)i.Operand) ||
+                i.Operand is Instruction[] && ((Instruction[])i.Operand).Any(d.Removed.Contains))
+                throw new InvalidDataException("Protection transport has an external branch entry.");
+        }
+        foreach(Instruction i in d.Removed) m.Body.Instructions.Remove(i);
+        ExpandBranches(m);d.VerifyNativeProjection();return d;
+    }
+
+    private static Delta PatchSfaPlanning(ModuleDefinition module,TypeDefinition helper,MethodDefinition m)
+    {
+        if(m.Name!="Handle" || m.Parameters.Count!=1 || m.Parameters[0].Name!="session")
+            throw new InvalidDataException("Unexpected SFA planning signature.");
+        Delta d=new Delta(m);Instruction[] o=d.Original;
+        Instruction retriever=o.Single(i=>i.OpCode==OpCodes.Newobj && ((MethodReference)i.Operand).DeclaringType.FullName==
+            "BMW.Rheingold.Programming.Controller.Sfa.SecureTokenRetriever");
+        Instruction load=o.Single(i=>Calls(i,"LoadSecureTokensFromServer"));
+        Instruction generate=o.Single(i=>Calls(i,"TryGenerateTargetState"));
+        Instruction persist=o.Single(i=>Calls(i,"set_TargetFeatures"));
+        if(retriever.Next.OpCode!=OpCodes.Ldarg_1 || load.Next.OpCode!=OpCodes.Callvirt || !Calls(load.Next,"get_ResultObject") ||
+            !Calls(generate.Next,"get_ResultObject") || generate.Next.Next!=persist)
+            throw new InvalidDataException("Unexpected SFA planning consumers.");
+        VariableDefinition scope=Local(m,module.TypeSystem.Object);
+        InsertAfter(m,retriever,new[] {Instruction.Create(OpCodes.Ldarg,m.Parameters[0]),
+            Instruction.Create(OpCodes.Call,Hook(module,helper,"BeginSfaPlanning")),Instruction.Create(OpCodes.Stloc,scope)});
+        foreach(Instruction producer in new[] {load,generate}) InsertAfter(m,producer,new[] {Instruction.Create(OpCodes.Dup),
+            Instruction.Create(OpCodes.Ldloc,scope),Instruction.Create(OpCodes.Call,Hook(module,helper,"CheckSfaPlanningResult"))});
+        InsertAfter(m,persist,new[] {Instruction.Create(OpCodes.Ldloc,scope),Instruction.Create(OpCodes.Call,Hook(module,helper,"CompleteSfaPlanning"))});
+        Finally(d,new[] {Instruction.Create(OpCodes.Ldloc,scope),Instruction.Create(OpCodes.Call,Hook(module,helper,"EndSfaPlanning"))});
+        ExpandBranches(m);d.VerifyNativeProjection();return d;
+    }
+
     private static Delta PatchTokenResult(ModuleDefinition module,TypeDefinition helper,MethodDefinition m)
     {
         Delta d=new Delta(m);Instruction[] o=d.Original;
@@ -397,6 +494,14 @@ internal static class PatchTool
                             changes.Add(PatchFetch(module,helper,generator.Methods.Single(m=>m.Name=="FetchCalculationOfSecureTokensOffline")));
                             TypeDefinition resultManager=Types(module.Types).Single(t=>t.FullName=="BMW.Rheingold.Programming.Controller.SecureECUMode.SecureECUModeManager");
                             changes.Add(PatchTokenResult(module,helper,resultManager.Methods.Single(m=>m.Name=="ImportTokenResponse" && m.Parameters.Count==0)));
+                            TypeDefinition sfa=Types(module.Types).Single(t=>t.FullName=="BMW.Rheingold.Programming.Common.SfaService");
+                            changes.Add(PatchSfaTransport(module,helper,sfa.Methods.Single(m=>m.Name=="TryRetrieveSecureTokensFromServer")));
+                            TypeDefinition protection=Types(module.Types).Single(t=>t.FullName=="BMW.Rheingold.Programming.Common.SecureEcuModeService");
+                            changes.Add(PatchProtectionScope(module,helper,protection.Methods.Single(m=>m.Name=="GenerateProgrammingProtectionTokenRequestFile" && m.Parameters.Count==2),true));
+                            changes.Add(PatchProtectionScope(module,helper,protection.Methods.Single(m=>m.Name=="ImportProgrammingProtectionTokens" && m.Parameters.Count==1),false));
+                            changes.Add(PatchProtectionTransport(module,helper,protection.Methods.Single(m=>m.Name=="PostEcuProgrammingProtectionTokenRequest")));
+                            TypeDefinition planning=Types(module.Types).Single(t=>t.FullName=="BMW.Rheingold.Programming.ProgrammingEngine.States.RetrieveTargetSFADataState");
+                            changes.Add(PatchSfaPlanning(module,helper,planning.Methods.Single(m=>m.Name=="Handle")));
                         } else {
                             TypeDefinition logic=Types(module.Types).Single(t=>t.FullName=="BMW.Rheingold.RheingoldSessionController.Logic");
                             changes.Add(PatchSec4DiagOuter(module,helper,logic.Methods.Single(m=>m.Name=="HandleVCI" && m.Parameters.Count==3)));

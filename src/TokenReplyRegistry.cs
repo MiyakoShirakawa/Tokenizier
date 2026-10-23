@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
@@ -114,7 +114,9 @@ namespace Bridge.IstaManualAuth
                 if(item.Finished) throw new InvalidOperationException("请重新生成认证请求。");
                 store.ReadReply(item.Request,savedDirectory);
                 item.SavedDirectory=savedDirectory;
-                return OwnedFiles.EnsureDirectory(savedDirectory,Path.Combine(savedDirectory,"request-export"));
+                string directory=OwnedFiles.EnsureDirectory(savedDirectory,Path.Combine(savedDirectory,"request-export"));
+                item.Cancellation.ThrowIfCancellationRequested();
+                return directory;
             }
         }
 
@@ -159,6 +161,12 @@ namespace Bridge.IstaManualAuth
         {
             lock(gate) {
                 item.Ready=false;
+                if(item.SavedDirectory!=null) {
+                    try {store.Discard(item.Request,item.SavedDirectory);}
+                    catch(IOException) {CleanupFailures++;}
+                    catch(UnauthorizedAccessException) {CleanupFailures++;}
+                    catch(InvalidOperationException) {CleanupFailures++;}
+                }
                 if(!item.NativeResultPending) Finish(item);
                 foreach(Lease lease in leases.Values.Where(l=>l.Pending==item && !l.Parsing).ToArray()) Release(lease.Path);
             }
@@ -172,7 +180,7 @@ namespace Bridge.IstaManualAuth
             return item;
         }
 
-        internal bool TryAcquire(object owner,Func<string> currentVin,out string path,object resultScope=null)
+        internal bool TryAcquire(object owner,Func<string> currentVin,out string path,object resultScope=null,string expectedKind="SecureToken")
         {
             path=null;
             lock(gate) {
@@ -180,6 +188,7 @@ namespace Bridge.IstaManualAuth
                 if(owner==null) throw new InvalidOperationException("无法匹配认证请求。");
                 if(!pending.TryGetValue(owner,out item)) return false;
                 if(disposed) throw new ObjectDisposedException("TokenReplyRegistry");
+                if(item.Request.Kind!=expectedKind) throw new InvalidOperationException("回复与当前操作不匹配。");
                 item.Cancellation.ThrowIfCancellationRequested();
                 if(item.Finished || item.InFlight || item.NativeResultPending || !item.Ready || item.SavedDirectory==null)
                     throw new InvalidOperationException("请重新生成认证请求。");
@@ -191,7 +200,7 @@ namespace Bridge.IstaManualAuth
                 }
                 try {
                     string text=store.ReadReply(item.Request,item.SavedDirectory);
-                    byte[] bytes=ReplyAdapter.ParseToken(item.Request,text);
+                    byte[] bytes=item.Request.Kind=="ProgrammingProtection" ? ReplyAdapter.ParseProtection(item.Request,text) : ReplyAdapter.ParseToken(item.Request,text);
                     try {
                         Lease lease=Materialize(item,bytes);
                         leases.Add(lease.Path,lease); item.InFlight=true; path=lease.Path; return true;
@@ -289,8 +298,29 @@ namespace Bridge.IstaManualAuth
                 Pending item;
                 if(disposed || owner==null || resultScope==null || !pending.TryGetValue(owner,out item) ||
                     item.Finished || !item.NativeResultPending || !Object.ReferenceEquals(item.NativeResultScope,resultScope)) return;
+                foreach(Lease lease in leases.Values.Where(l=>l.Pending==item && !l.Parsing).ToArray()) Release(lease.Path);
                 item.NativeResultPending=false;item.NativeResultScope=null;nativeResults.Remove(item);
                 if(!item.InFlight) Finish(item);
+            }
+        }
+
+        internal string GetPendingRequestId(object owner,string expectedKind)
+        {
+            lock(gate) {
+                Pending item;
+                return !disposed && owner!=null && pending.TryGetValue(owner,out item) && !item.Finished &&
+                    item.Request.Kind==expectedKind ? item.Request.RequestId : null;
+            }
+        }
+
+        internal void FinishPendingCapture(object owner,string requestId,string expectedKind)
+        {
+            if(owner==null || requestId==null) return;
+            lock(gate) {
+                Pending item;
+                if(disposed || !pending.TryGetValue(owner,out item) || item.Finished ||
+                    item.Request.RequestId!=requestId || item.Request.Kind!=expectedKind || item.InFlight || item.NativeResultPending) return;
+                Finish(item);
             }
         }
 

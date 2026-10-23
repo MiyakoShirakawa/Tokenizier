@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.IO;
 using System.Text;
 using System.Threading;
@@ -63,6 +63,25 @@ internal static class ReviewTests
     }
     private static void Cancellation(string root)
     {
+        bool noCleanupErrors=true,noCaptures=true;
+        for(int iteration=0;iteration<100;iteration++) {
+            CaptureStore store=new CaptureStore(Path.Combine(root,"concurrent-discard"));AuthRequest request=Token();
+            string saved=store.Save(request,Reply);Directory.CreateDirectory(Path.Combine(saved,"request-export"));
+            Exception failure=null;
+            using(ManualResetEvent start=new ManualResetEvent(false)) {
+                Thread[] workers=new Thread[4];
+                for(int i=0;i<workers.Length;i++) {
+                    workers[i]=new Thread(delegate() {start.WaitOne();try {new CaptureStore(Path.GetDirectoryName(saved)).Discard(request,saved);} catch(Exception error) {Interlocked.CompareExchange(ref failure,error,null);}});
+                    workers[i].Start();
+                }
+                start.Set();foreach(Thread worker in workers) worker.Join();
+            }
+            noCleanupErrors &= failure==null;noCaptures &= !Directory.Exists(saved);
+            store.Discard(request,saved);
+        }
+        Check(noCleanupErrors,"concurrent cancellation cleanup never replaces the cancellation result with a filesystem error");
+        Check(noCaptures,"concurrent and repeated cleanup remove all owned capture files");
+
         using(CancellationTokenSource cts=new CancellationTokenSource())
         using(TokenReplyRegistry registry=new TokenReplyRegistry(new CaptureStore(Path.Combine(root,"cancel-before-sessions")),Path.Combine(root,"cancel-before-work"))) {
             cts.Cancel();bool shown=false;CaptureStore store=new CaptureStore(Path.Combine(root,"cancel-before-sessions"));
@@ -79,9 +98,27 @@ internal static class ReviewTests
                     return new CaptureOutcome {Action=CaptureAction.Saved,Reply=value,SessionDirectory=saved};
                 });},"native cancellation after save blocks token handoff");
             Check(prepared!=null && Array.TrueForAll(prepared,b=>b==0),"cancelled handoff clears prepared reply bytes");
+            Check(!Directory.Exists(Path.Combine(root,"cancel-after-sessions",request.RequestId)),"cancelled direct handoff removes committed capture files");
             string path;
             Reject<OperationCanceledException>(delegate {registry.TryAcquire(owner,delegate {return Vin;},out path);},"cancelled saved response cannot become importable");
             Check(Directory.GetFiles(Path.Combine(root,"cancel-after-work"),"*_response.json",SearchOption.AllDirectories).Length==0,"cancelled collection never materializes plaintext");
+        }
+        using(CancellationTokenSource cts=new CancellationTokenSource()) {
+            CaptureStore store=new CaptureStore(Path.Combine(root,"cancel-attached-sessions"));
+            using(TokenReplyRegistry registry=new TokenReplyRegistry(store,Path.Combine(root,"cancel-attached-work"))) {
+                object owner=new object();AuthRequest request=Token();registry.Reserve(owner,request,Vin,cts.Token);
+                string saved=store.Save(request,Reply);registry.Attach(owner,saved);cts.Cancel();
+                Check(SpinWait.SpinUntil(delegate {return registry.GetPendingRequestId(owner,"SecureToken")==null;},3000),"cancellation after attachment completes registry cleanup");
+                Check(!Directory.Exists(saved),"cancellation after attachment removes encrypted capture before export");
+            }
+        }
+        using(CancellationTokenSource cts=new CancellationTokenSource())
+        using(Fixture fixture=new Fixture(Path.Combine(root,"cancel-confirmed"),cts.Token)) {
+            cts.Cancel();
+            Check(SpinWait.SpinUntil(delegate {return fixture.Registry.GetPendingRequestId(fixture.Owner,"SecureToken")==null;},3000),"cancellation after confirmation completes registry cleanup");
+            string saved=Path.GetDirectoryName(fixture.Export);
+            Check(!File.Exists(Path.Combine(saved,"reply.dpapi")) && !File.Exists(Path.Combine(saved,"session.json")),"cancellation after confirmation removes encrypted reply and session metadata");
+            Check(File.Exists(Path.Combine(fixture.Export,"native.json")),"capture cleanup preserves native-owned request export");
         }
         using(CancellationTokenSource cts=new CancellationTokenSource())
         using(Fixture fixture=new Fixture(Path.Combine(root,"review-cancel-selected"),cts.Token)) {

@@ -12,18 +12,22 @@ namespace Bridge.IstaManualAuth
     {
         [ThreadStatic] private static NativeTokenImportScope current;
         internal readonly object Owner;
+        internal readonly string Kind;
+        internal readonly string PendingRequestId;
         private readonly NativeTokenImportScope parent;
 
-        private NativeTokenImportScope(object owner)
+        private NativeTokenImportScope(object owner,string kind,string pendingRequestId)
         {
             Owner = owner;
+            Kind = kind;
+            PendingRequestId = pendingRequestId;
             parent = current;
         }
 
-        internal static object Begin(object owner)
+        internal static object Begin(object owner,string kind="SecureToken",string pendingRequestId=null)
         {
             if (owner == null) return null;
-            current = new NativeTokenImportScope(owner);
+            current = new NativeTokenImportScope(owner,kind,pendingRequestId);
             return current;
         }
 
@@ -36,6 +40,25 @@ namespace Bridge.IstaManualAuth
         {
             NativeTokenImportScope active = scope as NativeTokenImportScope;
             if (active != null && Object.ReferenceEquals(current, active)) current = active.parent;
+        }
+    }
+
+    internal sealed class ProtectionCaptureScope
+    {
+        [ThreadStatic] private static ProtectionCaptureScope current;
+        private readonly object owner;
+        private readonly ProtectionCaptureScope parent;
+        private ProtectionCaptureScope(object owner) {this.owner=owner;parent=current;}
+        internal static object Begin(object owner)
+        {
+            if(owner==null) throw new InvalidOperationException("无法读取当前认证会话。");
+            current=new ProtectionCaptureScope(owner);return current;
+        }
+        internal static bool IsCurrent(object owner) {return current!=null && Object.ReferenceEquals(current.owner,owner);}
+        internal static void End(object scope)
+        {
+            ProtectionCaptureScope active=scope as ProtectionCaptureScope;
+            if(active!=null && Object.ReferenceEquals(current,active)) current=active.parent;
         }
     }
 
@@ -180,7 +203,7 @@ namespace Bridge.IstaManualAuth
             Grid actions = new Grid(); actions.ColumnDefinitions.Add(new ColumnDefinition());
             actions.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
             actions.Children.Add(new TextBlock { Name = "NativeVerdictStatus",
-                Text = result.Accepted ? "验证通过" : "验证失败", FontSize = 15,
+                Text = diagnostic ? (result.Accepted ? "验证通过" : "验证失败") : (result.Accepted ? "导入成功" : "导入失败"), FontSize = 15,
                 FontWeight = FontWeights.Bold, Foreground = result.Accepted ? AuthStatus.Success : AuthStatus.Error,
                 VerticalAlignment = VerticalAlignment.Center });
             Button close = AuthWindow.ActionButton("关闭", true);

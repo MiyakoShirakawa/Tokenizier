@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Drawing;
@@ -79,9 +79,9 @@ internal static class InstallerTests
     }
     private static OperationResult Run(string path,string action)
     {
-        string[] before=Directory.GetDirectories(Path.GetTempPath(),"SFA-Patch-*");
-        OperationResult result=new InstallerEngine(path).Execute(action);
-        Check(!Directory.GetDirectories(Path.GetTempPath(),"SFA-Patch-*").Except(before,StringComparer.OrdinalIgnoreCase).Any(),"temporary payload cleanup after "+action);
+        string[] before=Directory.GetDirectories(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows),"Temp"),"SFA-Patch-*");
+        OperationResult result;using(InstallerEngine engine=new InstallerEngine(path)) result=engine.Execute(action);
+        Check(!Directory.GetDirectories(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows),"Temp"),"SFA-Patch-*").Except(before,StringComparer.OrdinalIgnoreCase).Any(),"temporary payload cleanup after "+action);
         Console.WriteLine("RESULT "+action+" "+result.status+" "+result.ok+" "+result.message);
         if(!result.ok && !String.IsNullOrEmpty(result.error)) Console.WriteLine("ERROR "+result.error);
         return result;
@@ -102,24 +102,29 @@ internal static class InstallerTests
             if(process.ExitCode!=0) throw new Exception(label+": "+error+output);
             Dictionary<string,object> result=new JavaScriptSerializer().Deserialize<Dictionary<string,object>>(output);
             Check((bool)result["helperSignatureVerified"],label+" adapter strong-name signature is valid");
-            Check(((System.Collections.ICollection)result["integrationMethodsResolved"]).Count==11,label+" all native integration methods pass isolated CLR JIT preparation");
+            Check(((System.Collections.ICollection)result["integrationMethodsResolved"]).Count==16,label+" all native integration methods pass isolated CLR JIT preparation");
         }
     }
 
     private static void EndToEnd()
     {
         string path=Fixture(),before=Snapshot(path);
+        string target=Bin(path,"RheingoldProgramming.dll");
+        var acl=File.GetAccessControl(target);acl.SetAccessRuleProtection(true,true);File.SetAccessControl(target,acl);
+        string permissions=File.GetAccessControl(target).GetSecurityDescriptorSddlForm(System.Security.AccessControl.AccessControlSections.Access);
         OperationResult ready=Run(path,"Inspect");
         Check(ready.ok && ready.status=="Ready" && ready.canInstall && !ready.canRestore,"read-only inspection accepts the exact supported original files");
         Check(Snapshot(path)==before,"inspection performs no installation-directory writes");
         OperationResult applied=Run(path,"Apply");
         Check(applied.ok && applied.canRestore && !applied.canInstall,"single operation backs up and installs the embedded payload");State(path,true);
+        Check(File.GetAccessControl(target).GetSecurityDescriptorSddlForm(System.Security.AccessControl.AccessControlSections.Access)==permissions,"Apply preserves explicit protected target permissions");
         ClrProbe(path,"baseline generated package");
         string appliedSnapshot=Snapshot(path);
         Check(Run(path,"Apply").status=="AlreadyApplied" && Snapshot(path)==appliedSnapshot,"repeated installation makes no additional backup or target writes");
         Check(Run(path,"Inspect").status=="AlreadyApplied","installed status is detected from the verified journal and payload");
         OperationResult restored=Run(path,"Revert");
         Check(restored.ok && restored.canInstall && !restored.canRestore,"restore makes the installation available for another install");State(path,false);
+        Check(File.GetAccessControl(target).GetSecurityDescriptorSddlForm(System.Security.AccessControl.AccessControlSections.Access)==permissions,"Revert preserves explicit protected target permissions");
         string reverted=Snapshot(path);
         Check(Run(path,"Revert").status=="AlreadyReverted" && Snapshot(path)==reverted,"repeated restoration makes no target or backup changes");
         Check(Directory.Exists(Path.Combine(path,"_manual-auth-backup")),"restoration retains the verified backup");
@@ -127,6 +132,11 @@ internal static class InstallerTests
 
     private static void Rejections()
     {
+        string unsafeRoot=Fixture();Directory.CreateDirectory(Path.Combine(unsafeRoot,"_manual-auth-backup"));
+        string unchanged=Snapshot(unsafeRoot);OperationResult unsafeResult=Run(unsafeRoot,"Apply");
+        Check(!unsafeResult.ok && unsafeResult.message=="备份目录权限异常，已停止操作。","installer rejects a precreated untrusted backup before applying");
+        Check(Snapshot(unsafeRoot)==unchanged,"rejected backup leaves the selected tree untouched");
+
         foreach(string changed in new[] {"ISTAGUI.exe","RheingoldVehicleCommunication.dll","RheingoldProgramming.dll","Bridge.IstaManualAuth.dll"}) {
             string path=Fixture();File.WriteAllText(Bin(path,changed),"unsupported content");string before=Snapshot(path);
             OperationResult failed=Run(path,"Apply");
@@ -251,10 +261,19 @@ internal static class InstallerTests
             try {File.AppendAllText(file,"changed");throw new Exception("mutable staged script accepted");}
             catch(IOException) {Check(true,"staged script remains locked against replacement while the child runs");}
         }
+        string selection=Fixture();
+        using(InstallerEngine engine=new InstallerEngine(selection)) {
+            bool blocked=false;try {Directory.Move(selection,selection+"-swapped");} catch(IOException) {blocked=true;}
+            Check(blocked,"selected real ISTA directory cannot be rename-swapped before first action");
+            Check(engine.Execute("Inspect").ok,"retained selected directory supports normal inspection");
+            blocked=false;try {Directory.Move(selection,selection+"-swapped");} catch(IOException) {blocked=true;}
+            Check(blocked,"selected directory remains bound between GUI actions");
+        }
+        Directory.Move(selection,selection+"-closed");Check(Directory.Exists(selection+"-closed"),"closing installer releases selected tree identity");
         string path=Fixture(),lockName=@"Global\BridgeMobility.SfaPatch."+PackageWorkspace.Hash(Encoding.UTF8.GetBytes(path.ToUpperInvariant()));
         using(Mutex gate=new Mutex(false,lockName)) {
             gate.WaitOne();OperationResult blocked=null;
-            Thread competing=new Thread(delegate() {blocked=new InstallerEngine(path).Execute("Apply");});
+            Thread competing=new Thread(delegate() {using(InstallerEngine engine=new InstallerEngine(path)) blocked=engine.Execute("Apply");});
             competing.Start();competing.Join();gate.ReleaseMutex();
             Check(blocked!=null && !blocked.ok && !Directory.Exists(Path.Combine(path,"_manual-auth-backup")),"another installer operation cannot write concurrently to the same root");
         }
@@ -298,7 +317,7 @@ internal static class InstallerTests
         try {
             stage=Path.GetFullPath(args[0]);root=Path.GetFullPath(args[1]);Directory.CreateDirectory(root);
             package=new JavaScriptSerializer().Deserialize<Package>(File.ReadAllText(Path.Combine(stage,@"dist\package.json")));
-            PrepareDependencies();EndToEnd();Rejections();TransactionFailures();VersionAndStructure();ResourcesAndIsolation();
+            count+=InstallerSecurityTests.Run(root);PrepareDependencies();EndToEnd();Rejections();TransactionFailures();VersionAndStructure();ResourcesAndIsolation();
             Application.EnableVisualStyles();Application.SetCompatibleTextRenderingDefault(false);UserInterface();
             Console.WriteLine("Passed "+count+" installer checks. Fixtures: "+root);return 0;
         } catch(Exception error) {Console.Error.WriteLine(error);return 1;}

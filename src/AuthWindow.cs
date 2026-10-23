@@ -1,5 +1,7 @@
 using System;
 using System.IO;
+using System.Diagnostics;
+using System.Windows.Threading;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
@@ -28,9 +30,22 @@ namespace Bridge.IstaManualAuth
         private bool closed;
         private bool saving;
         private CancellationTokenRegistration cancellationRegistration;
+        internal static readonly TimeSpan ReplyTimeout = TimeSpan.FromSeconds(300);
+        private readonly Stopwatch elapsed = Stopwatch.StartNew();
+        private readonly TimeSpan replyTimeout;
+        private readonly CancellationToken cancellation;
+        private readonly DispatcherTimer deadline;
 
         internal AuthWindow(AuthRequest request,CaptureStore store,Func<string,PreparedReply> prepare,CancellationToken cancellation=default(CancellationToken))
+            : this(request, store, prepare, cancellation, ReplyTimeout) { }
+
+        internal AuthWindow(AuthRequest request,CaptureStore store,Func<string,PreparedReply> prepare,CancellationToken cancellation,TimeSpan replyTimeout)
         {
+            if (replyTimeout <= TimeSpan.Zero) throw new ArgumentOutOfRangeException("replyTimeout");
+            this.replyTimeout = replyTimeout;
+            this.cancellation = cancellation;
+            deadline = new DispatcherTimer(DispatcherPriority.Send) { Interval = replyTimeout };
+            deadline.Tick += delegate { deadline.Stop(); if (!closed) CloseExpired(); };
             if (request == null) throw new ArgumentNullException("request");
             if (store == null) throw new ArgumentNullException("store");
             if (prepare == null) throw new ArgumentNullException("prepare");
@@ -38,6 +53,9 @@ namespace Bridge.IstaManualAuth
             this.store = store;
             this.prepare = prepare;
             Loaded+=delegate {
+                TimeSpan remaining = replyTimeout - elapsed.Elapsed;
+                deadline.Interval = remaining <= TimeSpan.Zero ? TimeSpan.FromMilliseconds(1) : remaining;
+                deadline.Start();
                 cancellationRegistration=cancellation.Register(delegate {
                     try {Dispatcher.BeginInvoke((Action)delegate {if(!closed) Close();});}
                     catch(InvalidOperationException) { }
@@ -427,14 +445,22 @@ namespace Bridge.IstaManualAuth
         private void SaveReply(object sender, RoutedEventArgs e)
         {
             if (saving || String.IsNullOrWhiteSpace(replyBox.Text)) return;
+            if (ReplyExpired()) { CloseExpired(); return; }
             saving = true;
             saveButton.IsEnabled = false;
             try
             {
                 PreparedReply reply=prepare(replyBox.Text);
                 if(reply==null) throw new InvalidOperationException("回复内容不完整。");
+                if (ReplyExpired()) {
+                    if(reply.TokenBytes!=null) Array.Clear(reply.TokenBytes,0,reply.TokenBytes.Length);
+                    CloseExpired(); return;
+                }
                 string directory;
-                try {directory = store.Save(request, replyBox.Text);}
+                try {directory = store.Save(request, replyBox.Text, delegate {
+                    cancellation.ThrowIfCancellationRequested();
+                    if (elapsed.Elapsed >= replyTimeout) throw new TimeoutException("等待认证回复超时。");
+                });}
                 catch {if(reply.TokenBytes!=null) Array.Clear(reply.TokenBytes,0,reply.TokenBytes.Length); throw;}
                 outcome.SessionDirectory = directory;
                 outcome.Reply=reply;
@@ -443,15 +469,29 @@ namespace Bridge.IstaManualAuth
             }
             catch (Exception error)
             {
+                if (ReplyExpired()) { CloseExpired(); return; }
                 SetStatus(error is InvalidOperationException ? error.Message : "回复提交失败，请重试。", true);
                 saving = false;
                 saveButton.IsEnabled = !String.IsNullOrWhiteSpace(replyBox.Text);
             }
         }
 
+        private void CloseExpired()
+        {
+            if (!cancellation.IsCancellationRequested) outcome.Action = CaptureAction.TimedOut;
+            Close();
+        }
+
+        private bool ReplyExpired()
+        {
+            return cancellation.IsCancellationRequested || elapsed.Elapsed >= replyTimeout;
+        }
+
         private void WindowClosed(object sender, EventArgs e)
         {
             closed = true;
+            deadline.Stop();
+            elapsed.Stop();
             cancellationRegistration.Dispose();
             DisposeWebView();
         }

@@ -1,4 +1,4 @@
-param(
+﻿param(
     [Parameter(Mandatory=$true)][string]$Root,
     [Parameter(Mandatory=$true)][string]$PackagePath,
     [ValidateSet('Inspect','Apply','Revert')][string]$Action
@@ -9,6 +9,7 @@ Set-StrictMode -Version Latest
 function Get-SfaErrorMessage([string]$Message) {
     if ($Message -match 'ISTA is active:|Target module is loaded:|Cannot modify files while') { return '请关闭 ISTA 后重试。' }
     if ($Message -match 'different package is installed|Invalid or unsupported installation journal|exactly the five approved files') { return '检测到其他补丁或备份记录，请先使用原补丁恢复原版。' }
+    if ($Message -match 'Installation backup permissions are not trusted') { return '备份目录权限异常，已停止操作。' }
     if ($Message -match 'Missing manifest property|Unsupported package schema|Invalid version label') { return '备份记录不完整，已停止操作。' }
     if ($Message -match 'incomplete transaction') { return '安装未完成，请先恢复原版。' }
     if ($Message -match 'Apply and recovery failed|Revert and recovery failed') { return '恢复未完成。请保留 _manual-auth-backup 文件夹，停止使用 ISTA。' }
