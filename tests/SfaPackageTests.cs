@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.IO;
 using System.Text;
 using System.Threading;
@@ -60,6 +60,12 @@ internal static class SfaPackageTests
         using(CancellationTokenSource cancellation=new CancellationTokenSource()) {
             Reject<OperationCanceledException>(delegate {EntryPoints.ExchangeSfa(AuthRequest.FromSfaFile(source),source,delegate {return Vin;},cancellation.Token,store,
                 delegate(AuthRequest value,CaptureStore target,Func<string,PreparedReply> prepare) {cancellation.Cancel();return save(value,target,prepare);});},"native session cancellation wins over manual package submission");
+        }
+        using(CancellationTokenSource cancellation=new CancellationTokenSource()) {
+            AuthRequest aborted=AuthRequest.FromSfaFile(source);
+            Reject<OperationCanceledException>(delegate {EntryPoints.ExchangeSfa(aborted,source,delegate {return Vin;},cancellation.Token,store,
+                delegate(AuthRequest value,CaptureStore target,Func<string,PreparedReply> prepare) {CaptureOutcome result=save(value,target,prepare);cancellation.Cancel();return result;});},"late cancellation blocks committed SFA package handoff");
+            Check(!Directory.Exists(Path.Combine(directory,"sessions",aborted.RequestId)),"late SFA cancellation removes committed capture directory");
         }
         Reject<InvalidOperationException>(delegate {EntryPoints.ExchangeSfa(AuthRequest.FromSfaFile(source),source,delegate {return Vin;},CancellationToken.None,store,
             delegate(AuthRequest value,CaptureStore target,Func<string,PreparedReply> prepare) {File.WriteAllText(source,"{}");return save(value,target,prepare);});},"request file changes during wait block response handoff");

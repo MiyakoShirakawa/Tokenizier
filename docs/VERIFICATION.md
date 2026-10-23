@@ -4,8 +4,8 @@
 
 ## 本地验证
 
-- 36 项核心、369 项适配器、140 项静态路径、87 项界面检查，共 632 项通过。
-- 10 组模拟安装与回滚检查、137 项安装器检查通过。
+- 36 项核心、374 项适配器、140 项静态路径、87 项界面检查，共 637 项通过。
+- 10 组模拟安装与回滚检查、164 项安装器检查通过。
 - 辅助程序集强名称验签、5 个程序集加载及 16 个接入方法的独立 CLR/JIT 检查通过。
 - 完整记录：`evidence/protection-final-tests.log`、`evidence/protection-installer-tests.log`；产物：`dist`、`release`。
 
@@ -34,6 +34,13 @@
 
 ## 安装与实车状态
 
-2026-10-23 已更新 `E:\ISTA`：按安装日志恢复原文件后安装本次构建，5 个文件哈希均与已验证包一致，安装状态为 Applied。安装目录中的辅助程序集验签及 16 个方法 CLR/JIT 检查通过。重新打包后 137 项安装器检查通过；桌面和 ISTA 根目录中的安装包均已替换，旧安装包副本已删除，恢复备份保留。记录见 `evidence/local-update-apply.json`、`evidence/local-update-clr.json`、`evidence/local-update-installer-tests.log` 和 `evidence/local-update-distribution.json`。本轮未进行主界面启动或车辆操作验收。
+2026-10-23 已更新 `E:\ISTA`：按安装日志恢复原文件后安装本次构建，5 个文件哈希均与已验证包一致，安装状态为 Applied。安装目录中的辅助程序集验签及 16 个方法 CLR/JIT 检查通过。重新打包后 164 项安装器检查通过；桌面和 ISTA 根目录中的安装包均已替换，旧安装包副本已删除，恢复备份保留。记录见 `evidence/local-update-apply.json`、`evidence/local-update-clr.json`、`evidence/local-update-installer-tests.log` 和 `evidence/local-update-distribution.json`。本轮未进行主界面启动或车辆操作验收。
 
 真实配对回复、具体编程操作、刹车油排气等关键部件工序，以及 ECU 写入和目标功能状态仍未实测。CLR/JIT、静态检查和合成界面测试不代替这些验收。实测步骤见 [人工验收](MANUAL-ACCEPTANCE.md)。
+## 安装器安全修复
+
+临时载荷目录由 Administrators 所有，仅 Administrators/SYSTEM 可访问，并设置可继承的高完整性写入限制。生成的 DLL、清单及其权限不能由同用户的中完整性进程改写。
+
+管理脚本以无跟随方式逐级打开目录，保留目录句柄贯穿安装、恢复、错误回滚及日志提交。文件读写、目录创建、原子替换和删除使用相对目录句柄；既有目标的受保护 DACL 保持不变。包含真实联接创建、并发切换、预先持有删除句柄，以及安装/恢复权限保持测试。低权限攻击测试使用同用户、禁用管理员组并降至中完整性的令牌；旧权限模型作为可成功攻击的对照。
+
+人工回复在保存后被取消或会话校验失败时，清除该请求所属的持久化回复文件；诊断、普通 SFA、编程保护及证书交接均有回归检查。

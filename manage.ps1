@@ -1,4 +1,4 @@
-[CmdletBinding()]
+﻿[CmdletBinding()]
 param(
     [ValidateSet('DryRun', 'Apply', 'Status', 'Revert')]
     [string]$Action = 'DryRun',
@@ -7,6 +7,12 @@ param(
 )
 
 Set-StrictMode -Version Latest
+
+if (-not ('Bridge.SfaPatch.PathGuard' -as [type])) {
+    Add-Type -Path (Join-Path $PSScriptRoot 'installer\src\PathGuard.cs')
+}
+$script:bmaPathGuard = $null
+
 
 function Get-BmaProperty {
     param($Value, [string]$Name)
@@ -42,6 +48,7 @@ function Assert-BmaName {
 
 function Resolve-BmaRoot {
     param([string]$Path)
+    if ($null -ne $bmaPathGuard) { $bmaPathGuard.Pin($Path) }
     $resolved = (Resolve-Path -LiteralPath $Path -ErrorAction Stop).ProviderPath
     $item = Get-Item -LiteralPath $resolved -Force -ErrorAction Stop
     if (-not $item.PSIsContainer -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
@@ -59,6 +66,7 @@ function Join-BmaPath {
     if (-not $candidate.StartsWith($prefix, [StringComparison]::OrdinalIgnoreCase)) {
         throw "Path escapes its explicit root: $candidate"
     }
+    if ($null -ne $bmaPathGuard) { $bmaPathGuard.Pin($candidate) }
     $relative = $candidate.Substring($prefix.Length)
     $cursor = $Root
     foreach ($segment in $relative.Split([IO.Path]::DirectorySeparatorChar)) {
@@ -76,6 +84,7 @@ function Join-BmaPath {
 function Get-BmaHash {
     param([string]$Path)
     if (-not (Test-Path -LiteralPath $Path -PathType Leaf)) { return $null }
+    if ($null -ne $bmaPathGuard) { return $bmaPathGuard.Hash($Path) }
     return (Get-FileHash -LiteralPath $Path -Algorithm SHA256 -ErrorAction Stop).Hash.ToLowerInvariant()
 }
 
@@ -130,8 +139,11 @@ function Assert-BmaRequirementsSchema {
 
 function Read-BmaPackage {
     param([string]$Root)
+    $ownedGuard = $null
+    if ($null -eq $bmaPathGuard) { $ownedGuard = New-Object Bridge.SfaPatch.PathGuard; $bmaPathGuard = $ownedGuard }
+    try {
     $manifestPath = Join-BmaPath $Root 'package.json'
-    $package = Get-Content -LiteralPath $manifestPath -Encoding UTF8 -Raw -ErrorAction Stop | ConvertFrom-Json -ErrorAction Stop
+    $package = $bmaPathGuard.ReadText($manifestPath) | ConvertFrom-Json -ErrorAction Stop
     if ((Get-BmaProperty $package 'schemaVersion') -ne 1) { throw 'Unsupported package schema.' }
     Assert-BmaVersionLabel (Get-BmaProperty $package 'targetVersion')
     $files = @(Get-BmaProperty $package 'files')
@@ -142,13 +154,17 @@ function Read-BmaPackage {
         Assert-BmaFileHash (Join-BmaPath $Root $file.name) $file.sha256
     }
     return [pscustomobject]@{ Manifest = $package; Sha256 = (Get-BmaHash $manifestPath); Root = $Root }
+    } finally { if ($null -ne $ownedGuard) { $ownedGuard.Dispose() } }
 }
 
 function Read-BmaState {
     param([string]$Root, [string]$BackupRoot)
+    $ownedGuard = $null
+    if ($null -eq $bmaPathGuard) { $ownedGuard = New-Object Bridge.SfaPatch.PathGuard; $bmaPathGuard = $ownedGuard }
+    try {
     $statePath = Join-BmaPath $BackupRoot 'state.json'
     if (-not (Test-Path -LiteralPath $statePath)) { return $null }
-    $state = Get-Content -LiteralPath $statePath -Encoding UTF8 -Raw -ErrorAction Stop | ConvertFrom-Json -ErrorAction Stop
+    $state = $bmaPathGuard.ReadText($statePath) | ConvertFrom-Json -ErrorAction Stop
     if ((Get-BmaProperty $state 'schemaVersion') -ne 1 -or
         (Get-BmaProperty $state 'istaRoot') -ine $Root -or
         (Get-BmaProperty $state 'sessionId') -cnotmatch '^[a-f0-9]{32}$' -or
@@ -161,27 +177,31 @@ function Read-BmaState {
     Assert-BmaRequirementsSchema (Get-BmaProperty $state 'requirements') $state.files
     [void](Join-BmaPath $BackupRoot $state.sessionId)
     return $state
+    } finally { if ($null -ne $ownedGuard) { $ownedGuard.Dispose() } }
 }
 
 function Write-BmaJson {
     param([string]$Root, [string]$Path, $Value)
+    $ownedGuard = $null
+    if ($null -eq $bmaPathGuard) { $ownedGuard = New-Object Bridge.SfaPatch.PathGuard; $bmaPathGuard = $ownedGuard }
+    try {
     [void](Join-BmaPath $Root $Path.Substring(($Root + [IO.Path]::DirectorySeparatorChar).Length))
     $temporary = Join-BmaPath $Root ((Split-Path -Leaf $Path) + '.' + [guid]::NewGuid().ToString('N') + '.tmp')
     $stream = $null
     try {
         $bytes = (New-Object Text.UTF8Encoding($false)).GetBytes(($Value | ConvertTo-Json -Depth 12))
-        $stream = New-Object IO.FileStream($temporary, [IO.FileMode]::CreateNew, [IO.FileAccess]::Write, [IO.FileShare]::None)
+        $stream = $bmaPathGuard.WriteNew($temporary)
         $stream.Write($bytes, 0, $bytes.Length)
         $stream.Flush($true)
         $stream.Dispose()
         $stream = $null
-        if (Test-Path -LiteralPath $Path) { [IO.File]::Replace($temporary, $Path, [Management.Automation.Language.NullString]::Value) }
-        else { [IO.File]::Move($temporary, $Path) }
+        $bmaPathGuard.Replace($temporary, $Path)
     }
     finally {
         if ($null -ne $stream) { $stream.Dispose() }
-        if (Test-Path -LiteralPath $temporary) { Remove-Item -LiteralPath $temporary -ErrorAction Stop }
+        if (Test-Path -LiteralPath $temporary) { $bmaPathGuard.Delete($temporary) }
     }
+    } finally { if ($null -ne $ownedGuard) { $ownedGuard.Dispose() } }
 }
 
 function Save-BmaState {
@@ -256,14 +276,13 @@ function Copy-BmaTargetFile {
     Assert-BmaFileHash $Source $Expected
     $temporary = Join-BmaPath $Bin ('.manualauth-' + [guid]::NewGuid().ToString('N') + '.tmp')
     try {
-        [IO.File]::Copy($Source, $temporary, $false)
+        $bmaPathGuard.Copy($Source, $temporary)
         Assert-BmaFileHash $temporary $Expected
-        if (Test-Path -LiteralPath $Target) { [IO.File]::Replace($temporary, $Target, [Management.Automation.Language.NullString]::Value) }
-        else { [IO.File]::Move($temporary, $Target) }
+        $bmaPathGuard.Replace($temporary, $Target)
         Assert-BmaFileHash $Target $Expected
     }
     finally {
-        if (Test-Path -LiteralPath $temporary) { Remove-Item -LiteralPath $temporary -ErrorAction Stop }
+        if (Test-Path -LiteralPath $temporary) { $bmaPathGuard.Delete($temporary) }
     }
 }
 
@@ -283,7 +302,7 @@ function Set-BmaTargetState {
         }
         else {
             Assert-BmaFileHash $target $file.sha256
-            Remove-Item -LiteralPath $target -ErrorAction Stop
+            $bmaPathGuard.Delete($target)
         }
     }
     Assert-BmaTargetState $Bin $State.files @($Desired)
@@ -293,13 +312,17 @@ function New-BmaBackup {
     param([string]$Root, [string]$Bin, [string]$BackupRoot, $Package)
     $sessionId = [guid]::NewGuid().ToString('N')
     $sessionRoot = Join-BmaPath $BackupRoot $sessionId
-    if (-not (Test-Path -LiteralPath $BackupRoot)) { [void](New-Item -ItemType Directory -Path $BackupRoot -ErrorAction Stop) }
-    [void](New-Item -ItemType Directory -Path $sessionRoot -ErrorAction Stop)
+    if (-not (Test-Path -LiteralPath $BackupRoot)) { $bmaPathGuard.CreateDirectory($BackupRoot) }
+    if ($null -ne $bmaPathGuard) { $bmaPathGuard.Pin($BackupRoot) }
+    $bmaPathGuard.CreateDirectory($sessionRoot)
+    if ($null -ne $bmaPathGuard) { $bmaPathGuard.Pin($sessionRoot) }
     $originalRoot = Join-BmaPath $sessionRoot 'originals'
     $payloadRoot = Join-BmaPath $sessionRoot 'payload'
-    [void](New-Item -ItemType Directory -Path $originalRoot -ErrorAction Stop)
-    [void](New-Item -ItemType Directory -Path $payloadRoot -ErrorAction Stop)
-    [IO.File]::Copy((Join-BmaPath $Package.Root 'package.json'),(Join-BmaPath $payloadRoot 'package.json'),$false)
+    $bmaPathGuard.CreateDirectory($originalRoot)
+    if ($null -ne $bmaPathGuard) { $bmaPathGuard.Pin($originalRoot) }
+    $bmaPathGuard.CreateDirectory($payloadRoot)
+    if ($null -ne $bmaPathGuard) { $bmaPathGuard.Pin($payloadRoot) }
+    $bmaPathGuard.Copy((Join-BmaPath $Package.Root 'package.json'),(Join-BmaPath $payloadRoot 'package.json'))
     $records = @()
     foreach ($file in @($Package.Manifest.files)) {
         $record = [pscustomobject]@{
@@ -313,11 +336,11 @@ function New-BmaBackup {
             $record.originalSha256 = $file.originalSha256.ToLowerInvariant()
             $source = Join-BmaPath $Bin $file.name
             Assert-BmaFileHash $source $record.originalSha256
-            [IO.File]::Copy($source, (Join-BmaPath $originalRoot $file.name), $false)
+            $bmaPathGuard.Copy($source, (Join-BmaPath $originalRoot $file.name))
         }
         $source = Join-BmaPath $Package.Root $file.name
         Assert-BmaFileHash $source $record.sha256
-        [IO.File]::Copy($source, (Join-BmaPath $payloadRoot $file.name), $false)
+        $bmaPathGuard.Copy($source, (Join-BmaPath $payloadRoot $file.name))
         $records += $record
     }
     $state = [pscustomobject]@{
@@ -348,7 +371,7 @@ function Get-BmaResult {
     return [pscustomobject]@{ Action = $Action; Status = $Status; IstaRoot = $Root; BackupRoot = $BackupRoot; Files = $rows }
 }
 
-function Invoke-IstaManualAuthManagement {
+function Invoke-BmaManagementCore {
     [CmdletBinding()]
     param(
         [ValidateSet('DryRun', 'Apply', 'Status', 'Revert')][string]$Action = 'DryRun',
@@ -448,6 +471,20 @@ function Invoke-IstaManualAuthManagement {
         throw "Apply failed; all original files were restored. $failure"
     }
     return Get-BmaResult $Action 'Applied' $root $backupRoot $state $bin
+}
+
+function Invoke-IstaManualAuthManagement {
+    [CmdletBinding()]
+    param(
+        [ValidateSet('DryRun', 'Apply', 'Status', 'Revert')][string]$Action = 'DryRun',
+        [string]$IstaPath = 'E:\ISTA',
+        [string]$PackagePath = (Join-Path $PSScriptRoot 'dist')
+    )
+    $bmaPathGuard = New-Object Bridge.SfaPatch.PathGuard
+    try {
+        $bmaPathGuard.Pin($IstaPath)
+        Invoke-BmaManagementCore -Action $Action -IstaPath $IstaPath -PackagePath $PackagePath
+    } finally { $bmaPathGuard.Dispose() }
 }
 
 if ($MyInvocation.InvocationName -ne '.') {

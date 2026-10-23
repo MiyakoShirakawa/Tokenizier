@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
@@ -34,7 +34,8 @@ namespace Bridge.SfaPatch
     {
         internal readonly string Root;
         private readonly List<FileStream> locks=new List<FileStream>();
-        private bool disposed;
+        private bool disposed,created;
+        private readonly PathGuard paths=new PathGuard();
         internal static byte[] Resource(EmbeddedFile file)
         {
             using(Stream input=Assembly.GetExecutingAssembly().GetManifestResourceStream("SfaPayload."+file.Name)) {
@@ -52,19 +53,14 @@ namespace Bridge.SfaPatch
 
         internal PackageWorkspace()
         {
-            string parent=Path.GetFullPath(Path.GetTempPath());
+            string parent=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows),"Temp");
+            paths.Pin(parent);
             InstallerEngine.RejectLinks(parent);
             Root=Path.Combine(parent,"SFA-Patch-"+Guid.NewGuid().ToString("N"));
-            SecurityIdentifier identity=WindowsIdentity.GetCurrent().User;
-            DirectorySecurity security=new DirectorySecurity();
-            security.SetAccessRuleProtection(true,false);
-            security.SetOwner(identity);
-            security.AddAccessRule(new FileSystemAccessRule(identity,FileSystemRights.FullControl,
-                InheritanceFlags.ContainerInherit|InheritanceFlags.ObjectInherit,PropagationFlags.None,AccessControlType.Allow));
-            security.AddAccessRule(new FileSystemAccessRule(new SecurityIdentifier(WellKnownSidType.LocalSystemSid,null),FileSystemRights.FullControl,
-                InheritanceFlags.ContainerInherit|InheritanceFlags.ObjectInherit,PropagationFlags.None,AccessControlType.Allow));
-            Directory.CreateDirectory(Root,security);
             try {
+                PathGuard.CreatePrivateDirectory(Root);created=true;
+                paths.Pin(Root);
+                PathGuard.SetHighIntegrity(Root);
                 foreach(EmbeddedFile file in PayloadCatalog.Files) {
                     if(Path.GetFileName(file.Name)!=file.Name) throw new InvalidDataException("补丁文件名无效。");
                     string path=Path.Combine(Root,file.Name);
@@ -87,20 +83,22 @@ namespace Bridge.SfaPatch
             if(disposed) return;disposed=true;
             foreach(FileStream lease in locks) lease.Dispose();locks.Clear();
             try {
-                string parent=Path.GetFullPath(Path.GetTempPath()).TrimEnd(Path.DirectorySeparatorChar);
-                if(Path.GetDirectoryName(Root)!=parent || !System.Text.RegularExpressions.Regex.IsMatch(Path.GetFileName(Root),"^SFA-Patch-[a-f0-9]{32}$")) return;
+                string parent=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows),"Temp").TrimEnd(Path.DirectorySeparatorChar);
+                if(!created || Path.GetDirectoryName(Root)!=parent || !System.Text.RegularExpressions.Regex.IsMatch(Path.GetFileName(Root),"^SFA-Patch-[a-f0-9]{32}$")) return;
                 InstallerEngine.RejectLinks(Root);
                 RemoveOwnedDirectory(Root);
             } catch(IOException) { } catch(UnauthorizedAccessException) { }
+            finally { paths.Dispose(); }
         }
 
-        private static void RemoveOwnedDirectory(string directory)
+        private void RemoveOwnedDirectory(string directory)
         {
             InstallerEngine.RejectLinks(directory);
             foreach(string item in Directory.GetFileSystemEntries(directory)) {
                 InstallerEngine.RejectLinks(item);
                 if(Directory.Exists(item)) RemoveOwnedDirectory(item);else File.Delete(item);
             }
+            paths.Release(directory);
             Directory.Delete(directory,false);
         }
     }
@@ -141,9 +139,12 @@ namespace Bridge.SfaPatch
                 try {acquired=gate.WaitOne(0);} catch(AbandonedMutexException) {acquired=true;}
                 if(!acquired) return OperationResult.Failure("另一项补丁操作正在进行，请稍后重试。");
                 try {
+                    using(PathGuard installation=new PathGuard())
                     using(PackageWorkspace workspace=new PackageWorkspace()) {
+                        installation.Pin(Path.Combine(Root,@"TesterGUI\bin\Release"));
                         string script="$ProgressPreference='SilentlyContinue'\n$ErrorActionPreference='Stop'\n[Console]::OutputEncoding=New-Object Text.UTF8Encoding($false)\n"+
                             "$ctx=$env:SFA_PATCH_CONTEXT | ConvertFrom-Json\n"+
+                            "Add-Type -Path (Join-Path $ctx.PackagePath 'PathGuard.cs')\n"+
                             "$manager=Join-Path $ctx.PackagePath 'manage.ps1'\n$runner=Join-Path $ctx.PackagePath 'Runner.ps1'\n"+
                             "if((Get-FileHash -LiteralPath $manager).Hash -ine '"+Pin("manage.ps1")+"' -or (Get-FileHash -LiteralPath $runner).Hash -ine '"+Pin("Runner.ps1")+"') {throw 'Patch script hash mismatch.'}\n"+
                             ". ([ScriptBlock]::Create([IO.File]::ReadAllText($manager,[Text.Encoding]::UTF8))) -Action DryRun -IstaPath $ctx.Root -PackagePath $ctx.PackagePath\n"+

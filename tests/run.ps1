@@ -54,7 +54,7 @@ if ($Ui) {
 }
 $sourceFiles = @(Get-ChildItem -LiteralPath (Join-Path $project 'src') -File -Filter '*.cs') +
     @(Get-ChildItem -LiteralPath $PSScriptRoot -File | Where-Object {$_.Extension -in @('.cs','.ps1')}) +
-    @(Get-Item -LiteralPath (Join-Path $project 'build.ps1'),(Join-Path $project 'manage.ps1'))
+    @(Get-Item -LiteralPath (Join-Path $project 'build.ps1'),(Join-Path $project 'manage.ps1'),(Join-Path $project 'installer\src\PathGuard.cs'))
 $sourceHashes = @($sourceFiles | ForEach-Object {
     [ordered]@{path=$_.FullName.Substring($project.Length+1).Replace('\','/');sha256=(Get-FileHash -LiteralPath $_.FullName).Hash.ToLowerInvariant()}
 })

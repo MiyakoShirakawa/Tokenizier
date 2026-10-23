@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.IO;
 using System.Text;
 using System.Threading;
@@ -30,10 +30,10 @@ internal static class ProtectionLifecycleTests
         string source=Path.Combine(directory,"request.json");
         File.WriteAllText(source,ProtectionReplyTests.Request,new UTF8Encoding(false));
         CaptureStore store=new CaptureStore(Path.Combine(directory,"sessions"));
-        byte[] prepared=null;
+        byte[] prepared=null;string lastSaved=null;
         EntryPoints.CaptureHandler save=delegate(AuthRequest request,CaptureStore target,Func<string,PreparedReply> prepare) {
             PreparedReply result=prepare(ProtectionReplyTests.Reply);prepared=result.TokenBytes;
-            return new CaptureOutcome {Action=CaptureAction.Saved,Reply=result,SessionDirectory=target.Save(request,ProtectionReplyTests.Reply)};
+            return new CaptureOutcome {Action=CaptureAction.Saved,Reply=result,SessionDirectory=lastSaved=target.Save(request,ProtectionReplyTests.Reply)};
         };
         string reply=EntryPoints.ExchangeProtection(Request(),source,delegate {return Vin;},CancellationToken.None,store,save);
         Check(reply==ProtectionReplyTests.Reply,"protection exchange delivers full original vehicle-token response");
@@ -48,6 +48,7 @@ internal static class ProtectionLifecycleTests
             Reject<OperationCanceledException>(delegate {EntryPoints.ExchangeProtection(Request(),source,delegate {return Vin;},cancellation.Token,store,
                 delegate(AuthRequest r,CaptureStore s,Func<string,PreparedReply> p) {CaptureOutcome result=save(r,s,p);cancellation.Cancel();return result;});},"session cancellation wins over prepared protection reply");
             Check(Array.TrueForAll(prepared,delegate(byte value) {return value==0;}),"cancelled prepared protection bytes are cleared");
+            Check(!Directory.Exists(lastSaved),"late cancellation deletes committed request, encrypted reply and metadata");
         }
         string currentVin=Vin;
         Reject<InvalidOperationException>(delegate {EntryPoints.ExchangeProtection(Request(),source,delegate {return currentVin;},CancellationToken.None,store,

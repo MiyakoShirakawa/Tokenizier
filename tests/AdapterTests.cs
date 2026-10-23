@@ -98,11 +98,11 @@ internal static class AdapterTests
         string text="{\"vin17\":\""+Vin+"\",\"publicKey\":\"AA==\",\"certReqProfile\":\"crp_subCA_4ISTA\"}";
         Func<AuthRequest> request=delegate {return AuthRequest.Create("Sec4Diag",text,Encoding.UTF8.GetBytes(text),Vin,"request.json");};
         CaptureStore store=new CaptureStore(Path.Combine(root,"certificates"));
-        string currentVin=Vin,currentKey="AA=="; bool modified=false;
+        string currentVin=Vin,currentKey="AA==",lastSaved=null; bool modified=false;
         Action verify=delegate {if(modified) throw new InvalidOperationException("request changed");};
         EntryPoints.CaptureHandler save=delegate(AuthRequest req,CaptureStore target,Func<string,PreparedReply> prepare) {
             PreparedReply reply=prepare(CertificateReply);
-            return new CaptureOutcome {Action=CaptureAction.Saved,Reply=reply,SessionDirectory=target.Save(req,CertificateReply)};
+            return new CaptureOutcome {Action=CaptureAction.Saved,Reply=reply,SessionDirectory=lastSaved=target.Save(req,CertificateReply)};
         };
         var response=EntryPoints.ExchangeSec4Diag(request(),"CaSubCa",delegate {return currentVin;},delegate {return currentKey;},verify,store,save);
         Check(response.Response!=null && response.IsSuccessful,"native generic wrapper recognizes a delivered response");
@@ -133,6 +133,7 @@ internal static class AdapterTests
         Reject(delegate {EntryPoints.ExchangeSec4Diag(request(),"CaSubCa",delegate {return currentVin;},delegate {return currentKey;},verify,store,save);},"changed handler public key blocks delivery");currentKey="AA==";
         EntryPoints.CaptureHandler changeDuringWait=delegate(AuthRequest req,CaptureStore target,Func<string,PreparedReply> prepare) {CaptureOutcome outcome=save(req,target,prepare);modified=true;return outcome;};
         Reject(delegate {EntryPoints.ExchangeSec4Diag(request(),"CaSubCa",delegate {return currentVin;},delegate {return currentKey;},verify,store,changeDuringWait);},"request rechecked after manual wait");modified=false;
+        Check(!Directory.Exists(lastSaved),"late invalid certificate context removes committed capture files");
         EntryPoints.CaptureHandler nested=delegate(AuthRequest req,CaptureStore target,Func<string,PreparedReply> prepare) {
             Reject(delegate {EntryPoints.Collect(req,target,prepare,cancel);},"concurrent manual dialog is rejected");return cancel(req,target,prepare);
         };

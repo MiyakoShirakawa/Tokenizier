@@ -79,9 +79,9 @@ internal static class InstallerTests
     }
     private static OperationResult Run(string path,string action)
     {
-        string[] before=Directory.GetDirectories(Path.GetTempPath(),"SFA-Patch-*");
+        string[] before=Directory.GetDirectories(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows),"Temp"),"SFA-Patch-*");
         OperationResult result=new InstallerEngine(path).Execute(action);
-        Check(!Directory.GetDirectories(Path.GetTempPath(),"SFA-Patch-*").Except(before,StringComparer.OrdinalIgnoreCase).Any(),"temporary payload cleanup after "+action);
+        Check(!Directory.GetDirectories(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows),"Temp"),"SFA-Patch-*").Except(before,StringComparer.OrdinalIgnoreCase).Any(),"temporary payload cleanup after "+action);
         Console.WriteLine("RESULT "+action+" "+result.status+" "+result.ok+" "+result.message);
         if(!result.ok && !String.IsNullOrEmpty(result.error)) Console.WriteLine("ERROR "+result.error);
         return result;
@@ -109,17 +109,22 @@ internal static class InstallerTests
     private static void EndToEnd()
     {
         string path=Fixture(),before=Snapshot(path);
+        string target=Bin(path,"RheingoldProgramming.dll");
+        var acl=File.GetAccessControl(target);acl.SetAccessRuleProtection(true,true);File.SetAccessControl(target,acl);
+        string permissions=File.GetAccessControl(target).GetSecurityDescriptorSddlForm(System.Security.AccessControl.AccessControlSections.Access);
         OperationResult ready=Run(path,"Inspect");
         Check(ready.ok && ready.status=="Ready" && ready.canInstall && !ready.canRestore,"read-only inspection accepts the exact supported original files");
         Check(Snapshot(path)==before,"inspection performs no installation-directory writes");
         OperationResult applied=Run(path,"Apply");
         Check(applied.ok && applied.canRestore && !applied.canInstall,"single operation backs up and installs the embedded payload");State(path,true);
+        Check(File.GetAccessControl(target).GetSecurityDescriptorSddlForm(System.Security.AccessControl.AccessControlSections.Access)==permissions,"Apply preserves explicit protected target permissions");
         ClrProbe(path,"baseline generated package");
         string appliedSnapshot=Snapshot(path);
         Check(Run(path,"Apply").status=="AlreadyApplied" && Snapshot(path)==appliedSnapshot,"repeated installation makes no additional backup or target writes");
         Check(Run(path,"Inspect").status=="AlreadyApplied","installed status is detected from the verified journal and payload");
         OperationResult restored=Run(path,"Revert");
         Check(restored.ok && restored.canInstall && !restored.canRestore,"restore makes the installation available for another install");State(path,false);
+        Check(File.GetAccessControl(target).GetSecurityDescriptorSddlForm(System.Security.AccessControl.AccessControlSections.Access)==permissions,"Revert preserves explicit protected target permissions");
         string reverted=Snapshot(path);
         Check(Run(path,"Revert").status=="AlreadyReverted" && Snapshot(path)==reverted,"repeated restoration makes no target or backup changes");
         Check(Directory.Exists(Path.Combine(path,"_manual-auth-backup")),"restoration retains the verified backup");
@@ -298,7 +303,7 @@ internal static class InstallerTests
         try {
             stage=Path.GetFullPath(args[0]);root=Path.GetFullPath(args[1]);Directory.CreateDirectory(root);
             package=new JavaScriptSerializer().Deserialize<Package>(File.ReadAllText(Path.Combine(stage,@"dist\package.json")));
-            PrepareDependencies();EndToEnd();Rejections();TransactionFailures();VersionAndStructure();ResourcesAndIsolation();
+            count+=InstallerSecurityTests.Run(root);PrepareDependencies();EndToEnd();Rejections();TransactionFailures();VersionAndStructure();ResourcesAndIsolation();
             Application.EnableVisualStyles();Application.SetCompatibleTextRenderingDefault(false);UserInterface();
             Console.WriteLine("Passed "+count+" installer checks. Fixtures: "+root);return 0;
         } catch(Exception error) {Console.Error.WriteLine(error);return 1;}

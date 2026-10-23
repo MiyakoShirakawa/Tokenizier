@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Globalization;
 using System.IO;
 using System.Security.Cryptography;
@@ -168,6 +168,23 @@ namespace Bridge.IstaManualAuth
             finally { Array.Clear(protectedReply, 0, protectedReply.Length); }
         }
 
+        internal void Discard(AuthRequest request,string directory)
+        {
+            if(directory==null) return;
+            string expected=Path.Combine(root,request.RequestId);
+            if(!String.Equals(Path.GetFullPath(directory),expected,StringComparison.OrdinalIgnoreCase))
+                throw new InvalidOperationException("无法匹配认证请求。");
+            OwnedFiles.CheckPath(root,expected);
+            if(!Directory.Exists(expected)) return;
+            foreach(string name in new[] {"session.json","reply.dpapi","request.json"}) {
+                string path=Path.Combine(expected,name);OwnedFiles.CheckPath(root,path);File.Delete(path);
+            }
+            string exports=Path.Combine(expected,"request-export");
+            OwnedFiles.CheckPath(root,exports);
+            if(Directory.Exists(exports) && Directory.GetFileSystemEntries(exports).Length==0) Directory.Delete(exports,false);
+            if(Directory.GetFileSystemEntries(expected).Length==0) Directory.Delete(expected,false);
+        }
+
         internal static void ExportRequest(AuthRequest request, string path)
         {
             request.Verify();
@@ -263,9 +280,12 @@ namespace Bridge.IstaManualAuth
             verify();
             if(bindContext!=null) bindContext(request,verify);
             CaptureOutcome outcome=Collect(request,store,delegate(string text) {verify();return new PreparedReply {CertificateResponse=ReplyAdapter.ParseSec4Diag(request,text,route)};},capture);
-            verify();
-            if(outcome.Reply==null || outcome.Reply.CertificateResponse==null) throw new InvalidOperationException("回复内容不完整。");
-            return new WebCallResponse<Sec4DiagResponseData> {Response=outcome.Reply.CertificateResponse};
+            try {
+                verify();
+                if(outcome.Reply==null || outcome.Reply.CertificateResponse==null) throw new InvalidOperationException("回复内容不完整。");
+                return new WebCallResponse<Sec4DiagResponseData> {Response=outcome.Reply.CertificateResponse};
+            }
+            catch {store.Discard(request,outcome.SessionDirectory);throw;}
         }
 
         public static string CaptureTokenFile(string path,string nativeFileName,object session,bool isBackground)
@@ -339,6 +359,7 @@ namespace Bridge.IstaManualAuth
                 // The native caller owns saving and consuming the original response.
                 return new UTF8Encoding(false,true).GetString(outcome.Reply.TokenBytes);
             }
+            catch {store.Discard(request,outcome.SessionDirectory);throw;}
             finally {if(outcome.Reply!=null && outcome.Reply.TokenBytes!=null) Array.Clear(outcome.Reply.TokenBytes,0,outcome.Reply.TokenBytes.Length);}
         }
 
@@ -412,6 +433,7 @@ namespace Bridge.IstaManualAuth
                     if(!String.Equals(currentVin(),request.Vin,StringComparison.OrdinalIgnoreCase)) throw new InvalidOperationException("请求与当前车辆不匹配。");
                     string directory=registry.Attach(session,outcome.SessionDirectory);completed=true;return directory;
                 }
+                catch {store.Discard(request,outcome.SessionDirectory);throw;}
                 finally {if(outcome.Reply!=null && outcome.Reply.TokenBytes!=null) Array.Clear(outcome.Reply.TokenBytes,0,outcome.Reply.TokenBytes.Length);}
             }
             finally {if(!completed) registry.FinishCapture(session,null,false,request.RequestId);}

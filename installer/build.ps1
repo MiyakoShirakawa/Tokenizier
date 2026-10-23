@@ -11,7 +11,7 @@ $releasePath=Join-Path $stagePath 'release'
 [void][IO.Directory]::CreateDirectory($releasePath)
 $approved=Get-Content -LiteralPath (Join-Path $stagePath 'evidence\authentication-acceptance.json') -Raw | ConvertFrom-Json
 $package=Get-Content -LiteralPath (Join-Path $stagePath 'dist\package.json') -Raw | ConvertFrom-Json
-if ($approved.nativeModifiedMethods -ne 16 -or $approved.tests.totalIndividualChecks -ne 632 -or -not $approved.tests.uiVerified) {throw 'Unexpected authentication staging verification.'}
+if ($approved.nativeModifiedMethods -ne 16 -or $approved.tests.totalIndividualChecks -ne 637 -or -not $approved.tests.uiVerified) {throw 'Unexpected authentication staging verification.'}
 if (($package.files | ConvertTo-Json -Depth 5 -Compress) -cne ($approved.files | ConvertTo-Json -Depth 5 -Compress)) {throw 'Package differs from verified authentication payload.'}
 foreach($source in $approved.source) {
     if((Get-FileHash -LiteralPath (Join-Path $stagePath $source.path)).Hash -ine $source.sha256) {throw ('Source changed since authentication checks: '+$source.path)}
@@ -38,7 +38,8 @@ foreach ($item in @(
     @{name='Mono.Cecil.dll';path=(Join-Path $stagePath 'tools\Mono.Cecil.dll')},
     @{name='THIRD-PARTY-NOTICES.txt';path=(Join-Path $stagePath 'dist\THIRD-PARTY-NOTICES.txt')},
     @{name='manage.ps1';path=(Join-Path $stagePath 'manage.ps1')},
-    @{name='Runner.ps1';path=(Join-Path $installerPath 'src\Runner.ps1')}
+    @{name='Runner.ps1';path=(Join-Path $installerPath 'src\Runner.ps1')},
+    @{name='PathGuard.cs';path=(Join-Path $installerPath 'src\PathGuard.cs')}
 )) {
     $resources += [pscustomobject]@{name=$item.name;path=$item.path;sha256=(Get-FileHash -LiteralPath $item.path).Hash.ToLowerInvariant()}
 }
@@ -55,7 +56,7 @@ $catalogPath=Join-Path $objPath 'PayloadCatalog.cs'
 $exePath=Join-Path $releasePath 'SFA安全认证补丁.exe'
 $refs=@('System.dll','System.Core.dll','System.Drawing.dll','System.Windows.Forms.dll','System.Web.Extensions.dll' | ForEach-Object {'/reference:'+(Join-Path $frameworkPath $_)})
 $embed=@($resources | ForEach-Object {'/resource:'+$_.path+',SfaPayload.'+$_.name})
-& $compiler /nologo /target:winexe /platform:x64 /optimize+ /warnaserror+ ('/out:'+$exePath) ('/win32manifest:'+(Join-Path $installerPath 'src\installer.manifest')) @refs @embed $catalogPath (Join-Path $installerPath 'src\InstallerEngine.cs') (Join-Path $installerPath 'src\InstallerWindow.cs')
+& $compiler /nologo /target:winexe /platform:x64 /optimize+ /warnaserror+ ('/out:'+$exePath) ('/win32manifest:'+(Join-Path $installerPath 'src\installer.manifest')) @refs @embed $catalogPath (Join-Path $installerPath 'src\InstallerEngine.cs') (Join-Path $installerPath 'src\PathGuard.cs') (Join-Path $installerPath 'src\InstallerWindow.cs')
 if ($LASTEXITCODE -ne 0) {throw 'Installer compilation failed.'}
 $record=[ordered]@{name='SFA安全认证补丁';versionPolicy='no-version-allowlist';nativePayloadSource='generated-from-installed-files';patchId=$patchId;file='SFA安全认证补丁.exe';sha256=(Get-FileHash -LiteralPath $exePath).Hash.ToLowerInvariant();size=(Get-Item -LiteralPath $exePath).Length;resources=@($resources | Select-Object name,sha256);nativeServicesExecuted=$false;installed=$false}
 [IO.File]::WriteAllText((Join-Path $releasePath 'installer-package.json'),($record | ConvertTo-Json -Depth 7),(New-Object Text.UTF8Encoding($false)))

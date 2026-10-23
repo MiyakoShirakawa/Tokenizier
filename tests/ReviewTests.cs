@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.IO;
 using System.Text;
 using System.Threading;
@@ -79,6 +79,7 @@ internal static class ReviewTests
                     return new CaptureOutcome {Action=CaptureAction.Saved,Reply=value,SessionDirectory=saved};
                 });},"native cancellation after save blocks token handoff");
             Check(prepared!=null && Array.TrueForAll(prepared,b=>b==0),"cancelled handoff clears prepared reply bytes");
+            Check(!Directory.Exists(Path.Combine(root,"cancel-after-sessions",request.RequestId)),"cancelled direct handoff removes committed capture files");
             string path;
             Reject<OperationCanceledException>(delegate {registry.TryAcquire(owner,delegate {return Vin;},out path);},"cancelled saved response cannot become importable");
             Check(Directory.GetFiles(Path.Combine(root,"cancel-after-work"),"*_response.json",SearchOption.AllDirectories).Length==0,"cancelled collection never materializes plaintext");
