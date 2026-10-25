@@ -9,7 +9,6 @@
 !/installer/
 !/docs/
 !/tools/
-!/.github/
 /tools/*
 !/tools/*.nupkg
 !/tools/*.LICENSE.txt

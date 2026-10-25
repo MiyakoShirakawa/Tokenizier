@@ -21,6 +21,7 @@ ISTA 原生人工导入设置工具。检测并启用 SFA 管理界面和人工�
 使用 Windows x64、Windows PowerShell 和 .NET Framework C# 编译器构建。构建从仓库内固定哈希的 NuGet 包恢复 `tools/dnlib.dll`，解析器和许可证文本随构建嵌入程序，运行时使用单个 EXE。
 
 ```powershell
+.\installer\tests\LocalCi.ps1
 .\installer\build.ps1
 .\installer\tests\NativeSettingsRulesTests.ps1
 .\installer\tests\ProtectedSettingsRulesTests.ps1
@@ -34,5 +35,7 @@ ISTA 原生人工导入设置工具。检测并启用 SFA 管理界面和人工�
 ```
 
 构建脚本先运行设置逻辑定向测试，然后生成 `release/SFA安全认证补丁.exe`。文件存储测试使用独立临时目录，注册表操作使用模拟存储。规则识别测试需要离线原始样本，可通过 `SFA_TEST_GUI`、`SFA_TEST_CORE`、`SFA_TEST_PROGRAMMING` 指定三个输入文件；测试不会执行输入程序集。
+
+`LocalCi.ps1` 统一执行构建、设置、旧包恢复、更新事务和 CIL 对照测试，不需要 ISTA 样本。结果与日志保存在 `installer/obj/local-ci/`。
 
 真实车辆会话、作业入口显示、合法令牌导入和 ECU 最终结果仍需现场验收。配置文件和真实请求、回复、许可证、密钥及安装备份不得提交到仓库。
