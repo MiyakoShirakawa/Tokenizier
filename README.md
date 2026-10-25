@@ -24,6 +24,7 @@ ISTA 原生人工导入设置工具。检测并启用 SFA 管理界面和人工�
 .\installer\build.ps1
 .\installer\tests\NativeSettingsRulesTests.ps1
 .\installer\tests\ProtectedSettingsRulesTests.ps1
+.\installer\tests\ProtectedCilEvaluatorTests.ps1
 .\installer\tests\PreviousInstallationRecoveryTests.ps1
 .\installer\tests\InstallationUpdateTests.ps1
 .\installer\tests\InstallationUpdateCombinationTests.ps1

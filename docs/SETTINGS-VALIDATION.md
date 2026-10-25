@@ -25,6 +25,6 @@ Update planning first verifies the predecessor package, payload, originals, targ
 
 File recovery includes bytes, existence, DACL, attributes, creation time and last-write time. It does not claim forensic preservation of owner, SACL or alternate data streams. Original backups and update snapshots remain available.
 
-GitHub Actions runs 474 checks using synthetic inputs and isolated temporary directories, without proprietary ISTA images. Build dependencies are restored from pinned packages committed to the repository. The full raw-image and combination suites require separately supplied offline originals through SFA_TEST_GUI, SFA_TEST_CORE, SFA_TEST_PROGRAMMING and SFA_TEST_PROTECTED_ROOT.
+GitHub Actions runs 1,774 checks using synthetic inputs and isolated temporary directories, without proprietary ISTA images. Build dependencies are restored from pinned packages committed to the repository. The full raw-image and combination suites require separately supplied offline originals through SFA_TEST_GUI, SFA_TEST_CORE, SFA_TEST_PROGRAMMING and SFA_TEST_PROTECTED_ROOT.
 
 Physical tests use temporary directories and simulated registry stores. Packaged inspection reads only the three Boolean settings at their known locations. No vehicle connection, real token import, real installation update, or actual power-loss test was performed. Native UI availability and legitimate token acceptance require field acceptance.
