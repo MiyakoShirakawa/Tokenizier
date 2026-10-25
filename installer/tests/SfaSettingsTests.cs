@@ -1,4 +1,5 @@
 using System;
+using System.IO;
 using System.Collections.Generic;
 using System.Text;
 using Bridge.SfaPatch;
@@ -174,6 +175,24 @@ internal static class SfaSettingsTests
         s=new Store();original=Convert.ToBase64String(s.config);s.Set(0,A,1,"false");s.failRegistryWrite=true;Check(Fails(s,"Apply"),"registry failure after config write reported");if(s.journal!=null)SfaSettings.Run(s,"Revert");Check(Convert.ToBase64String(s.config)==original && s.ReadRegistry(0,A).Data=="false","partial apply recovered config and registry");
         s=new Store();s.Set(0,A,1,"false");SfaSettings.Run(s,"Apply");s.Set(0,A,1,"third party edit");Check(Fails(s,"Revert") && s.ReadRegistry(0,A).Data=="third party edit" && s.journal!=null,"registry drift refused without overwriting external change");
     }
+    static void ProtectedConfiguration()
+    {
+        foreach(string section in new[]{"<appSettings configProtectionProvider=\"DataProtectionConfigurationProvider\"/>","<appSettings><EncryptedData xmlns=\"http://www.w3.org/2001/04/xmlenc#\"/></appSettings>","<appSettings><enc:EncryptedData xmlns:enc=\"http://www.w3.org/2001/04/xmlenc#\"/></appSettings>"}) {
+            var store=new Store();store.config=Encoding.UTF8.GetBytes("<configuration>"+section+"</configuration>");string original=Convert.ToBase64String(store.config);
+            Check(Fails(store,"Inspect"),"encrypted settings structure is not reported as editable");
+            Check(Fails(store,"Apply") && store.journal==null && store.configWrites==0 && store.registryWrites==0 && Convert.ToBase64String(store.config)==original,"encrypted settings rejected before backup and mutation");
+        }
+        string path=Path.Combine(Path.GetTempPath(),"SFA-protected-config-"+Guid.NewGuid().ToString("N")+".config");
+        File.WriteAllText(path,"<configuration><appSettings><add key=\"Fixture\" value=\"keep\"/></appSettings></configuration>");
+        var map=new System.Configuration.ExeConfigurationFileMap {ExeConfigFilename=path};
+        var config=System.Configuration.ConfigurationManager.OpenMappedExeConfiguration(map,System.Configuration.ConfigurationUserLevel.None);
+        config.AppSettings.SectionInformation.ProtectSection("DataProtectionConfigurationProvider");config.Save();byte[] encrypted=File.ReadAllBytes(path);
+        Check(System.Configuration.ConfigurationManager.OpenMappedExeConfiguration(map,System.Configuration.ConfigurationUserLevel.None).AppSettings.Settings["Fixture"].Value=="keep","real DPAPI fixture is accepted by native configuration reader");
+        var actual=new Store();actual.config=encrypted;
+        Check(Fails(actual,"Apply") && actual.journal==null && actual.configWrites==0 && actual.registryWrites==0 && Convert.ToBase64String(actual.config)==Convert.ToBase64String(encrypted),"real DPAPI configuration remains byte-exact after refused apply");
+        actual=AppliedPair();var journal=new System.Web.Script.Serialization.JavaScriptSerializer().Deserialize<SfaSettings.Journal>(actual.journal);journal.Before=Convert.ToBase64String(encrypted);actual.journal=new System.Web.Script.Serialization.JavaScriptSerializer().Serialize(journal);
+        Check(SfaSettings.Run(actual,"Revert").ok && Convert.ToBase64String(actual.config)==Convert.ToBase64String(encrypted),"existing backup can restore encrypted original without parsing it");
+    }
     sealed class FileStore : ISfaSettingsStore, IDisposable
     {
         readonly ISfaSettingsStore disk;
@@ -315,5 +334,5 @@ internal static class SfaSettingsTests
         foreach(string name in new[]{"RheingoldProgramming.dll","Bridge.IstaManualAuth.dll","QRCoder.dll"})Check(SfaSettings.BlocksModification("IstaServicesHost",new[]{"kernel32.dll",name}),"loaded restored module blocks writes: "+name);
         Check(!SfaSettings.BlocksModification("IstaServicesHost",new[]{"kernel32.dll"}),"service without restored modules permits the operation");
     }
-    static int Main(string[] args){try{if(args.Length>0 && args[0]=="files"){Files();Console.WriteLine("PASS "+count+" filesystem assertions");return 0;}Check(SfaSettings.SameUser("S-1","S-1"),"same account accepted");Check(!SfaSettings.SameUser("S-1","S-2") && !SfaSettings.SameUser(null,"S-1"),"different or unknown account rejected");ProcessGuard();Roundtrip();Registry();Version460Registry();BooleanValues();VersionMatrix();VersionFailures();Failures();EmptyValuesAndRecovery();InterruptedRecords();Console.WriteLine("PASS "+count+" targeted assertions");return 0;}catch(Exception ex){Console.Error.WriteLine(ex);return 1;}}
+    static int Main(string[] args){try{if(args.Length>0 && args[0]=="files"){Files();Console.WriteLine("PASS "+count+" filesystem assertions");return 0;}Check(SfaSettings.SameUser("S-1","S-1"),"same account accepted");Check(!SfaSettings.SameUser("S-1","S-2") && !SfaSettings.SameUser(null,"S-1"),"different or unknown account rejected");ProcessGuard();Roundtrip();Registry();Version460Registry();BooleanValues();VersionMatrix();VersionFailures();Failures();ProtectedConfiguration();EmptyValuesAndRecovery();InterruptedRecords();Console.WriteLine("PASS "+count+" targeted assertions");return 0;}catch(Exception ex){Console.Error.WriteLine(ex);return 1;}}
 }

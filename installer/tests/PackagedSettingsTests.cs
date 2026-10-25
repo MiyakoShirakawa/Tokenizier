@@ -16,7 +16,7 @@ internal static class PackagedSettingsTests
                 if(name.StartsWith("Rheingold",StringComparison.Ordinal) || name=="ISTAGUI") vendorLoaded=true;
             };
             string root=Path.GetDirectoryName(args[0]),bin=Path.Combine(root,@"TesterGUI\bin\Release");
-            Assembly package=Assembly.LoadFile(Path.GetFullPath(args[0]));
+            Assembly package=Assembly.LoadFrom(Path.GetFullPath(args[0]));
             Type coordinator=package.GetType("Bridge.SfaPatch.InstallationUpdate",true);
             var execute=coordinator.GetMethod("Execute",BindingFlags.Static|BindingFlags.NonPublic,null,new[]{typeof(string),typeof(string)},null);
             object result=execute.Invoke(null,new object[]{root,"Inspect"});
@@ -28,8 +28,8 @@ internal static class PackagedSettingsTests
                 int[] locations=(int[])rules.GetType().GetProperty("RegistryLocations",BindingFlags.NonPublic|BindingFlags.Instance).GetValue(rules,null);
                 int[] expected=(args.Length>1 && args[1]=="protected")?new[]{0,1,2}:new[]{1,2};
                 Check(locations.SequenceEqual(expected),"single EXE discovers native rule order");
-                Assembly parser=AppDomain.CurrentDomain.GetAssemblies().Single(a=>a.GetName().Name=="dnlib");
-                Check(String.IsNullOrEmpty(parser.Location),"metadata parser loaded from embedded bytes");
+                Check(package.GetType("dnlib.DotNet.ModuleDefMD",true).Assembly==package,"metadata parser is linked into the application");
+                Check(!package.GetReferencedAssemblies().Any(a=>a.Name=="dnlib") && !AppDomain.CurrentDomain.GetAssemblies().Any(a=>a.GetName().Name=="dnlib"),"no external parser reference or assembly is loaded");
                 Check(package.GetManifestResourceNames().Contains("Bridge.SfaPatch.dnlib.LICENSE.txt"),"parser license included in package");
                 bool denied=false;
                 try {using(var writer=File.Open(Path.Combine(bin,"RheingoldCoreFramework.dll"),FileMode.Open,FileAccess.Write,FileShare.ReadWrite)) { }} catch(IOException) {denied=true;}

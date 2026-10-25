@@ -28,4 +28,11 @@ if($LASTEXITCODE -ne 0){throw 'Packaged settings test compilation failed.'}
 if(Test-Path -LiteralPath (Join-Path $fixtureRoot 'dnlib.dll')){throw 'Embedded parser test must not have a sidecar dependency.'}
 if($Protected){& $probe $package protected}else{& $probe $package}
 if($LASTEXITCODE -ne 0){throw 'Packaged settings test failed.'}
+Copy-Item -LiteralPath (Join-Path $stage 'tools\dnlib.dll') -Destination (Join-Path $fixtureRoot 'dnlib.dll')
+if($Protected){& $probe $package protected}else{& $probe $package}
+if($LASTEXITCODE -ne 0){throw 'Packaged settings test with a sidecar failed.'}
+$sidecar=Join-Path $fixtureRoot 'dnlib.dll'
+[IO.File]::WriteAllBytes($sidecar,([IO.File]::ReadAllBytes($sidecar)+[byte[]]@(1,2,3,4)))
+if($Protected){& $probe $package protected}else{& $probe $package}
+if($LASTEXITCODE -ne 0){throw 'Packaged settings test with an altered sidecar failed.'}
 Write-Output ('Fixture retained: '+$fixtureRoot)

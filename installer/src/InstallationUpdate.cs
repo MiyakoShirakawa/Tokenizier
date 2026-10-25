@@ -212,7 +212,6 @@ namespace Bridge.SfaPatch
         }
         internal static OperationResult Execute(string root,string action)
         {
-            NativeSettingsDependency.Initialize();
             try {using(var persistence=new WindowsPersistence(root))return Execute(new Dependencies {Persistence=persistence,Open=delegate{return new RealStore(root);},DiscoverFiles=delegate{return PreviousInstallationRecovery.Discover(root);},BeginFiles=delegate(PreviousInstallationRecovery.Plan plan){return PreviousInstallationRecovery.Begin(root,plan);},OpenPendingFiles=delegate{return PreviousInstallationRecovery.OpenPending(root);},FileRollbackComplete=delegate(string session){return PreviousInstallationRecovery.IsRollbackComplete(root,session);},DiscoverRules=DiscoverInputs},action);}
             catch(Exception error) {if(error.Message.Any(character=>character>127))throw;throw new IOException("无法完成安装更新，请保留现有文件并使用恢复设置。",error);}
         }

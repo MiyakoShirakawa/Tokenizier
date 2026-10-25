@@ -7,7 +7,7 @@ $installerPath=Split-Path -Parent $PSScriptRoot
 $frameworkPath=Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319'
 $obj=Join-Path $installerPath 'obj'
 [void][IO.Directory]::CreateDirectory($obj)
-$refs=@('System.dll','System.Core.dll','System.Xml.dll','System.Web.Extensions.dll' | ForEach-Object {'/reference:'+(Join-Path $frameworkPath $_)})
+$refs=@('System.dll','System.Core.dll','System.Xml.dll','System.Web.Extensions.dll','System.Configuration.dll' | ForEach-Object {'/reference:'+(Join-Path $frameworkPath $_)})
 $stage=Split-Path -Parent $installerPath
 $parser=Join-Path $stage 'tools\dnlib.dll'
 Copy-Item -LiteralPath $parser -Destination (Join-Path $obj 'dnlib.dll') -Force

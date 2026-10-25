@@ -3,6 +3,15 @@ param()
 $ErrorActionPreference='Stop'
 Set-StrictMode -Version Latest
 $stage=Split-Path -Parent $PSScriptRoot
+$linkerArchive=Join-Path $stage 'tools\ilrepack.2.0.44.nupkg'
+$linker=Join-Path $stage 'tools\ILRepack.exe'
+if((Get-FileHash -LiteralPath $linkerArchive -Algorithm SHA256).Hash -ine 'baa381c5e17130aa80851c4407327725386b0b8d4e91985484b458ef86f63b0c'){throw 'Linker archive hash mismatch.'}
+Add-Type -AssemblyName System.IO.Compression.FileSystem
+if(!(Test-Path -LiteralPath $linker)){
+ $linkerZip=[IO.Compression.ZipFile]::OpenRead($linkerArchive)
+ try{[IO.Compression.ZipFileExtensions]::ExtractToFile($linkerZip.GetEntry('tools/ILRepack.exe'),$linker,$false)}finally{$linkerZip.Dispose()}
+}
+if((Get-FileHash -LiteralPath $linker -Algorithm SHA256).Hash -ine 'cbe6df8661c45d710f4168ec527923520581b9ef0113478dde3650d7ec7231ba'){throw 'Linker hash mismatch.'}
 $archive=Join-Path $stage 'tools\dnlib.4.5.0.nupkg'
 $parser=Join-Path $stage 'tools\dnlib.dll'
 $expected='97ef5328d1d1703924c48d9cd1d45b7227fe3836e116dcded623b6a0dbd52c23'

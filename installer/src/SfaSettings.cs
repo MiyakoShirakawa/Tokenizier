@@ -84,6 +84,7 @@ namespace Bridge.SfaPatch
             if(doc.DocumentElement==null || doc.DocumentElement.Name!="configuration") throw new InvalidDataException("ISTA 配置文件格式不正确。");
             if(doc.SelectNodes("/configuration/appSettings").Count>1) throw new InvalidDataException("ISTA 配置包含重复的 appSettings。");
             var settings=doc.SelectSingleNode("/configuration/appSettings") as XmlElement;
+            if(settings!=null && (settings.HasAttribute("configProtectionProvider") || settings.SelectNodes("*[local-name()='EncryptedData']").Count!=0)) throw new InvalidDataException("此安装使用加密配置，无法修改认证设置。");
             if(settings!=null && (settings.HasAttribute("file") || settings.HasAttribute("configSource"))) throw new InvalidDataException("此安装使用独立配置文件，请先由软件提供方确认配置位置。");
             return doc;
         }
@@ -334,7 +335,7 @@ namespace Bridge.SfaPatch
                 }
                 return bytes;
             }
-            public NativeSettingsRules ReadRules() {NativeSettingsDependency.Initialize();if(rules==null) rules=DiscoverRules(RuleBytes());return rules;}
+            public NativeSettingsRules ReadRules() {if(rules==null) rules=DiscoverRules(RuleBytes());return rules;}
             [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
             private static NativeSettingsRules DiscoverRules(byte[][] bytes) {return NativeSettingsRules.Discover(bytes[0],bytes[1],bytes[2]);}
             public void VerifyRules(NativeSettingsRules expected)

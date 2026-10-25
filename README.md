@@ -12,13 +12,13 @@ ISTA 原生人工导入设置工具。检测并启用 SFA 管理界面和人工�
 
 已有本工具修改记录的安装，会先校验并恢复备份中的原始文件和设置，再启用人工导入。原有备份及更新前快照都会保留；备份不完整或文件存在其他修改时停止操作。更新失败会恢复到更新前的状态；启用成功后点击「恢复设置」，返回原始安装的设置。
 
-支持常规 `ISTAGUI.exe.config` 的 appSettings。使用外部 file/configSource 的安装会显示明确提示并停止。无需修改全局 IGNORE.REGKEYS 设置。
+支持常规 `ISTAGUI.exe.config` 的 appSettings。使用加密配置或外部 file/configSource 的安装会显示明确提示并停止。无需修改全局 IGNORE.REGKEYS 设置。
 
 启用前自动检测安装中的原生设置规则，无需按版本号登记。规则检测覆盖已验证的普通及受保护程序集结构，检测未通过时停止写入，已有备份仍可恢复。
 
 ## 构建与定向验证
 
-使用 Windows x64、Windows PowerShell 和 .NET Framework C# 编译器构建。构建从仓库内固定哈希的 NuGet 包恢复 `tools/dnlib.dll`，解析器和许可证文本随构建嵌入程序，运行时使用单个 EXE。
+使用 Windows x64、Windows PowerShell 和 .NET Framework C# 编译器构建。构建从仓库内固定哈希的 NuGet 包恢复构建组件，将解析器代码链接到应用程序，并保留许可证文本，运行时使用单个 EXE。
 
 ```powershell
 .\installer\tests\LocalCi.ps1
