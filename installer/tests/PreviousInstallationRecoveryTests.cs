@@ -29,9 +29,10 @@ internal static class PreviousInstallationRecoveryTests
         internal string Journal;
         internal int Writes,FailAt,Saves,FailSaveAt;internal bool FailAfterSave;
         internal Action AfterJournal;
+        internal Action AfterMutation;
         public byte[] Read(string name) {byte[] bytes;return Files.TryGetValue(name,out bytes)?(byte[])bytes.Clone():null;}
-        public void Replace(string name,byte[] bytes) {Writes++;if(Writes==FailAt)throw new IOException("injected");Files[name]=(byte[])bytes.Clone();}
-        public void Delete(string name) {Writes++;if(Writes==FailAt)throw new IOException("injected");Files.Remove(name);}
+        public void Replace(string name,byte[] bytes) {Writes++;if(Writes==FailAt)throw new IOException("injected");Files[name]=(byte[])bytes.Clone();var callback=AfterMutation;AfterMutation=null;if(callback!=null)callback();}
+        public void Delete(string name) {Writes++;if(Writes==FailAt)throw new IOException("injected");Files.Remove(name);var callback=AfterMutation;AfterMutation=null;if(callback!=null)callback();}
         public string ReadJournal() {return Journal;}
         public void WriteJournal(string session,string text) {Saves++;if(Saves==FailSaveAt && !FailAfterSave)throw new IOException("injected journal failure");Journal=text;var callback=AfterJournal;AfterJournal=null;if(callback!=null)callback();if(Saves==FailSaveAt && FailAfterSave)throw new IOException("injected failure after journal write");}
         public byte[] ReadBlob(string session,string digest) {byte[] value;return Blobs.TryGetValue(session+digest,out value)?(byte[])value.Clone():null;}
@@ -115,6 +116,16 @@ internal static class PreviousInstallationRecoveryTests
     }
     private static void Interrupted()
     {
+        foreach(bool duringWrite in new[]{false,true}) {
+            var store=Fixture(2);var before=Hashes(store);var plan=PreviousInstallationRecovery.Discover(store);
+            using(var transaction=PreviousInstallationRecovery.Begin(store,plan))transaction.CleanOriginals();
+            string target=Bin+"RheingoldProgramming.dll";byte[] expected=store.Read(target),foreign=Bytes("EXTERNAL DURING ROLLBACK");Action inject=delegate{store.Files[target]=foreign;};
+            if(duringWrite)store.AfterMutation=inject;else store.AfterJournal=inject;
+            using(var transaction=PreviousInstallationRecovery.OpenPending(store)) {
+                Check(Fails(transaction.Rollback) && Hash(store.Read(target))==Hash(foreign) && transaction.Status=="RollingBack" && PreviousInstallationRecovery.OpenPending(store)!=null,"concurrent rollback change is preserved and remains pending: "+duringWrite);
+                store.Files[target]=expected;transaction.Rollback();Check(Equal(store,before),"rollback retries after concurrent conflict is resolved: "+duringWrite);
+            }
+        }
         for(int applied=0;applied<=7;applied++) {
             Store store=Fixture(2);var before=Hashes(store);var plan=PreviousInstallationRecovery.Discover(store);
             using(var transaction=PreviousInstallationRecovery.Begin(store,plan)) transaction.CleanOriginals();

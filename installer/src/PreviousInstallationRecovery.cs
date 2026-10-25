@@ -279,6 +279,7 @@ namespace Bridge.SfaPatch
             private void Write(int index,bool after)
             {
                 Record record=journal.Files[index];byte[] bytes=Blob(after?record.After:record.Before);
+                if(!after) {string current=Hash(store.Read(record.Path));Require(current==record.Before || current==record.After,"Recovery rollback target changed before its write");}
                 if(bytes==null)store.Delete(record.Path);else store.Replace(record.Path,bytes);
                 RestoreMetadata(record,after);
                 Require(Hash(store.Read(record.Path))==(after?record.After:record.Before),"Recovery target readback failed");

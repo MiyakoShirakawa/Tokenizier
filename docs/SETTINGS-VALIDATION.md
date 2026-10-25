@@ -4,7 +4,7 @@ The application enables ISTA's two native SFA display settings. It restores veri
 
 The reader is identified from the current GUI, Core and Programming images. Assembly versions, obfuscated names, metadata tokens and encrypted resource names are not admission keys. The protected resource evaluator interprets bounded CIL against metadata models; vendor code is never loaded into the CLR. Protection startup, license checks and token validation remain native.
 
-Offline acceptance on 2026-10-25 passed 2,032 checks:
+Offline acceptance on 2026-10-25 passed 2,036 checks:
 
 | Scope | Checks |
 | --- | ---: |
@@ -13,7 +13,7 @@ Offline acceptance on 2026-10-25 passed 2,032 checks:
 | Protected raw reader, resources and PE mutations | 56 |
 | Synthetic CIL / CLR arithmetic comparisons | 1,300 |
 | Configuration file storage, both sample families | 30 |
-| Previous package restoration | 84 |
+| Previous package restoration | 88 |
 | Installation update transactions | 87 |
 | Physical update combinations, both sample families | 60 |
 | Linked parser, sidecar isolation and packaged inspection | 54 |
@@ -25,7 +25,7 @@ Update planning first verifies the predecessor package, payload, originals, targ
 
 File recovery includes bytes, existence, DACL, attributes, creation time and last-write time. It does not claim forensic preservation of owner, SACL or alternate data streams. Original backups and update snapshots remain available.
 
-Local CI runs 1,783 checks using synthetic inputs and isolated temporary directories, without proprietary ISTA images. Run installer/tests/LocalCi.ps1; its report and step logs are written under installer/obj/local-ci/. Build dependencies are restored from pinned packages committed to the repository. The full raw-image and combination suites require separately supplied offline originals through SFA_TEST_GUI, SFA_TEST_CORE, SFA_TEST_PROGRAMMING and SFA_TEST_PROTECTED_ROOT.
+Local CI runs 1,787 checks using synthetic inputs and isolated temporary directories, without proprietary ISTA images. Run installer/tests/LocalCi.ps1; its report and step logs are written under installer/obj/local-ci/. Build dependencies are restored from pinned packages committed to the repository. The full raw-image and combination suites require separately supplied offline originals through SFA_TEST_GUI, SFA_TEST_CORE, SFA_TEST_PROGRAMMING and SFA_TEST_PROTECTED_ROOT.
 
 The parser is linked into the application during the build. The distribution has no external dnlib assembly reference or runtime assembly resolver. Fresh-process tests with absent, valid and modified sidecars verify that external parser assemblies are never loaded. Encrypted appSettings, including a native DPAPI fixture, are refused before writes; restoring a recorded encrypted original remains supported.
 
