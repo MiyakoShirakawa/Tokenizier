@@ -1,38 +1,41 @@
 # Tokenizier
 
-SFA安全认证补丁的源代码。为 ISTA 提供完整认证请求展示、复制和导出、人工回复录入，以及向原生证书和安全令牌处理链交付完整 JSON 的适配。
+ISTA 原生人工导入设置工具。检测并启用 SFA 管理界面和人工导入选项，自动处理配置文件与注册表优先级，提供备份和恢复。
 
-认证有效性由 ISTA 原生流程判断。请求、VIN、会话、公钥及有效期检查继续生效；格式检查和保存成功不代表认证通过。回复交回对应的 ISTA 原生流程继续处理，补丁不单独启动 ABL 或车辆写入。
+## 使用
 
-## 构建环境
+关闭 ISTA，将 `SFA安全认证补丁.exe` 放在包含 `TesterGUI` 文件夹的 ISTA 根目录，运行后点击「启用人工导入」。完成后重启 ISTA，并建立新的车辆作业。需要撤销时点击「恢复设置」。
 
-- Windows x64、Windows PowerShell 5.1、.NET Framework 4.x 及其 C# 编译器。
-- 自行提供合法持有的 ISTA 原始程序集和安装依赖。源代码构建基线为 `4.60.30.33676`。
-- 两个固定版本的公开构建依赖包及许可证位于 `tools`；构建时核对 SHA-256 并解压所需文件，不联网下载依赖。
+软件启用两个原生显示选项，由 ISTA 校验令牌和执行 ECU 操作。显示选项不保证对应车辆的作业数据库包含该功能。
 
-将原始 `RheingoldVehicleCommunication.dll` 和 `RheingoldProgramming.dll` 放入 `inputs/originals`，将原始 `RheingoldSessionController.dll` 放入 `inputs`。这些文件不进入 Git。
+备份保存在配置文件旁的 `.Bridge-SfaSettings-*` 目录。重复操作不会覆盖首次备份。若配置或相关注册表值发生其他变化，恢复会停止并保留备份。请保留该目录，不要手动编辑。
+
+已有本工具修改记录的安装，会先校验并恢复备份中的原始文件和设置，再启用人工导入。原有备份及更新前快照都会保留；备份不完整或文件存在其他修改时停止操作。更新失败会恢复到更新前的状态；启用成功后点击「恢复设置」，返回原始安装的设置。
+
+支持常规 `ISTAGUI.exe.config` 的 appSettings。使用加密配置或外部 file/configSource 的安装会显示明确提示并停止。无需修改全局 IGNORE.REGKEYS 设置。
+
+启用前自动检测安装中的原生设置规则，无需按版本号登记。规则检测覆盖已验证的普通及受保护程序集结构，检测未通过时停止写入，已有备份仍可恢复。
+
+## 构建与定向验证
+
+使用 Windows x64、Windows PowerShell 和 .NET Framework C# 编译器构建。构建从仓库内固定哈希的 NuGet 包恢复构建组件，将解析器代码链接到应用程序，并保留许可证文本，运行时使用单个 EXE。
 
 ```powershell
-.\build.ps1 -DependencyBin 'E:\ISTA\TesterGUI\bin\Release'
-.\tests\run.ps1 -Ui
+.\installer\tests\LocalCi.ps1
 .\installer\build.ps1
-.\installer\tests\run.ps1
+.\installer\tests\NativeSettingsRulesTests.ps1
+.\installer\tests\ProtectedSettingsRulesTests.ps1
+.\installer\tests\ProtectedCilEvaluatorTests.ps1
+.\installer\tests\PreviousInstallationRecoveryTests.ps1
+.\installer\tests\InstallationUpdateTests.ps1
+.\installer\tests\InstallationUpdateCombinationTests.ps1
+.\installer\tests\SettingsFileStoreTests.ps1
+.\installer\tests\PackagedSettingsTests.ps1
+.\installer\tests\StartupTests.ps1
 ```
 
-也可显式传入 `-OriginalBin` 和 `-SessionSource`。构建产物写入源码目录中的 `dist` 和 `release`，禁止将输出指向安装输入目录。完整测试通过后生成的验收清单用于安装器构建；源码或产物改变后必须重新验证。
+构建脚本先运行设置逻辑定向测试，然后生成 `release/SFA安全认证补丁.exe`。文件存储测试使用独立临时目录，注册表操作使用模拟存储。规则识别测试需要离线原始样本，可通过 `SFA_TEST_GUI`、`SFA_TEST_CORE`、`SFA_TEST_PROGRAMMING` 指定三个输入文件；测试不会执行输入程序集。
 
-辅助程序集使用独立强名称身份。构建密钥在本机生成，不打包、不提交；目标依赖版本不同时，安装器在本机生成有效签名的适配程序集，并按其实际身份生成原生引用。该过程不修改系统信任设置或认证判断。
+`LocalCi.ps1` 统一执行构建、设置、旧包恢复、更新事务和 CIL 对照测试，不需要 ISTA 样本。结果与日志保存在 `installer/obj/local-ci/`。
 
-## 安装和恢复
-
-构建后的文件为 `release/SFA安全认证补丁.exe`。关闭 ISTA，将 EXE 放入包含 `TesterGUI` 的 ISTA 根目录，运行后选择「安装补丁」。恢复时关闭 ISTA，再次运行同一 EXE 并选择「恢复原版」。保留 `_manual-auth-backup`。
-
-安装器不设版本号白名单，按已确认的 16 个方法签名、方法结构及依赖接口检查目标。未知结构在写入前停止；这不代表所有 ISTA 版本均已验收。
-
-## 验证状态
-
-637 项适配器相关离线检查及 10 组回滚检查已通过，另包含辅助程序集强名称验签和 16 个接入方法的 CLR/JIT 检查。回复窗口最多等待 300 秒，过期回复不进入导入链。真实回复、原生认证接受或拒绝、车辆会话及车辆端操作仍需实际验收。当前本机安装及启动验证状态见 [验证记录](docs/VERIFICATION.md)，人工接入的实测步骤见 [人工验收](docs/MANUAL-ACCEPTANCE.md)。
-
-人工接入分别覆盖诊断 ECU 令牌、普通编程 SFA 包和编程保护车级令牌。编程保护按明确的原生入口识别，使用原生允许 ECU 集合及黑名单，完整回复交给对应消费者。诊断回复须覆盖全部请求目标；失败与重试清理所属会话数据。具体车型、关键部件工序与真实令牌仍需实测。
-
-仓库仅包含自有源码、测试和公开构建依赖。ISTA 程序集、配置、许可证、真实请求或回复、日志、密钥、安装产物和安装备份均不提交。
+真实车辆会话、作业入口显示、合法令牌导入和 ECU 最终结果仍需现场验收。配置文件和真实请求、回复、许可证、密钥及安装备份不得提交到仓库。

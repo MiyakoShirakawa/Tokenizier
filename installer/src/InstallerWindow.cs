@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.ComponentModel;
 using System.Drawing;
 using System.IO;
@@ -34,16 +34,14 @@ namespace Bridge.SfaPatch
             layout.Controls.Add(header,0,0);
             TableLayoutPanel content=new TableLayoutPanel {Dock=DockStyle.Fill,Padding=new Padding(24,20,24,10),ColumnCount=1,RowCount=3};
             content.RowStyles.Add(new RowStyle(SizeType.Absolute,32));content.RowStyles.Add(new RowStyle(SizeType.Percent,100));content.RowStyles.Add(new RowStyle(SizeType.Absolute,56));
-            content.Controls.Add(new Label {Text="安装前自动备份，支持恢复原版。",AutoSize=true,Dock=DockStyle.Fill},0,0);
+            content.Controls.Add(new Label {Text="启用原生人工导入，支持恢复设置。",AutoSize=true,Dock=DockStyle.Fill},0,0);
             content.Controls.Add(new Label {Text="ISTA 目录\r\n"+root,Dock=DockStyle.Fill,AutoEllipsis=true},0,1);
             status=new Label {Text="正在检查 ISTA…",Dock=DockStyle.Fill,Font=new Font(Font,FontStyle.Bold),TextAlign=ContentAlignment.MiddleLeft};
             content.Controls.Add(status,0,2);layout.Controls.Add(content,0,1);
             TableLayoutPanel footer=new TableLayoutPanel {Dock=DockStyle.Fill,BackColor=Color.White,Padding=new Padding(20,16,20,16),ColumnCount=4,RowCount=1};
             footer.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,100));
             for(int n=0;n<3;n++) footer.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute,136));
-            LinkLabel notice=new LinkLabel {Text="组件许可",AutoSize=true,Anchor=AnchorStyles.Left,LinkColor=Color.FromArgb(88,106,126)};
-            notice.LinkClicked+=delegate {ShowNotices();};footer.Controls.Add(notice,0,0);
-            install=Button("安装补丁",true);restore=Button("恢复原版",false);close=Button("关闭",false);
+            install=Button("启用人工导入",true);restore=Button("恢复设置",false);close=Button("关闭",false);
             install.Enabled=restore.Enabled=false;
             install.Click+=delegate {Start("Apply");};restore.Click+=delegate {Start("Revert");};close.Click+=delegate {Close();};
             footer.Controls.Add(install,1,0);footer.Controls.Add(restore,2,0);footer.Controls.Add(close,3,0);layout.Controls.Add(footer,0,2);
@@ -68,7 +66,7 @@ namespace Bridge.SfaPatch
         {
             if(Busy) return;Busy=true;install.Enabled=restore.Enabled=close.Enabled=false;ControlBox=false;
             status.ForeColor=Color.FromArgb(88,106,126);
-            status.Text=action=="Apply"?"正在备份并安装…":action=="Revert"?"正在恢复原版…":"正在检查 ISTA…";
+            status.Text=action=="Apply"?"正在备份并启用…":action=="Revert"?"正在恢复设置…":"正在检查 ISTA…";
             BackgroundWorker worker=new BackgroundWorker();
             worker.DoWork+=delegate(object sender,DoWorkEventArgs e) {e.Result=engine.Execute(action);};
             worker.RunWorkerCompleted+=delegate(object sender,RunWorkerCompletedEventArgs e) {
@@ -80,15 +78,6 @@ namespace Bridge.SfaPatch
             worker.RunWorkerAsync();
         }
 
-        private void ShowNotices()
-        {
-            using(Form notice=new Form {Text="组件许可",StartPosition=FormStartPosition.CenterParent,Size=new Size(680,480)}) {
-                EmbeddedFile file=Array.Find(PayloadCatalog.Files,f=>f.Name=="THIRD-PARTY-NOTICES.txt");
-                notice.Controls.Add(new TextBox {Multiline=true,ReadOnly=true,ScrollBars=ScrollBars.Vertical,Dock=DockStyle.Fill,
-                    Font=new Font("Consolas",10),Text=Encoding.UTF8.GetString(PackageWorkspace.Resource(file))});
-                notice.ShowDialog(this);
-            }
-        }
     }
 
     internal static class Program
@@ -97,7 +86,17 @@ namespace Bridge.SfaPatch
         private static void Main()
         {
             Application.EnableVisualStyles();Application.SetCompatibleTextRenderingDefault(false);
-            Application.Run(new InstallerWindow(Path.GetDirectoryName(Assembly.GetExecutingAssembly().Location)));
+            try {
+                using(InstallerWindow window=new InstallerWindow(Path.GetDirectoryName(Assembly.GetExecutingAssembly().Location)))
+                    Application.Run(window);
+            } catch(Exception error) {
+                string message;
+                if(error is InvalidDataException) message=error.Message;
+                else if(error is IOException) message="无法读取 ISTA 目录，请确认程序位于包含 TesterGUI 文件夹的 ISTA 根目录。";
+                else if(error is UnauthorizedAccessException || error is Win32Exception) message="无法访问 ISTA 目录，请检查目录权限后重试。";
+                else message="程序无法启动，请联系支持人员。";
+                MessageBox.Show(message,"SFA安全认证补丁",MessageBoxButtons.OK,MessageBoxIcon.Error);
+            }
         }
     }
 }
