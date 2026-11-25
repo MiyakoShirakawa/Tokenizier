@@ -29,7 +29,7 @@ internal static class UiSmoke
         if (!ok) throw new Exception(label);
         Console.WriteLine("PASS " + label);
     }
-    private static void Click(AuthWindow window, string label)
+    private static void Click(Window window, string label)
     {
         Button button = Children(window).OfType<Button>().Single(b => Convert.ToString(b.Content) == label);
         button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
@@ -65,38 +65,40 @@ internal static class UiSmoke
             timer.Stop();
             try {
                 await System.Threading.Tasks.Task.Delay(200);
+                Assert(window.WindowStyle == WindowStyle.None && window.ResizeMode == ResizeMode.NoResize, "auth window uses borderless popup style");
                 var images = Children(window).OfType<Image>().ToArray();
                 if (large) {
                     Assert(images.Length == 3, "oversize QR shows only 3 brand logos and fallback text");
-                    Assert(Children(window).OfType<TextBlock>().Any(t => t.Text.Contains("请求内容较大")), "oversize QR directs copy or export");
+                    Assert(Children(window).OfType<TextBlock>().Any(t => t.Text.Contains("请求过大")), "oversize QR directs copy or export");
                 } else {
                     Assert(images.Length == 4, "native WPF QR image and 3 vector brand logos are visible without WebView2");
                     Image qrImg = images.FirstOrDefault(im => im.Source is BitmapSource);
                     Assert(qrImg != null && ((BitmapSource)qrImg.Source).PixelWidth > 0, "native WPF QR bitmap renders with positive dimensions");
                 }
 
-                Button saveButton = Children(window).OfType<Button>().Single(b => Convert.ToString(b.Content) == "提交验证");
+                Button saveButton = Children(window).OfType<Button>().Single(b => Convert.ToString(b.Content) == "提交");
                 TextBox reply = Children(window).OfType<TextBox>().Single();
                 Assert(window.Title == "SFA 安全令牌认证", "window title matches SFA workflow");
                 TextBlock waiting = Children(window).OfType<TextBlock>().Single(t => t.Text == "等待回复");
                 Assert(waiting.FontWeight == FontWeights.Bold, "waiting status uses bold type");
-                Assert(Children(window).OfType<TextBlock>().Any(t => t.Text.StartsWith("剩余 ")), "live countdown timer is displayed");
+                Assert(Children(window).OfType<TextBlock>().Any(t => System.Text.RegularExpressions.Regex.IsMatch(t.Text, @"^\d{2}:\d{2}$")), "live MM:SS countdown timer is displayed");
+                Assert(!Children(window).OfType<TextBlock>().Any(t => t.Text.Contains("拖入此处")), "no explanatory drop hint prose is shown");
                 Assert(reply.ActualWidth > 240 && reply.ActualHeight >= 200, "reply editor remains usable at dialog size");
                 Assert(!saveButton.IsEnabled, "blank reply cannot submit");
 
-                // Test runtime language switching ZH -> EN -> JA -> ZH
-                Click(window, "EN");
-                Assert(window.Title == "SFA Security Token Auth", "runtime switch updates dialog to English");
-                Click(window, "日本語");
-                Assert(window.Title == "SFA セキュリティトークン認証", "runtime switch updates dialog to Japanese");
-                Click(window, "中文");
-                Assert(window.Title == "SFA 安全令牌认证", "runtime switch restores dialog to Simplified Chinese");
+                // Test runtime language cycling ZH -> EN -> JA -> ZH via single 文/A button with auto-save
+                Click(window, "文/A");
+                Assert(window.Title == "SFA Security Auth" && UserSettings.Load().Language == "en-US", "文/A click 1 switches dialog to English and saves");
+                Click(window, "文/A");
+                Assert(window.Title == "SFA セキュリティ認証" && UserSettings.Load().Language == "ja-JP", "文/A click 2 switches dialog to Japanese and saves");
+                Click(window, "文/A");
+                Assert(window.Title == "SFA 安全令牌认证" && UserSettings.Load().Language == "zh-CN", "文/A click 3 restores dialog to Simplified Chinese and saves");
 
                 if (screenshot) CaptureWindow(window, "waiting");
                 reply.Text = " \r\n "; Assert(!saveButton.IsEnabled, "whitespace reply cannot submit");
                 reply.Text = "  示例 +/=\r\n完整回复  ";
                 Assert(saveButton.IsEnabled, "manual reply enables save");
-                Click(window, "提交验证");
+                Click(window, "提交");
                 Assert(window.IsVisible && window.Outcome.Action == CaptureAction.Cancelled && !Directory.Exists(Path.Combine(root, "sessions", request.RequestId)), "invalid reply stays open without persistence or delivery");
                 Assert(waiting.Foreground == AuthStatus.Error && waiting.FontWeight == FontWeights.Bold, "format failure status is bold red");
                 if (screenshot) CaptureWindow(window, "invalid-reply");
@@ -104,7 +106,7 @@ internal static class UiSmoke
                 reply.Text = " {\"vin17\":\"TEST0000000000000\",\"certificate\":\"AA==\",\"certificateChain\":[\"AQ==\"]} \r\n";
                 bool copied = false;
                 for (int attempt = 0; attempt < 20 && !copied; attempt++) {
-                    Click(window, "复制请求");
+                    Click(window, "复制");
                     string clipText = null;
                     try { clipText = Clipboard.GetText(); }
                     catch (System.Runtime.InteropServices.ExternalException) { }
@@ -116,7 +118,7 @@ internal static class UiSmoke
                 if (screenshot) CaptureWindow(window, "popup");
                 if (save) {
                     string expected = reply.Text;
-                    Click(window, "提交验证");
+                    Click(window, "提交");
                     Assert(window.Outcome.Action == CaptureAction.Saved, "save closes dialog with saved state");
                     Assert(window.Outcome.Reply != null && window.Outcome.Reply.CertificatePayload != null, "saved outcome contains prepared Sec4Diag payload");
                     string session = window.Outcome.SessionDirectory;
@@ -241,7 +243,7 @@ internal static class UiSmoke
                 delegate(AuthRequest value, CaptureStore target, Func<string, PreparedReply> prepare) {
                     AuthWindow window = new AuthWindow(value, target, prepare); Exception uiFailure = null;
                     window.Loaded += delegate {
-                        try { Children(window).OfType<TextBox>().Single().Text = reply; Click(window, cancel ? "取消" : "提交验证"); }
+                        try { Children(window).OfType<TextBox>().Single().Text = reply; Click(window, cancel ? "取消" : "提交"); }
                         catch (Exception error) { uiFailure = error; window.Close(); }
                     };
                     window.ShowDialog(); if (uiFailure != null) throw uiFailure; return window.Outcome;
@@ -281,12 +283,12 @@ internal static class UiSmoke
                                 TextBox box = Children(window).OfType<TextBox>().Single();
                                 if (!cancel) {
                                     box.Text = reply.Replace(vin, "TEST0000000000001");
-                                    Click(window, "提交验证");
+                                    Click(window, "提交");
                                     Assert(window.IsVisible && !Directory.Exists(Path.Combine(sessions, request.RequestId)),
                                         "manual SFA rejects a foreign VIN before storing or handing off the reply");
                                 }
                                 box.Text = reply;
-                                Click(window, cancel ? "取消" : "提交验证");
+                                Click(window, cancel ? "取消" : "提交");
                             }
                             catch (Exception error) { uiFailure = error; window.Close(); }
                         };
@@ -352,7 +354,7 @@ internal static class UiSmoke
             if (mode == 0) return;
             Children(window).OfType<TextBox>().Single().Text = "synthetic";
             if (mode == 1) Thread.Sleep(250);
-            Click(window, "提交验证");
+            Click(window, "提交");
         };
         window.ShowDialog(); watchdog.Stop();
         Assert(!watchdogExpired && window.Outcome.Action == CaptureAction.TimedOut, "deadline closes reply dialog; mode=" + mode);
@@ -395,6 +397,15 @@ internal static class UiSmoke
         timer.Tick += delegate {
             timer.Stop();
             try {
+                Assert(window.WindowStyle == WindowStyle.None && window.ResizeMode == ResizeMode.NoResize, "result window uses borderless popup style");
+                if (accepted && !diagnostic) {
+                    Click(window, "文/A");
+                    Assert(window.Title == "SFA Security Auth", "result window 文/A click 1 switches to English");
+                    Click(window, "文/A");
+                    Assert(window.Title == "SFA セキュリティ認証", "result window 文/A click 2 switches to Japanese");
+                    Click(window, "文/A");
+                    Assert(window.Title == "SFA 安全令牌认证", "result window 文/A click 3 restores Chinese");
+                }
                 TextBlock status = Children(window).OfType<TextBlock>().Single(t => t.Name == "NativeVerdictStatus");
                 Assert(status.FontWeight == FontWeights.Bold && status.Foreground == (accepted ? AuthStatus.Success : AuthStatus.Error),
                     "native verdict uses bold " + (accepted ? "green" : "red"));

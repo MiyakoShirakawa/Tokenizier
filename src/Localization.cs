@@ -62,6 +62,24 @@ namespace Bridge.IstaManualAuth
             }
         }
 
+        internal static UiLanguage NextLanguage(UiLanguage lang)
+        {
+            switch (lang) {
+                case UiLanguage.ZhCn: return UiLanguage.EnUs;
+                case UiLanguage.EnUs: return UiLanguage.JaJp;
+                default: return UiLanguage.ZhCn;
+            }
+        }
+
+        internal static string LanguageName(UiLanguage lang)
+        {
+            switch (lang) {
+                case UiLanguage.EnUs: return "English";
+                case UiLanguage.JaJp: return "日本語";
+                default: return "中文";
+            }
+        }
+
         private sealed class Entry
         {
             internal readonly string Zh;
@@ -75,54 +93,48 @@ namespace Bridge.IstaManualAuth
         private static Dictionary<string, Entry> BuildTable()
         {
             Dictionary<string, Entry> t = new Dictionary<string, Entry>(StringComparer.Ordinal);
-            t["WindowTitle"] = new Entry("SFA 安全令牌认证", "SFA Security Token Auth", "SFA セキュリティトークン認証");
-            t["RequestSection"] = new Entry("认证请求", "Auth Request", "認証リクエスト");
-            t["ReplySection"] = new Entry("认证回复", "Auth Reply", "認証レスポンス");
-            t["CopyRequest"] = new Entry("复制请求", "Copy Request", "リクエストをコピー");
-            t["ExportRequest"] = new Entry("导出请求", "Export Request", "リクエストを保存");
-            t["PasteReply"] = new Entry("粘贴回复", "Paste", "貼り付け");
-            t["ImportFile"] = new Entry("导入文件", "Import File", "ファイル読込");
+            t["WindowTitle"] = new Entry("SFA 安全令牌认证", "SFA Security Auth", "SFA セキュリティ認証");
+            t["CopyRequest"] = new Entry("复制", "Copy", "コピー");
+            t["ExportRequest"] = new Entry("导出", "Export", "保存");
+            t["PasteReply"] = new Entry("粘贴", "Paste", "貼付");
+            t["ImportFile"] = new Entry("导入", "Import", "読込");
             t["ClearReply"] = new Entry("清空", "Clear", "クリア");
-            t["WatchLabel"] = new Entry("本地监听目录", "Local Watch Folder", "ローカル監視フォルダ");
-            t["WatchNotSet"] = new Entry("未选择目录", "No folder selected", "フォルダ未選択");
-            t["WatchBrowse"] = new Entry("选择目录…", "Browse…", "参照…");
-            t["WatchAutoExport"] = new Entry("自动导出请求", "Auto-export request", "リクエスト自動出力");
+            t["WatchLabel"] = new Entry("监听目录", "Watch", "監視");
+            t["WatchNotSet"] = new Entry("未设置", "Not set", "未設定");
+            t["WatchBrowse"] = new Entry("选择", "Browse", "参照");
+            t["WatchAutoExport"] = new Entry("自动导出", "Auto-export", "自動出力");
             t["Cancel"] = new Entry("取消", "Cancel", "キャンセル");
-            t["Submit"] = new Entry("提交验证", "Submit", "送信して確定");
+            t["Submit"] = new Entry("提交", "Submit", "送信");
             t["Close"] = new Entry("关闭", "Close", "閉じる");
-            t["StatusWaiting"] = new Entry("等待回复", "Waiting for reply", "レスポンス待機中");
-            t["StatusQrPreparing"] = new Entry("正在准备认证请求…", "Preparing request…", "リクエストを準備中…");
-            t["StatusQrTooLarge"] = new Entry("请求内容较大，请复制或导出请求。", "Request is too large for QR; please copy or export.", "データが大きいためQRを表示できません。コピーまたは保存してください。");
-            t["StatusQrFailed"] = new Entry("二维码生成失败，请复制或导出请求。", "QR generation failed; please copy or export.", "QR生成に失敗しました。コピーまたは保存してください。");
-            t["StatusCopied"] = new Entry("请求已复制。", "Request copied.", "リクエストをコピーしました。");
-            t["StatusCopyFailed"] = new Entry("复制失败，请重试。", "Copy failed, please retry.", "コピーに失敗しました。再試行してください。");
-            t["StatusExported"] = new Entry("请求已导出。", "Request exported.", "リクエストを保存しました。");
-            t["StatusExportFailed"] = new Entry("导出失败，请重试。", "Export failed, please retry.", "保存に失敗しました。再試行してください。");
-            t["StatusExportTitle"] = new Entry("导出认证请求", "Export Auth Request", "認証リクエストの保存");
-            t["StatusImportTitle"] = new Entry("导入认证回复 (.json / .zip)", "Import Auth Reply (.json / .zip)", "認証レスポンスの読込 (.json / .zip)");
-            t["StatusImported"] = new Entry("已加载回复文件。", "Reply file loaded.", "レスポンスファイルを読み込みました。");
-            t["StatusImportFailed"] = new Entry("无法读取回复文件，请确认文件格式。", "Cannot read reply file; check file format.", "レスポンスファイルを読み込めません。形式を確認してください。");
-            t["StatusPasteEmpty"] = new Entry("剪贴板中没有文本内容。", "Clipboard contains no text.", "クリップボードにテキストがありません。");
-            t["StatusPasted"] = new Entry("已从剪贴板粘贴回复。", "Pasted reply from clipboard.", "クリップボードから貼り付けました。");
-            t["StatusWatchActive"] = new Entry("监听中，放入 .json / .zip 将自动导入", "Watching folder for .json / .zip reply", "監視中（.json / .zip 投入で自動読込）");
-            t["StatusWatchMatched"] = new Entry("已从监听目录自动读取回复，正在提交…", "Auto-loaded reply from watch folder…", "監視フォルダから自動読込しました…");
-            t["StatusWatchRejected"] = new Entry("监听目录文件校验未通过，继续等待匹配回复。", "Ignored non-matching file in watch folder.", "一致しないファイルをスキップし、待機を継続します。");
-            t["StatusSaveFailed"] = new Entry("回复提交失败，请重试。", "Reply submission failed, please retry.", "送信に失敗しました。再試行してください。");
-            t["CountdownPrefix"] = new Entry("剩余 ", "Remaining ", "残り ");
+            t["StatusWaiting"] = new Entry("等待回复", "Waiting", "待機中");
+            t["StatusQrPreparing"] = new Entry("生成中", "Preparing", "準備中");
+            t["StatusQrTooLarge"] = new Entry("请求过大，请复制或导出", "Too large for QR — copy or export", "QR上限超過（コピー/保存）");
+            t["StatusQrFailed"] = new Entry("二维码不可用，请复制或导出", "QR unavailable — copy or export", "QR不可（コピー/保存）");
+            t["StatusCopied"] = new Entry("已复制", "Copied", "コピー済");
+            t["StatusCopyFailed"] = new Entry("复制失败", "Copy failed", "コピー失敗");
+            t["StatusExported"] = new Entry("已导出", "Exported", "保存済");
+            t["StatusExportFailed"] = new Entry("导出失败", "Export failed", "保存失敗");
+            t["StatusExportTitle"] = new Entry("导出请求", "Export Request", "リクエスト保存");
+            t["StatusImportTitle"] = new Entry("导入回复", "Import Reply", "レスポンス読込");
+            t["StatusImported"] = new Entry("已导入", "Imported", "読込済");
+            t["StatusImportFailed"] = new Entry("文件格式无效", "Invalid file", "形式エラー");
+            t["StatusPasteEmpty"] = new Entry("剪贴板为空", "Clipboard empty", "空のクリップボード");
+            t["StatusPasted"] = new Entry("已粘贴", "Pasted", "貼付済");
+            t["StatusWatchActive"] = new Entry("监听中", "Watching", "監視中");
+            t["StatusWatchMatched"] = new Entry("已自动读取，提交中", "Auto-submitting", "自動送信中");
+            t["StatusWatchRejected"] = new Entry("已忽略不匹配文件", "Ignored non-matching file", "不一致ファイルをスキップ");
+            t["StatusSaveFailed"] = new Entry("提交失败", "Submit failed", "送信失敗");
             t["FilterAll"] = new Entry("所有文件 (*.*)|*.*", "All Files (*.*)|*.*", "すべてのファイル (*.*)|*.*");
             t["FilterReply"] = new Entry("回复文件 (*.json;*.zip)|*.json;*.zip|所有文件 (*.*)|*.*", "Reply Files (*.json;*.zip)|*.json;*.zip|All Files (*.*)|*.*", "レスポンス (*.json;*.zip)|*.json;*.zip|すべてのファイル (*.*)|*.*");
-            t["SelectWatchFolder"] = new Entry("选择本地回复监听目录", "Select local reply watch folder", "ローカル監視フォルダを選択");
-            t["DropHint"] = new Entry("可粘贴回复 JSON，或将 .json / .zip 回复文件拖入此处", "Paste reply JSON or drop a .json / .zip reply file here", "レスポンスJSONを貼り付け、または .json / .zip をここにドロップ");
+            t["SelectWatchFolder"] = new Entry("监听目录", "Watch Folder", "監視フォルダ");
 
-            t["KindSec4Diag"] = new Entry("诊断证书 (Sec4Diag)", "Diagnostic Cert (Sec4Diag)", "診断証明書 (Sec4Diag)");
-            t["KindSecureToken"] = new Entry("ECU 安全令牌", "ECU Security Token", "ECU セキュリティトークン");
-            t["KindSfaPackage"] = new Entry("SFA 整车令牌包", "SFA Vehicle Package", "SFA 車両パッケージ");
-            t["KindSfaNewFeature"] = new Entry("SFA 新功能激活", "SFA New Feature", "SFA 新機能有効化");
-            t["KindProtection"] = new Entry("编程保护车级令牌", "Programming Protection", "プログラミング保護トークン");
-            t["KindKds"] = new Entry("组件防盗 / KDS 令牌", "Component Protection / KDS", "コンポーネント保護 / KDS");
+            t["KindSec4Diag"] = new Entry("Sec4Diag", "Sec4Diag", "Sec4Diag");
+            t["KindSecureToken"] = new Entry("ECU 令牌", "ECU Token", "ECU トークン");
+            t["KindSfaPackage"] = new Entry("SFA 整车包", "SFA Package", "SFA パッケージ");
+            t["KindSfaNewFeature"] = new Entry("SFA 新功能", "SFA Feature", "SFA 新機能");
+            t["KindProtection"] = new Entry("编程保护", "Protection", "保護トークン");
+            t["KindKds"] = new Entry("KDS 令牌", "KDS Token", "KDS トークン");
             t["TargetsNone"] = new Entry("全车包", "Vehicle-wide", "車両全体");
-            t["TargetsLabel"] = new Entry("目标", "Targets", "対象");
-            t["SizeLabel"] = new Entry("大小", "Size", "サイズ");
 
             t["VerdictDiagPass"] = new Entry("诊断认证通过。", "Diagnostic authentication succeeded.", "診断認証に成功しました。");
             t["VerdictDiagFail"] = new Entry("诊断认证失败。", "Diagnostic authentication failed.", "診断認証に失敗しました。");

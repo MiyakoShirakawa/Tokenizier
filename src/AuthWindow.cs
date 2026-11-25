@@ -6,6 +6,7 @@ using System.Runtime.InteropServices;
 using System.Threading;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Input;
 using System.Windows.Markup;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
@@ -35,12 +36,9 @@ namespace Bridge.IstaManualAuth
         private readonly TextBlock kindBadge;
         private readonly TextBlock targetSummary;
         private readonly TextBlock sizeLabel;
-        private readonly TextBlock requestSectionTitle;
-        private readonly TextBlock replySectionTitle;
         private readonly Border qrRegion;
         private readonly TextBox replyBox;
         private readonly Border replyFrame;
-        private readonly TextBlock dropHint;
         private readonly TextBlock status;
         private readonly TextBlock countdownText;
         private readonly Button copyButton;
@@ -54,9 +52,8 @@ namespace Bridge.IstaManualAuth
         private readonly Button watchBrowseButton;
         private readonly Button cancelButton;
         private readonly Button saveButton;
-        private readonly Button langZhButton;
-        private readonly Button langEnButton;
-        private readonly Button langJaButton;
+        private readonly Button langToggleButton;
+        private readonly Button headerCloseButton;
 
         private WatchFolderMonitor watchMonitor;
         private CancellationTokenRegistration cancellationRegistration;
@@ -99,15 +96,17 @@ namespace Bridge.IstaManualAuth
             countdownTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(500) };
             countdownTimer.Tick += delegate { UpdateCountdown(); };
 
-            Width = 860;
-            Height = 720;
-            MinWidth = 780;
-            MinHeight = 660;
+            WindowStyle = WindowStyle.None;
+            ResizeMode = ResizeMode.NoResize;
+            Width = 740;
+            Height = 520;
+            MinWidth = 740;
+            MinHeight = 520;
             WindowStartupLocation = WindowStartupLocation.CenterOwner;
             Background = ColorBrush(0xf3f5f7);
             Foreground = ColorBrush(0x182b43);
             FontFamily = new FontFamily("Microsoft YaHei UI, Segoe UI");
-            FontSize = 14;
+            FontSize = 13.5;
             ShowInTaskbar = false;
             UseLayoutRounding = true;
             SnapsToDevicePixels = true;
@@ -123,39 +122,42 @@ namespace Bridge.IstaManualAuth
 
             Border header = new Border {
                 Background = ColorBrush(0x142b45),
-                BorderBrush = ColorBrush(0x1c69d4),
-                BorderThickness = new Thickness(0, 0, 0, 4),
-                Padding = new Thickness(26, 14, 26, 14)
+                BorderThickness = new Thickness(0),
+                Height = 46,
+                Padding = new Thickness(20, 0, 0, 0)
+            };
+            header.MouseLeftButtonDown += delegate(object s, MouseButtonEventArgs e) {
+                if (e.ChangedButton == MouseButton.Left && e.ButtonState == MouseButtonState.Pressed) DragMove();
             };
             Grid headerContent = new Grid();
             headerContent.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
             headerContent.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-            StackPanel heading = new StackPanel();
-            heading.Children.Add(new TextBlock {
-                Text = "ISTA",
-                FontSize = 12,
-                FontWeight = FontWeights.SemiBold,
-                Foreground = ColorBrush(0xbed2e8)
-            });
+
             headerTitle = new TextBlock {
-                FontSize = 23,
+                FontSize = 15,
                 FontWeight = FontWeights.SemiBold,
                 Foreground = Brushes.White,
-                Margin = new Thickness(0, 3, 0, 0)
+                VerticalAlignment = VerticalAlignment.Center
             };
-            heading.Children.Add(headerTitle);
-            headerContent.Children.Add(heading);
+            headerContent.Children.Add(headerTitle);
 
             StackPanel headerRight = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
-            StackPanel langSwitch = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 16, 0) };
-            langZhButton = LangButton("中文", UiLanguage.ZhCn);
-            langEnButton = LangButton("EN", UiLanguage.EnUs);
-            langJaButton = LangButton("日本語", UiLanguage.JaJp);
-            langSwitch.Children.Add(langZhButton);
-            langSwitch.Children.Add(langEnButton);
-            langSwitch.Children.Add(langJaButton);
-            headerRight.Children.Add(langSwitch);
             headerRight.Children.Add(BrandHeader.Create());
+            langToggleButton = HeaderButton("文/A", false);
+            langToggleButton.Width = 48;
+            langToggleButton.Height = 46;
+            langToggleButton.Click += delegate {
+                UiLanguage next = Strings.NextLanguage(Strings.CurrentLanguage);
+                Strings.CurrentLanguage = next;
+                this.settings.Language = Strings.LanguageCode(next);
+                this.settings.Save();
+            };
+            headerRight.Children.Add(langToggleButton);
+            headerCloseButton = HeaderButton("×", true);
+            headerCloseButton.Width = 46;
+            headerCloseButton.Height = 46;
+            headerCloseButton.Click += delegate { Close(); };
+            headerRight.Children.Add(headerCloseButton);
             Grid.SetColumn(headerRight, 1);
             headerContent.Children.Add(headerRight);
             header.Child = headerContent;
@@ -163,9 +165,10 @@ namespace Bridge.IstaManualAuth
 
             Border infoBar = new Border {
                 Background = Brushes.White,
-                BorderBrush = ColorBrush(0xdbe1e8),
-                BorderThickness = new Thickness(0, 0, 0, 1),
-                Padding = new Thickness(26, 10, 26, 10)
+                BorderThickness = new Thickness(0),
+                CornerRadius = new CornerRadius(0),
+                Margin = new Thickness(20, 14, 20, 0),
+                Padding = new Thickness(14, 8, 14, 8)
             };
             Grid infoGrid = new Grid();
             infoGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
@@ -177,46 +180,45 @@ namespace Bridge.IstaManualAuth
                 vinPanel.Children.Add(new TextBlock {
                     Text = "VIN",
                     FontSize = 12,
-                    Foreground = ColorBrush(0x687687),
+                    Foreground = ColorBrush(0x586a7e),
                     VerticalAlignment = VerticalAlignment.Center,
-                    Margin = new Thickness(0, 0, 10, 0)
+                    Margin = new Thickness(0, 0, 8, 0)
                 });
                 vinPanel.Children.Add(new TextBlock {
                     Text = request.Vin,
-                    FontSize = 15,
+                    FontSize = 13.5,
                     FontWeight = FontWeights.SemiBold,
                     FontFamily = new FontFamily("Consolas, Segoe UI"),
                     Foreground = ColorBrush(0x182b43),
                     VerticalAlignment = VerticalAlignment.Center,
-                    Margin = new Thickness(0, 0, 14, 0)
+                    Margin = new Thickness(0, 0, 12, 0)
                 });
             }
             Border badgeBorder = new Border {
-                Background = ColorBrush(0xe8f1fc),
-                BorderBrush = ColorBrush(0xc3daf7),
-                BorderThickness = new Thickness(1),
-                CornerRadius = new CornerRadius(3),
+                Background = ColorBrush(0x1c69d4),
+                BorderThickness = new Thickness(0),
+                CornerRadius = new CornerRadius(0),
                 Padding = new Thickness(8, 2, 8, 2),
                 VerticalAlignment = VerticalAlignment.Center
             };
-            kindBadge = new TextBlock { FontSize = 12, FontWeight = FontWeights.SemiBold, Foreground = ColorBrush(0x14509e) };
+            kindBadge = new TextBlock { FontSize = 11.5, FontWeight = FontWeights.SemiBold, Foreground = Brushes.White };
             badgeBorder.Child = kindBadge;
             vinPanel.Children.Add(badgeBorder);
             infoGrid.Children.Add(vinPanel);
 
             targetSummary = new TextBlock {
                 FontSize = 12,
-                Foreground = ColorBrush(0x47586b),
+                Foreground = ColorBrush(0x586a7e),
                 VerticalAlignment = VerticalAlignment.Center,
                 TextTrimming = TextTrimming.CharacterEllipsis,
-                Margin = new Thickness(16, 0, 16, 0)
+                Margin = new Thickness(14, 0, 14, 0)
             };
             Grid.SetColumn(targetSummary, 1);
             infoGrid.Children.Add(targetSummary);
 
             sizeLabel = new TextBlock {
                 FontSize = 12,
-                Foreground = ColorBrush(0x687687),
+                Foreground = ColorBrush(0x586a7e),
                 VerticalAlignment = VerticalAlignment.Center
             };
             Grid.SetColumn(sizeLabel, 2);
@@ -226,77 +228,43 @@ namespace Bridge.IstaManualAuth
             Grid.SetRow(infoBar, 1);
             root.Children.Add(infoBar);
 
-            Grid body = new Grid { Margin = new Thickness(26, 18, 26, 16) };
-            body.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(300) });
-            body.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(22) });
+            Grid body = new Grid { Margin = new Thickness(20, 12, 20, 0) };
+            body.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(248) });
+            body.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(12) });
             body.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
             Grid.SetRow(body, 2);
             root.Children.Add(body);
 
             Grid requestPanel = new Grid();
-            requestPanel.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
             requestPanel.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
             requestPanel.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-            requestSectionTitle = SectionTitle();
-            requestPanel.Children.Add(requestSectionTitle);
             qrRegion = new Border {
-                BorderBrush = ColorBrush(0xd6dde6),
-                BorderThickness = new Thickness(1),
-                CornerRadius = new CornerRadius(2),
+                BorderThickness = new Thickness(0),
+                CornerRadius = new CornerRadius(0),
                 Background = Brushes.White,
-                MinHeight = 220,
                 Padding = new Thickness(12),
                 Child = QrMessage(Strings.Get("StatusQrPreparing"))
             };
-            Grid.SetRow(qrRegion, 1);
             requestPanel.Children.Add(qrRegion);
 
-            Grid requestActions = new Grid { Margin = new Thickness(0, 12, 0, 0) };
+            Grid requestActions = new Grid { Margin = new Thickness(0, 8, 0, 0) };
             requestActions.ColumnDefinitions.Add(new ColumnDefinition());
-            requestActions.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(10) });
+            requestActions.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(8) });
             requestActions.ColumnDefinitions.Add(new ColumnDefinition());
-            copyButton = ActionButton(String.Empty);
+            copyButton = FlatToolButton();
             copyButton.Click += CopyRequest;
             requestActions.Children.Add(copyButton);
-            exportButton = ActionButton(String.Empty);
+            exportButton = FlatToolButton();
             exportButton.Click += ExportRequest;
             Grid.SetColumn(exportButton, 2);
             requestActions.Children.Add(exportButton);
-            Grid.SetRow(requestActions, 2);
+            Grid.SetRow(requestActions, 1);
             requestPanel.Children.Add(requestActions);
             body.Children.Add(requestPanel);
 
             Grid replyPanel = new Grid();
-            replyPanel.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
             replyPanel.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
             replyPanel.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-
-            Grid replyHeader = new Grid { Margin = new Thickness(0, 0, 0, 10) };
-            replyHeader.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-            replyHeader.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-            replySectionTitle = new TextBlock {
-                FontSize = 14,
-                FontWeight = FontWeights.SemiBold,
-                Foreground = ColorBrush(0x182b43),
-                VerticalAlignment = VerticalAlignment.Center
-            };
-            replyHeader.Children.Add(replySectionTitle);
-
-            StackPanel replyTools = new StackPanel { Orientation = Orientation.Horizontal };
-            pasteButton = MiniButton();
-            pasteButton.Click += PasteReply;
-            importButton = MiniButton();
-            importButton.Margin = new Thickness(8, 0, 0, 0);
-            importButton.Click += ImportReplyFile;
-            clearButton = MiniButton();
-            clearButton.Margin = new Thickness(8, 0, 0, 0);
-            clearButton.Click += delegate { replyBox.Clear(); };
-            replyTools.Children.Add(pasteButton);
-            replyTools.Children.Add(importButton);
-            replyTools.Children.Add(clearButton);
-            Grid.SetColumn(replyTools, 1);
-            replyHeader.Children.Add(replyTools);
-            replyPanel.Children.Add(replyHeader);
 
             replyBox = new TextBox {
                 AcceptsReturn = true,
@@ -308,7 +276,7 @@ namespace Bridge.IstaManualAuth
                 FontSize = 13,
                 FontFamily = new FontFamily("Consolas, Microsoft YaHei UI"),
                 Foreground = ColorBrush(0x182b43),
-                Background = Brushes.White,
+                Background = Brushes.Transparent,
                 SelectionBrush = ColorBrush(0x1c69d4),
                 CaretBrush = ColorBrush(0x1c69d4),
                 AllowDrop = true,
@@ -320,31 +288,43 @@ namespace Bridge.IstaManualAuth
             replyBox.Drop += ReplyDrop;
 
             replyFrame = new Border {
-                BorderBrush = ColorBrush(0xd6dde6),
-                BorderThickness = new Thickness(1),
-                CornerRadius = new CornerRadius(2),
+                BorderThickness = new Thickness(0),
+                CornerRadius = new CornerRadius(0),
                 Background = Brushes.White,
                 Child = replyBox
             };
-            Grid.SetRow(replyFrame, 1);
             replyPanel.Children.Add(replyFrame);
 
-            dropHint = new TextBlock {
-                FontSize = 11.5,
-                Foreground = ColorBrush(0x687687),
-                Margin = new Thickness(0, 6, 0, 0)
-            };
-            Grid.SetRow(dropHint, 2);
-            replyPanel.Children.Add(dropHint);
+            Grid replyTools = new Grid { Margin = new Thickness(0, 8, 0, 0) };
+            replyTools.ColumnDefinitions.Add(new ColumnDefinition());
+            replyTools.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(8) });
+            replyTools.ColumnDefinitions.Add(new ColumnDefinition());
+            replyTools.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(8) });
+            replyTools.ColumnDefinitions.Add(new ColumnDefinition());
+
+            pasteButton = FlatToolButton();
+            pasteButton.Click += PasteReply;
+            replyTools.Children.Add(pasteButton);
+            importButton = FlatToolButton();
+            importButton.Click += ImportReplyFile;
+            Grid.SetColumn(importButton, 2);
+            replyTools.Children.Add(importButton);
+            clearButton = FlatToolButton();
+            clearButton.Click += delegate { replyBox.Clear(); };
+            Grid.SetColumn(clearButton, 4);
+            replyTools.Children.Add(clearButton);
+            Grid.SetRow(replyTools, 1);
+            replyPanel.Children.Add(replyTools);
 
             Grid.SetColumn(replyPanel, 2);
             body.Children.Add(replyPanel);
 
             Border watchBar = new Border {
-                Background = ColorBrush(0xeef2f6),
-                BorderBrush = ColorBrush(0xdbe1e8),
-                BorderThickness = new Thickness(0, 1, 0, 0),
-                Padding = new Thickness(26, 8, 26, 8)
+                Background = Brushes.White,
+                BorderThickness = new Thickness(0),
+                CornerRadius = new CornerRadius(0),
+                Margin = new Thickness(20, 12, 20, 0),
+                Padding = new Thickness(14, 6, 8, 6)
             };
             Grid watchGrid = new Grid();
             watchGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
@@ -367,7 +347,7 @@ namespace Bridge.IstaManualAuth
                 VerticalAlignment = VerticalAlignment.Center,
                 Margin = new Thickness(12, 0, 12, 0),
                 FontSize = 12,
-                Foreground = ColorBrush(0x47586b),
+                Foreground = ColorBrush(0x586a7e),
                 TextTrimming = TextTrimming.CharacterEllipsis
             };
             Grid.SetColumn(watchPathText, 1);
@@ -378,14 +358,14 @@ namespace Bridge.IstaManualAuth
                 VerticalAlignment = VerticalAlignment.Center,
                 Margin = new Thickness(0, 0, 12, 0),
                 FontSize = 12,
-                Foreground = ColorBrush(0x324559)
+                Foreground = ColorBrush(0x182b43)
             };
             autoExportCheckBox.Checked += WatchSettingChanged;
             autoExportCheckBox.Unchecked += WatchSettingChanged;
             Grid.SetColumn(autoExportCheckBox, 2);
             watchGrid.Children.Add(autoExportCheckBox);
 
-            watchBrowseButton = MiniButton();
+            watchBrowseButton = FlatToolButton(true);
             watchBrowseButton.Click += BrowseWatchFolder;
             Grid.SetColumn(watchBrowseButton, 3);
             watchGrid.Children.Add(watchBrowseButton);
@@ -394,13 +374,7 @@ namespace Bridge.IstaManualAuth
             Grid.SetRow(watchBar, 3);
             root.Children.Add(watchBar);
 
-            Border footerRegion = new Border {
-                Background = Brushes.White,
-                BorderBrush = ColorBrush(0xdbe1e8),
-                BorderThickness = new Thickness(0, 1, 0, 0),
-                Padding = new Thickness(26, 14, 26, 14)
-            };
-            Grid footer = new Grid();
+            Grid footer = new Grid { Margin = new Thickness(20, 14, 20, 16) };
             footer.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
             footer.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
             footer.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
@@ -417,8 +391,8 @@ namespace Bridge.IstaManualAuth
 
             countdownText = new TextBlock {
                 VerticalAlignment = VerticalAlignment.Center,
-                Margin = new Thickness(0, 0, 16, 0),
-                FontSize = 12.5,
+                Margin = new Thickness(0, 0, 14, 0),
+                FontSize = 13,
                 FontFamily = new FontFamily("Consolas, Microsoft YaHei UI"),
                 FontWeight = FontWeights.SemiBold,
                 Foreground = ColorBrush(0x586a7e)
@@ -432,15 +406,14 @@ namespace Bridge.IstaManualAuth
             cancelButton.Click += delegate { Close(); };
             replyActions.Children.Add(cancelButton);
             saveButton = ActionButton(String.Empty, true);
-            saveButton.Margin = new Thickness(12, 0, 0, 0);
+            saveButton.Margin = new Thickness(8, 0, 0, 0);
             saveButton.IsEnabled = false;
             saveButton.Click += SaveReply;
             replyActions.Children.Add(saveButton);
             Grid.SetColumn(replyActions, 2);
             footer.Children.Add(replyActions);
-            footerRegion.Child = footer;
-            Grid.SetRow(footerRegion, 4);
-            root.Children.Add(footerRegion);
+            Grid.SetRow(footer, 4);
+            root.Children.Add(footer);
 
             ApplyLocalization();
             Strings.LanguageChanged += OnLanguageChanged;
@@ -450,43 +423,6 @@ namespace Bridge.IstaManualAuth
         }
 
         internal CaptureOutcome Outcome { get { return outcome; } }
-
-        private Button LangButton(string text, UiLanguage language)
-        {
-            Button btn = new Button {
-                Content = text,
-                Padding = new Thickness(8, 3, 8, 3),
-                Margin = new Thickness(4, 0, 0, 0),
-                FontSize = 11.5,
-                FontWeight = FontWeights.SemiBold,
-                Background = Brushes.Transparent,
-                Foreground = ColorBrush(0xd4e2f2),
-                BorderBrush = ColorBrush(0x4c749e),
-                BorderThickness = new Thickness(1),
-                Cursor = System.Windows.Input.Cursors.Hand
-            };
-            btn.Click += delegate {
-                Strings.CurrentLanguage = language;
-                settings.Language = Strings.LanguageCode(language);
-                settings.Save();
-            };
-            return btn;
-        }
-
-        private void UpdateLangButtons()
-        {
-            UiLanguage cur = Strings.CurrentLanguage;
-            StyleLang(langZhButton, cur == UiLanguage.ZhCn);
-            StyleLang(langEnButton, cur == UiLanguage.EnUs);
-            StyleLang(langJaButton, cur == UiLanguage.JaJp);
-        }
-
-        private static void StyleLang(Button button, bool active)
-        {
-            button.Background = active ? ColorBrush(0x1c69d4) : Brushes.Transparent;
-            button.Foreground = active ? Brushes.White : ColorBrush(0xd4e2f2);
-            button.BorderBrush = active ? ColorBrush(0x5da0f8) : ColorBrush(0x4c749e);
-        }
 
         private void OnLanguageChanged(object sender, EventArgs e)
         {
@@ -499,14 +435,12 @@ namespace Bridge.IstaManualAuth
         {
             Title = Strings.Get("WindowTitle");
             headerTitle.Text = Strings.Get("WindowTitle");
-            requestSectionTitle.Text = Strings.Get("RequestSection");
-            replySectionTitle.Text = Strings.Get("ReplySection");
+            langToggleButton.ToolTip = Strings.LanguageName(Strings.CurrentLanguage);
             copyButton.Content = Strings.Get("CopyRequest");
             exportButton.Content = Strings.Get("ExportRequest");
             pasteButton.Content = Strings.Get("PasteReply");
             importButton.Content = Strings.Get("ImportFile");
             clearButton.Content = Strings.Get("ClearReply");
-            dropHint.Text = Strings.Get("DropHint");
             watchCheckBox.Content = Strings.Get("WatchLabel");
             autoExportCheckBox.Content = Strings.Get("WatchAutoExport");
             watchBrowseButton.Content = Strings.Get("WatchBrowse");
@@ -517,8 +451,8 @@ namespace Bridge.IstaManualAuth
 
             RequestSummary summary = RequestSummaryHelper.Summarize(request);
             kindBadge.Text = summary.KindLabel;
-            targetSummary.Text = Strings.Get("TargetsLabel") + ": " + summary.TargetsSummary;
-            sizeLabel.Text = Strings.Get("SizeLabel") + ": " + summary.SizeLabel;
+            targetSummary.Text = summary.TargetsSummary;
+            sizeLabel.Text = summary.SizeLabel;
 
             if (qrTooLarge) qrRegion.Child = QrMessage(Strings.Get("StatusQrTooLarge"));
             else if (qrFailed) qrRegion.Child = QrMessage(Strings.Get("StatusQrFailed"));
@@ -527,7 +461,6 @@ namespace Bridge.IstaManualAuth
             else status.Text = Strings.Get(lastStatusKey);
             status.Foreground = statusError ? AuthStatus.Error : AuthStatus.Neutral;
 
-            UpdateLangButtons();
             UpdateCountdown();
         }
 
@@ -591,7 +524,7 @@ namespace Bridge.IstaManualAuth
             int totalSeconds = (int)Math.Ceiling(remaining.TotalSeconds);
             int mins = totalSeconds / 60;
             int secs = totalSeconds % 60;
-            countdownText.Text = Strings.Get("CountdownPrefix") + mins.ToString("00", CultureInfo.InvariantCulture) + ":" + secs.ToString("00", CultureInfo.InvariantCulture);
+            countdownText.Text = mins.ToString("00", CultureInfo.InvariantCulture) + ":" + secs.ToString("00", CultureInfo.InvariantCulture);
             countdownText.Foreground = totalSeconds <= 60 ? AuthStatus.Warning : AuthStatus.Neutral;
         }
 
@@ -694,8 +627,7 @@ namespace Bridge.IstaManualAuth
         {
             if (e.Data.GetDataPresent(DataFormats.FileDrop) || e.Data.GetDataPresent(DataFormats.UnicodeText)) {
                 e.Effects = DragDropEffects.Copy;
-                replyFrame.BorderBrush = ColorBrush(0x1c69d4);
-                replyFrame.BorderThickness = new Thickness(2);
+                replyFrame.Background = ColorBrush(0xe6ebf0);
             } else {
                 e.Effects = DragDropEffects.None;
             }
@@ -704,14 +636,12 @@ namespace Bridge.IstaManualAuth
 
         private void ReplyDragLeave(object sender, DragEventArgs e)
         {
-            replyFrame.BorderBrush = ColorBrush(0xd6dde6);
-            replyFrame.BorderThickness = new Thickness(1);
+            replyFrame.Background = Brushes.White;
         }
 
         private void ReplyDrop(object sender, DragEventArgs e)
         {
-            replyFrame.BorderBrush = ColorBrush(0xd6dde6);
-            replyFrame.BorderThickness = new Thickness(1);
+            replyFrame.Background = Brushes.White;
             e.Handled = true;
             try {
                 if (e.Data.GetDataPresent(DataFormats.FileDrop)) {
@@ -765,58 +695,54 @@ namespace Bridge.IstaManualAuth
             return brush;
         }
 
-        private static TextBlock SectionTitle()
+        private static Button FlatButton(string text, string background, string foreground, string hover, string pressed,
+            double minWidth, double minHeight, Thickness padding, double fontSize)
         {
-            return new TextBlock {
-                FontSize = 14, FontWeight = FontWeights.SemiBold,
-                Foreground = ColorBrush(0x182b43), Margin = new Thickness(0, 0, 0, 10)
+            Style style = (Style)XamlReader.Parse(
+                "<Style xmlns='http://schemas.microsoft.com/winfx/2006/xaml/presentation' xmlns:x='http://schemas.microsoft.com/winfx/2006/xaml' TargetType='Button'>" +
+                "<Setter Property='Background' Value='" + background + "'/><Setter Property='Foreground' Value='" + foreground + "'/>" +
+                "<Setter Property='BorderThickness' Value='0'/><Setter Property='Cursor' Value='Hand'/>" +
+                "<Setter Property='Template'><Setter.Value><ControlTemplate TargetType='Button'>" +
+                "<Border x:Name='Frame' Background='{TemplateBinding Background}' BorderThickness='0' CornerRadius='0' Padding='{TemplateBinding Padding}'>" +
+                "<ContentPresenter HorizontalAlignment='Center' VerticalAlignment='Center' RecognizesAccessKey='True'/></Border>" +
+                "<ControlTemplate.Triggers>" +
+                "<Trigger Property='IsMouseOver' Value='True'><Setter TargetName='Frame' Property='Background' Value='" + hover + "'/></Trigger>" +
+                "<Trigger Property='IsPressed' Value='True'><Setter TargetName='Frame' Property='Background' Value='" + pressed + "'/></Trigger>" +
+                "<Trigger Property='IsEnabled' Value='False'><Setter TargetName='Frame' Property='Background' Value='#E2E7ED'/><Setter Property='Foreground' Value='#8A99AA'/></Trigger>" +
+                "</ControlTemplate.Triggers></ControlTemplate></Setter.Value></Setter></Style>");
+            return new Button {
+                Content = text,
+                MinWidth = minWidth,
+                MinHeight = minHeight,
+                FontSize = fontSize,
+                FontWeight = FontWeights.SemiBold,
+                Padding = padding,
+                Style = style
             };
         }
 
-        private static Button MiniButton()
+        internal static Button HeaderButton(string text, bool isClose)
         {
-            return new Button {
-                Padding = new Thickness(10, 3, 10, 3),
-                FontSize = 12,
-                FontWeight = FontWeights.SemiBold,
-                Background = Brushes.White,
-                Foreground = ColorBrush(0x182b43),
-                BorderBrush = ColorBrush(0xc3cedb),
-                BorderThickness = new Thickness(1),
-                Cursor = System.Windows.Input.Cursors.Hand
-            };
+            return FlatButton(text, "#142B45", "#FFFFFF",
+                isClose ? "#B42318" : "#1E3B5C",
+                isClose ? "#921B12" : "#1C69D4",
+                46, 46, new Thickness(0), isClose ? 15 : 12.5);
+        }
+
+        private static Button FlatToolButton(bool onWhite = false)
+        {
+            return FlatButton(String.Empty, onWhite ? "#F3F5F7" : "#FFFFFF", "#182B43",
+                "#E6EBF0", "#D5DEE8", 0, onWhite ? 28 : 34, new Thickness(12, 0, 12, 0), 12.5);
         }
 
         internal static Button ActionButton(string text, bool primary = false)
         {
-            string background = primary ? "#1C69D4" : "#FFFFFF";
-            string foreground = primary ? "#FFFFFF" : "#182B43";
-            string border = primary ? "#1C69D4" : "#AEBCCC";
-            string hover = primary ? "#1555AC" : "#EEF4FB";
-            string pressed = primary ? "#10458B" : "#DEEAF8";
-            Style style = (Style)XamlReader.Parse(
-                "<Style xmlns='http://schemas.microsoft.com/winfx/2006/xaml/presentation' xmlns:x='http://schemas.microsoft.com/winfx/2006/xaml' TargetType='Button'>" +
-                "<Setter Property='Background' Value='" + background + "'/><Setter Property='Foreground' Value='" + foreground + "'/>" +
-                "<Setter Property='BorderBrush' Value='" + border + "'/><Setter Property='BorderThickness' Value='1'/>" +
-                "<Setter Property='Template'><Setter.Value><ControlTemplate TargetType='Button'>" +
-                "<Border x:Name='Frame' Background='{TemplateBinding Background}' BorderBrush='{TemplateBinding BorderBrush}' BorderThickness='{TemplateBinding BorderThickness}' CornerRadius='2' Padding='{TemplateBinding Padding}'>" +
-                "<ContentPresenter HorizontalAlignment='Center' VerticalAlignment='Center' RecognizesAccessKey='True'/></Border>" +
-                "<ControlTemplate.Triggers>" +
-                "<Trigger Property='IsMouseOver' Value='True'><Setter TargetName='Frame' Property='Background' Value='" + hover + "'/><Setter TargetName='Frame' Property='BorderBrush' Value='#1C69D4'/></Trigger>" +
-                "<Trigger Property='IsPressed' Value='True'><Setter TargetName='Frame' Property='Background' Value='" + pressed + "'/></Trigger>" +
-                "<Trigger Property='IsKeyboardFocused' Value='True'><Setter TargetName='Frame' Property='BorderBrush' Value='#4D94F4'/><Setter TargetName='Frame' Property='BorderThickness' Value='2'/></Trigger>" +
-                "<Trigger Property='IsEnabled' Value='False'><Setter TargetName='Frame' Property='Background' Value='" + (primary ? "#DBE6F5" : "#F3F5F7") + "'/>" +
-                "<Setter TargetName='Frame' Property='BorderBrush' Value='#DBE2EB'/><Setter Property='Foreground' Value='#8194AC'/></Trigger>" +
-                "</ControlTemplate.Triggers></ControlTemplate></Setter.Value></Setter></Style>");
-            return new Button {
-                Content = text,
-                MinWidth = 108,
-                MinHeight = 38,
-                FontSize = 14,
-                FontWeight = FontWeights.SemiBold,
-                Padding = new Thickness(16, 7, 16, 7),
-                Style = style
-            };
+            return FlatButton(text,
+                primary ? "#1C69D4" : "#FFFFFF",
+                primary ? "#FFFFFF" : "#182B43",
+                primary ? "#1555AC" : "#E6EBF0",
+                primary ? "#10458B" : "#D5DEE8",
+                primary ? 108 : 96, 36, new Thickness(16, 0, 16, 0), 13.5);
         }
 
         private static TextBlock QrMessage(string text)
@@ -827,7 +753,7 @@ namespace Bridge.IstaManualAuth
                 VerticalAlignment = VerticalAlignment.Center,
                 TextAlignment = TextAlignment.Center,
                 TextWrapping = TextWrapping.Wrap,
-                Margin = new Thickness(18),
+                Margin = new Thickness(14),
                 Foreground = ColorBrush(0x586a7e)
             };
         }

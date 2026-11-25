@@ -3,6 +3,7 @@ using System.Globalization;
 using System.Threading;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Input;
 using System.Windows.Media;
 
 namespace Bridge.IstaManualAuth
@@ -147,84 +148,177 @@ namespace Bridge.IstaManualAuth
 
     internal sealed class NativeResultWindow : Window
     {
+        private readonly AuthRequest request;
+        private readonly NativeResultData result;
+        private readonly bool diagnostic;
+        private readonly string errorCodeFormatted;
+        private readonly TextBlock headerTitle;
+        private readonly TextBlock verdictBlock;
+        private readonly TextBlock errorCodeBlock;
+        private readonly TextBlock badgeBlock;
+        private readonly Button langToggleButton;
+        private readonly Button closeButton;
+        private bool closed;
+
         internal NativeResultWindow(AuthRequest request, NativeResultData result)
         {
             if (request == null) throw new ArgumentNullException("request");
             if (result == null) throw new ArgumentNullException("result");
-            Title = Strings.Get("WindowTitle");
-            Width = 800; Height = 470; MinWidth = 760; MinHeight = 400;
+
+            this.request = request;
+            this.result = result;
+            this.diagnostic = request.Kind == "Sec4Diag";
+
+            WindowStyle = WindowStyle.None;
+            ResizeMode = ResizeMode.NoResize;
+            Width = 540; Height = 290; MinWidth = 540; MinHeight = 290;
             WindowStartupLocation = WindowStartupLocation.CenterOwner;
             ShowInTaskbar = false;
             Background = AuthStatus.Brush(0xf3f5f7);
             Foreground = AuthStatus.Brush(0x182b43);
             FontFamily = new FontFamily("Microsoft YaHei UI, Segoe UI");
             UseLayoutRounding = true;
+            SnapsToDevicePixels = true;
+
             Grid root = new Grid();
             root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
             root.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
             root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
             Content = root;
 
-            Border header = new Border { Background = AuthStatus.Brush(0x142b45),
-                BorderBrush = AuthStatus.Brush(0x1c69d4), BorderThickness = new Thickness(0, 0, 0, 4),
-                Padding = new Thickness(28, 16, 28, 16) };
+            Border header = new Border {
+                Background = AuthStatus.Brush(0x142b45),
+                BorderThickness = new Thickness(0),
+                Height = 46,
+                Padding = new Thickness(20, 0, 0, 0)
+            };
+            header.MouseLeftButtonDown += delegate(object s, MouseButtonEventArgs e) {
+                if (e.ChangedButton == MouseButton.Left && e.ButtonState == MouseButtonState.Pressed) DragMove();
+            };
             Grid heading = new Grid();
-            heading.ColumnDefinitions.Add(new ColumnDefinition());
+            heading.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
             heading.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-            StackPanel title = new StackPanel();
-            title.Children.Add(new TextBlock { Text = "ISTA", FontSize = 12, FontWeight = FontWeights.SemiBold,
-                Foreground = AuthStatus.Brush(0xbed2e8) });
-            title.Children.Add(new TextBlock { Text = Title, FontSize = 25, FontWeight = FontWeights.SemiBold,
-                Foreground = Brushes.White, Margin = new Thickness(0, 4, 0, 0) });
-            heading.Children.Add(title);
-            FrameworkElement brands = BrandHeader.Create();
-            Grid.SetColumn(brands, 1); heading.Children.Add(brands);
-            header.Child = heading; root.Children.Add(header);
+            headerTitle = new TextBlock {
+                FontSize = 15, FontWeight = FontWeights.SemiBold,
+                Foreground = Brushes.White, VerticalAlignment = VerticalAlignment.Center
+            };
+            heading.Children.Add(headerTitle);
 
-            StackPanel details = new StackPanel { Margin = new Thickness(28, 24, 28, 24) };
-            details.Children.Add(new TextBlock { Text = "VIN  " + request.Vin, FontSize = 15,
+            StackPanel headerRight = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+            headerRight.Children.Add(BrandHeader.Create());
+            langToggleButton = AuthWindow.HeaderButton("文/A", false);
+            langToggleButton.Width = 48;
+            langToggleButton.Height = 46;
+            langToggleButton.Click += delegate {
+                UiLanguage next = Strings.NextLanguage(Strings.CurrentLanguage);
+                Strings.CurrentLanguage = next;
+                UserSettings saved = UserSettings.Load();
+                saved.Language = Strings.LanguageCode(next);
+                saved.Save();
+            };
+            headerRight.Children.Add(langToggleButton);
+            Button headerClose = AuthWindow.HeaderButton("×", true);
+            headerClose.Width = 46;
+            headerClose.Height = 46;
+            headerClose.Click += delegate { Close(); };
+            headerRight.Children.Add(headerClose);
+            Grid.SetColumn(headerRight, 1);
+            heading.Children.Add(headerRight);
+            header.Child = heading;
+            root.Children.Add(header);
+
+            StackPanel details = new StackPanel();
+            details.Children.Add(new TextBlock {
+                Text = "VIN  " + request.Vin, FontSize = 14,
                 FontFamily = new FontFamily("Consolas, Microsoft YaHei UI"), FontWeight = FontWeights.SemiBold,
-                Margin = new Thickness(0, 0, 0, 20) });
-            bool diagnostic = request.Kind == "Sec4Diag";
-            string verdict = diagnostic
-                ? (result.Accepted ? Strings.Get("VerdictDiagPass") : Strings.Get("VerdictDiagFail"))
-                : (result.Accepted ? Strings.Get("VerdictTokenPass") : Strings.Get("VerdictTokenFail"));
-            details.Children.Add(new TextBlock { Text = verdict,
-                FontSize = 19, FontWeight = FontWeights.SemiBold, Margin = new Thickness(0, 0, 0, 14) });
+                Margin = new Thickness(0, 0, 0, 12)
+            });
+            verdictBlock = new TextBlock {
+                FontSize = 17, FontWeight = FontWeights.SemiBold, Margin = new Thickness(0, 0, 0, 10)
+            };
+            details.Children.Add(verdictBlock);
+
             if (!result.Accepted) {
-                string code = String.IsNullOrWhiteSpace(result.ErrorCode)
+                errorCodeFormatted = String.IsNullOrWhiteSpace(result.ErrorCode)
                     ? result.ErrorCodeInt.ToString(CultureInfo.InvariantCulture) : result.ErrorCode;
                 if (!String.IsNullOrWhiteSpace(result.ErrorCode) && result.ErrorCodeInt != 0 &&
                     result.ErrorCode != result.ErrorCodeInt.ToString(CultureInfo.InvariantCulture))
-                    code += " (" + result.ErrorCodeInt.ToString(CultureInfo.InvariantCulture) + ")";
-                details.Children.Add(new TextBlock { Text = Strings.Get("ErrorCodePrefix") + code, FontSize = 14,
-                    FontWeight = FontWeights.Bold, Foreground = AuthStatus.Error, Margin = new Thickness(0, 0, 0, 10) });
+                    errorCodeFormatted += " (" + result.ErrorCodeInt.ToString(CultureInfo.InvariantCulture) + ")";
+                errorCodeBlock = new TextBlock {
+                    FontSize = 13.5, FontWeight = FontWeights.Bold,
+                    Foreground = AuthStatus.Error, Margin = new Thickness(0, 0, 0, 6)
+                };
+                details.Children.Add(errorCodeBlock);
                 if (!String.IsNullOrWhiteSpace(result.ErrorMessage)) {
-                    details.Children.Add(new TextBlock { Text = result.ErrorMessage, FontSize = 14,
-                        TextWrapping = TextWrapping.Wrap });
+                    details.Children.Add(new TextBlock {
+                        Text = result.ErrorMessage, FontSize = 13.5,
+                        TextWrapping = TextWrapping.Wrap
+                    });
                 }
             }
-            ScrollViewer scroll = new ScrollViewer { Content = details,
-                VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
-                HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled };
-            Grid.SetRow(scroll, 1); root.Children.Add(scroll);
 
-            Border footer = new Border { Background = Brushes.White, BorderBrush = AuthStatus.Brush(0xdbe1e8),
-                BorderThickness = new Thickness(0, 1, 0, 0), Padding = new Thickness(28, 16, 28, 16) };
-            Grid actions = new Grid(); actions.ColumnDefinitions.Add(new ColumnDefinition());
-            actions.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-            actions.Children.Add(new TextBlock { Name = "NativeVerdictStatus",
-                Text = diagnostic
-                    ? (result.Accepted ? Strings.Get("BadgeDiagPass") : Strings.Get("BadgeDiagFail"))
-                    : (result.Accepted ? Strings.Get("BadgeTokenPass") : Strings.Get("BadgeTokenFail")),
-                FontSize = 15,
-                FontWeight = FontWeights.Bold, Foreground = result.Accepted ? AuthStatus.Success : AuthStatus.Error,
-                VerticalAlignment = VerticalAlignment.Center });
-            Button close = AuthWindow.ActionButton(Strings.Get("Close"), true);
-            close.IsDefault = true; close.IsCancel = true;
-            close.Click += delegate { Close(); };
-            Grid.SetColumn(close, 1); actions.Children.Add(close); footer.Child = actions;
-            Grid.SetRow(footer, 2); root.Children.Add(footer);
+            Border bodySurface = new Border {
+                Background = Brushes.White,
+                BorderThickness = new Thickness(0),
+                CornerRadius = new CornerRadius(0),
+                Margin = new Thickness(20, 16, 20, 0),
+                Padding = new Thickness(18, 16, 18, 16),
+                Child = new ScrollViewer {
+                    Content = details,
+                    VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+                    HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled
+                }
+            };
+            Grid.SetRow(bodySurface, 1);
+            root.Children.Add(bodySurface);
+
+            Grid footer = new Grid { Margin = new Thickness(20, 14, 20, 16) };
+            footer.ColumnDefinitions.Add(new ColumnDefinition());
+            footer.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            badgeBlock = new TextBlock {
+                Name = "NativeVerdictStatus",
+                FontSize = 14,
+                FontWeight = FontWeights.Bold,
+                Foreground = result.Accepted ? AuthStatus.Success : AuthStatus.Error,
+                VerticalAlignment = VerticalAlignment.Center
+            };
+            footer.Children.Add(badgeBlock);
+            closeButton = AuthWindow.ActionButton(String.Empty, true);
+            closeButton.IsDefault = true;
+            closeButton.IsCancel = true;
+            closeButton.Click += delegate { Close(); };
+            Grid.SetColumn(closeButton, 1);
+            footer.Children.Add(closeButton);
+            Grid.SetRow(footer, 2);
+            root.Children.Add(footer);
+
+            ApplyLocalization();
+            Strings.LanguageChanged += OnLanguageChanged;
+            Closed += delegate { closed = true; Strings.LanguageChanged -= OnLanguageChanged; };
+        }
+
+        private void OnLanguageChanged(object sender, EventArgs e)
+        {
+            if (closed) return;
+            if (Dispatcher.CheckAccess()) ApplyLocalization();
+            else Dispatcher.BeginInvoke((Action)ApplyLocalization);
+        }
+
+        private void ApplyLocalization()
+        {
+            Title = Strings.Get("WindowTitle");
+            headerTitle.Text = Strings.Get("WindowTitle");
+            langToggleButton.ToolTip = Strings.LanguageName(Strings.CurrentLanguage);
+            verdictBlock.Text = diagnostic
+                ? (result.Accepted ? Strings.Get("VerdictDiagPass") : Strings.Get("VerdictDiagFail"))
+                : (result.Accepted ? Strings.Get("VerdictTokenPass") : Strings.Get("VerdictTokenFail"));
+            if (errorCodeBlock != null) {
+                errorCodeBlock.Text = Strings.Get("ErrorCodePrefix") + errorCodeFormatted;
+            }
+            badgeBlock.Text = diagnostic
+                ? (result.Accepted ? Strings.Get("BadgeDiagPass") : Strings.Get("BadgeDiagFail"))
+                : (result.Accepted ? Strings.Get("BadgeTokenPass") : Strings.Get("BadgeTokenFail"));
+            closeButton.Content = Strings.Get("Close");
         }
     }
 

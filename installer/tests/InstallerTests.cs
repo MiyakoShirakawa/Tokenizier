@@ -316,15 +316,18 @@ internal static class InstallerTests
                 using(Bitmap bitmap=new Bitmap(window.Width,window.Height)) {
                     window.DrawToBitmap(bitmap,new Rectangle(0,0,window.Width,window.Height));bitmap.Save(Path.Combine(root,"installer-"+caption.ToLowerInvariant()+".png"));
                 }
+                Check(window.FormBorderStyle==FormBorderStyle.None,"installer window uses borderless popup style");
+                Check(!Controls(window).OfType<Label>().Any(l=>l.Text.Contains("自动备份原版")),"installer omits explanatory subtitle prose");
                 Check(window.Text=="SFA安全认证补丁","installer window uses the requested title");
                 if(phase==0) {
                     Check(Controls(window).OfType<Label>().Any(l=>l.Text=="✓ 已适配"),"UI renders module compatibility status after inspection");
-                    Controls(window).OfType<Button>().Single(b=>b.Text=="EN").PerformClick();
-                    Check(window.Text=="SFA Security Auth Patch","installer switches live to English");
-                    Controls(window).OfType<Button>().Single(b=>b.Text=="日本語").PerformClick();
-                    Check(window.Text=="SFA セキュリティ認証パッチ","installer switches live to Japanese");
-                    Controls(window).OfType<Button>().Single(b=>b.Text=="中文").PerformClick();
-                    Check(window.Text=="SFA安全认证补丁","installer restores live Simplified Chinese");
+                    Button langBtn=Controls(window).OfType<Button>().Single(b=>b.Text=="文/A");
+                    langBtn.PerformClick();
+                    Check(window.Text=="SFA Security Auth Patch" && InstallerSettings.Load().Language=="en-US","文/A click 1 switches live to English and saves");
+                    langBtn.PerformClick();
+                    Check(window.Text=="SFA セキュリティ認証パッチ" && InstallerSettings.Load().Language=="ja-JP","文/A click 2 switches live to Japanese and saves");
+                    langBtn.PerformClick();
+                    Check(window.Text=="SFA安全认证补丁" && InstallerSettings.Load().Language=="zh-CN","文/A click 3 restores live Simplified Chinese and saves");
                     Check(window.LastResult.canInstall && !window.LastResult.canRestore,"UI enables installation only after inspection");
                     window.Start("Apply");window.Close();
                     Check(!window.IsDisposed && window.Busy && !Controls(window).OfType<Button>().Any(b=>b.Enabled),"in-flight transaction blocks window closure and repeat clicks");
