@@ -6,12 +6,15 @@ $bin = 'E:\ISTA\TesterGUI\bin\Release'
 $framework = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319'
 $compiler = Join-Path $framework 'csc.exe'
 $wpf = Join-Path $framework 'WPF'
-$probe = @(& (Join-Path $env:WINDIR 'System32\WindowsPowerShell\v1.0\powershell.exe') -NoLogo -NoProfile -NonInteractive -File (Join-Path $PSScriptRoot 'Test-ClrLoad.ps1') -Bin (Join-Path $project 'dist') -MethodManifest (Join-Path $project 'evidence\patch-verification.json') 2>&1)
+$manifestPath = Join-Path $project 'evidence\patch-verification.json'
+$manifest = Get-Content -LiteralPath $manifestPath -Raw | ConvertFrom-Json
+$expectedMethodCount = @($manifest.modifiedMethods).Count
+$probe = @(& (Join-Path $env:WINDIR 'System32\WindowsPowerShell\v1.0\powershell.exe') -NoLogo -NoProfile -NonInteractive -File (Join-Path $PSScriptRoot 'Test-ClrLoad.ps1') -Bin (Join-Path $project 'dist') -MethodManifest $manifestPath 2>&1)
 if ($LASTEXITCODE -ne 0) { throw ('CLR/JIT regression failed: ' + ($probe -join [Environment]::NewLine)) }
 $clrResult = ($probe -join [Environment]::NewLine) | ConvertFrom-Json
-if (-not $clrResult.helperSignatureVerified -or @($clrResult.integrationMethodsResolved | Where-Object jitPrepared).Count -ne 16) { throw 'CLR/JIT regression coverage mismatch.' }
+if (-not $clrResult.helperSignatureVerified -or @($clrResult.integrationMethodsResolved | Where-Object jitPrepared).Count -ne $expectedMethodCount -or $expectedMethodCount -lt 21) { throw 'CLR/JIT regression coverage mismatch.' }
 $probe | Set-Content -LiteralPath (Join-Path $project 'evidence\clr-jit-verification.json') -Encoding utf8
-Write-Output 'PASS helper strong-name signature and JIT preparation for all 16 native integration methods.'
+Write-Output ("PASS helper strong-name signature and JIT preparation for all {0} native integration methods." -f $expectedMethodCount)
 $dependencyPaths = @(
     (Join-Path $project 'dist\Bridge.IstaManualAuth.dll'),
     (Join-Path $project 'dist\QRCoder.dll'),
@@ -29,7 +32,7 @@ foreach ($path in $dependencyPaths) {
     [IO.File]::Copy($path,(Join-Path $PSScriptRoot (Split-Path -Leaf $path)),$true)
 }
 $references = @($dependencyPaths | Where-Object { $_ -notlike '*WebView2Loader.dll' } | ForEach-Object { '/reference:' + $_ })
-$frameworkReferences = @('System.dll','System.Core.dll','System.Security.dll','System.Drawing.dll','System.Xaml.dll')
+$frameworkReferences = @('System.dll','System.Core.dll','System.Security.dll','System.Drawing.dll','System.Xaml.dll','System.Windows.Forms.dll','System.IO.Compression.dll','System.IO.Compression.FileSystem.dll')
 $references += @($frameworkReferences | ForEach-Object { '/reference:' + (Join-Path $framework $_) })
 $references += @('WindowsBase.dll','PresentationCore.dll','PresentationFramework.dll' | ForEach-Object { '/reference:' + (Join-Path $wpf $_) })
 $test = Join-Path $PSScriptRoot 'IstaManualAuth.Tests.exe'
@@ -43,6 +46,16 @@ $adapterOutput | Write-Output
 $staticOutput=@(& (Join-Path $PSScriptRoot 'static.ps1'))
 $staticOutput | Write-Output
 & (Join-Path $PSScriptRoot 'Test-InstallRollback.ps1')
+$offlineExe = Join-Path $PSScriptRoot 'OfflineNativeExecutionTests.exe'
+$offlineRefs = $references + @(
+    ('/reference:' + (Join-Path $framework 'netstandard.dll')),
+    ('/reference:' + (Join-Path $bin 'RheingoldPsdzWebApi.Adapter.Contracts.dll'))
+)
+& $compiler /nologo /target:exe /platform:x64 /warnaserror+ ('/keyfile:' + (Join-Path $project 'tools\Bridge.IstaManualAuth.snk')) ('/out:' + $offlineExe) @offlineRefs (Join-Path $PSScriptRoot 'OfflineNativeExecutionTests.cs')
+if ($LASTEXITCODE -ne 0) { throw 'Offline native test compile failed.' }
+$offlineOutput = @(& $offlineExe $bin (Join-Path $project 'dist'))
+$offlineOutput | Write-Output
+if ($LASTEXITCODE -ne 0) { throw 'Offline native execution tests failed.' }
 $uiOutput=@()
 if ($Ui) {
     $preview = Join-Path $PSScriptRoot 'IstaManualAuth.Preview.exe'
@@ -60,8 +73,8 @@ $sourceHashes = @($sourceFiles | ForEach-Object {
 })
 $acceptance = [ordered]@{
     completedUtc=[DateTime]::UtcNow.ToString('o')
-    nativeModifiedMethods=16
-    tests=[ordered]@{totalIndividualChecks=@(@($coreOutput)+@($adapterOutput)+@($staticOutput)+@($uiOutput) | Where-Object {$_ -cmatch "^PASS "}).Count;clrJitMethods=16;helperSignatureVerified=$true;uiVerified=[bool]$Ui}
+    nativeModifiedMethods=$expectedMethodCount
+    tests=[ordered]@{totalIndividualChecks=@(@($coreOutput)+@($adapterOutput)+@($staticOutput)+@($offlineOutput)+@($uiOutput) | Where-Object {$_ -cmatch "^PASS "}).Count;clrJitMethods=$expectedMethodCount;helperSignatureVerified=$true;uiVerified=[bool]$Ui}
     files=(Get-Content -LiteralPath (Join-Path $project 'dist\package.json') -Raw | ConvertFrom-Json).files
     source=$sourceHashes
 }

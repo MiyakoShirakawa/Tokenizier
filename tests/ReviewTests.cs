@@ -250,7 +250,7 @@ internal static class ReviewTests
         string certRequest="{\"vin17\":\""+Vin+"\",\"publicKey\":\"AA==\"}";
         AuthRequest cert=AuthRequest.Create("Sec4Diag",certRequest,Encoding.UTF8.GetBytes(certRequest),Vin,"request.json");
         string certReply="{\"vin17\":\""+Vin+"\",\"Vin17\":\"TEST0000000000001\",\"certificate\":\"AA==\",\"certificateChain\":[\"AQ==\"]}";
-        Reject<InvalidOperationException>(delegate {ReplyAdapter.ParseSec4Diag(cert,certReply,"CaSubCa");},"case-variant response properties cannot overwrite checked native VIN");
+        Reject<InvalidOperationException>(delegate {ReplyAdapter.ParseSec4DiagPayload(cert,certReply,"CaSubCa");},"case-variant response properties cannot overwrite checked native VIN");
         using(Fixture fixture=new Fixture(Path.Combine(root,"review-lock"))) {
             string path=fixture.Acquire();bool denied=false;
             try {File.WriteAllText(path,Reply.Replace(Vin,"TEST0000000000001"));} catch(IOException) {denied=true;}

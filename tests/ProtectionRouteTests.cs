@@ -115,7 +115,7 @@ internal static class ProtectionRouteTests
 
         var manual=all.Single(m=>m.Name=="StartFullManualProcedure");var saved=manual.Body.Instructions.Single(i=>Call(i,"SaveRequestToFile"));
         Check(saved.Next.OpCode==OpCodes.Dup && Call(saved.Next.Next,"get_Result") && saved.Next.Next.Next.OpCode==OpCodes.Brtrue &&
-            saved.Next.Next.Next.Next.OpCode==OpCodes.Pop && saved.Next.Next.Next.Next.Next.OpCode==OpCodes.Ldloc_0 &&
+            saved.Next.Next.Next.Next.OpCode==OpCodes.Pop && (saved.Next.Next.Next.Next.Next.OpCode==OpCodes.Ldloc_0 || saved.Next.Next.Next.Next.Next.OpCode==OpCodes.Ldloc || saved.Next.Next.Next.Next.Next.OpCode==OpCodes.Ldloc_S) &&
             saved.Next.Next.Next.Next.Next.Next.OpCode==OpCodes.Ret,"manual save failure returns the native empty answer before response import");
         var ctor=(MethodReference)manual.Body.Instructions[0].Operand;
         Check(manual.Body.Instructions[0].OpCode==OpCodes.Newobj && manual.Body.Instructions[1].OpCode==OpCodes.Stloc_0 &&

@@ -18,6 +18,7 @@ try {
     $assemblies=@{}
     foreach($name in @('Bridge.IstaManualAuth.dll','QRCoder.dll','RheingoldVehicleCommunication.dll','RheingoldProgramming.dll','RheingoldSessionController.dll')){
         $path=Join-Path $Bin $name
+        if(-not (Test-Path -LiteralPath $path)){continue}
         $assembly=[Reflection.Assembly]::LoadFrom($path)
         $assemblies[$name]=$assembly
         $loads.Add([pscustomobject]@{file=$name;identity=$assembly.FullName;location=$assembly.Location;sha256=(Get-FileHash -LiteralPath $path).Hash.ToLowerInvariant()})

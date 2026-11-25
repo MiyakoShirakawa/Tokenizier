@@ -4,7 +4,6 @@ using System.Threading;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
-using BMW.Rheingold.CoreFramework.Contracts;
 
 namespace Bridge.IstaManualAuth
 {
@@ -16,7 +15,7 @@ namespace Bridge.IstaManualAuth
         internal readonly string PendingRequestId;
         private readonly NativeTokenImportScope parent;
 
-        private NativeTokenImportScope(object owner,string kind,string pendingRequestId)
+        private NativeTokenImportScope(object owner, string kind, string pendingRequestId)
         {
             Owner = owner;
             Kind = kind;
@@ -24,10 +23,10 @@ namespace Bridge.IstaManualAuth
             parent = current;
         }
 
-        internal static object Begin(object owner,string kind="SecureToken",string pendingRequestId=null)
+        internal static object Begin(object owner, string kind = "SecureToken", string pendingRequestId = null)
         {
             if (owner == null) return null;
-            current = new NativeTokenImportScope(owner,kind,pendingRequestId);
+            current = new NativeTokenImportScope(owner, kind, pendingRequestId);
             return current;
         }
 
@@ -48,17 +47,17 @@ namespace Bridge.IstaManualAuth
         [ThreadStatic] private static ProtectionCaptureScope current;
         private readonly object owner;
         private readonly ProtectionCaptureScope parent;
-        private ProtectionCaptureScope(object owner) {this.owner=owner;parent=current;}
+        private ProtectionCaptureScope(object owner) { this.owner = owner; parent = current; }
         internal static object Begin(object owner)
         {
-            if(owner==null) throw new InvalidOperationException("无法读取当前认证会话。");
-            current=new ProtectionCaptureScope(owner);return current;
+            if (owner == null) throw new InvalidOperationException(Strings.Get("ErrCannotReadSession"));
+            current = new ProtectionCaptureScope(owner); return current;
         }
-        internal static bool IsCurrent(object owner) {return current!=null && Object.ReferenceEquals(current.owner,owner);}
+        internal static bool IsCurrent(object owner) { return current != null && Object.ReferenceEquals(current.owner, owner); }
         internal static void End(object scope)
         {
-            ProtectionCaptureScope active=scope as ProtectionCaptureScope;
-            if(active!=null && Object.ReferenceEquals(current,active)) current=active.parent;
+            ProtectionCaptureScope active = scope as ProtectionCaptureScope;
+            if (active != null && Object.ReferenceEquals(current, active)) current = active.parent;
         }
     }
 
@@ -67,6 +66,7 @@ namespace Bridge.IstaManualAuth
         internal static readonly SolidColorBrush Neutral = Brush(0x586a7e);
         internal static readonly SolidColorBrush Error = Brush(0xb42318);
         internal static readonly SolidColorBrush Success = Brush(0x137333);
+        internal static readonly SolidColorBrush Warning = Brush(0xb45309);
 
         internal static SolidColorBrush Brush(int rgb)
         {
@@ -87,15 +87,15 @@ namespace Bridge.IstaManualAuth
         internal readonly DateTime Time;
         internal readonly int StatusCode;
 
-        private NativeResultData(IBoolResultObject native)
+        private NativeResultData(bool returnedResult, string errorCode, int errorCodeInt, string errorMessage, string context, DateTime time, int statusCode)
         {
-            Accepted = ReturnedResult = native.Result;
-            ErrorCode = native.ErrorCode;
-            ErrorCodeInt = native.ErrorCodeInt;
-            ErrorMessage = native.ErrorMessage;
-            Context = native.Context;
-            Time = native.Time;
-            StatusCode = native.StatusCode;
+            Accepted = ReturnedResult = returnedResult;
+            ErrorCode = errorCode;
+            ErrorCodeInt = errorCodeInt;
+            ErrorMessage = errorMessage;
+            Context = context;
+            Time = time;
+            StatusCode = statusCode;
         }
 
         private NativeResultData(NativeResultData source, bool accepted)
@@ -130,8 +130,18 @@ namespace Bridge.IstaManualAuth
 
         internal static NativeResultData Read(object value)
         {
-            IBoolResultObject native = value as IBoolResultObject;
-            return native == null ? null : new NativeResultData(native);
+            bool result;
+            if (value == null || !NativeResultReader.TryReadBool(value, "Result", out result)) return null;
+            string errorCode, errorMessage, context;
+            int errorCodeInt, statusCode;
+            DateTime time;
+            NativeResultReader.TryReadString(value, "ErrorCode", out errorCode);
+            NativeResultReader.TryReadInt(value, "ErrorCodeInt", out errorCodeInt);
+            NativeResultReader.TryReadString(value, "ErrorMessage", out errorMessage);
+            NativeResultReader.TryReadString(value, "Context", out context);
+            NativeResultReader.TryReadDateTime(value, "Time", out time);
+            NativeResultReader.TryReadInt(value, "StatusCode", out statusCode);
+            return new NativeResultData(result, errorCode, errorCodeInt, errorMessage, context, time, statusCode);
         }
     }
 
@@ -141,7 +151,7 @@ namespace Bridge.IstaManualAuth
         {
             if (request == null) throw new ArgumentNullException("request");
             if (result == null) throw new ArgumentNullException("result");
-            Title = "SFA 安全令牌认证";
+            Title = Strings.Get("WindowTitle");
             Width = 800; Height = 470; MinWidth = 760; MinHeight = 400;
             WindowStartupLocation = WindowStartupLocation.CenterOwner;
             ShowInTaskbar = false;
@@ -176,8 +186,9 @@ namespace Bridge.IstaManualAuth
                 FontFamily = new FontFamily("Consolas, Microsoft YaHei UI"), FontWeight = FontWeights.SemiBold,
                 Margin = new Thickness(0, 0, 0, 20) });
             bool diagnostic = request.Kind == "Sec4Diag";
-            string verdict = diagnostic ? (result.Accepted ? "诊断认证通过。" : "诊断认证失败。")
-                : (result.Accepted ? "安全令牌已导入。" : "安全令牌导入失败。");
+            string verdict = diagnostic
+                ? (result.Accepted ? Strings.Get("VerdictDiagPass") : Strings.Get("VerdictDiagFail"))
+                : (result.Accepted ? Strings.Get("VerdictTokenPass") : Strings.Get("VerdictTokenFail"));
             details.Children.Add(new TextBlock { Text = verdict,
                 FontSize = 19, FontWeight = FontWeights.SemiBold, Margin = new Thickness(0, 0, 0, 14) });
             if (!result.Accepted) {
@@ -186,7 +197,7 @@ namespace Bridge.IstaManualAuth
                 if (!String.IsNullOrWhiteSpace(result.ErrorCode) && result.ErrorCodeInt != 0 &&
                     result.ErrorCode != result.ErrorCodeInt.ToString(CultureInfo.InvariantCulture))
                     code += " (" + result.ErrorCodeInt.ToString(CultureInfo.InvariantCulture) + ")";
-                details.Children.Add(new TextBlock { Text = "错误代码：" + code, FontSize = 14,
+                details.Children.Add(new TextBlock { Text = Strings.Get("ErrorCodePrefix") + code, FontSize = 14,
                     FontWeight = FontWeights.Bold, Foreground = AuthStatus.Error, Margin = new Thickness(0, 0, 0, 10) });
                 if (!String.IsNullOrWhiteSpace(result.ErrorMessage)) {
                     details.Children.Add(new TextBlock { Text = result.ErrorMessage, FontSize = 14,
@@ -203,10 +214,13 @@ namespace Bridge.IstaManualAuth
             Grid actions = new Grid(); actions.ColumnDefinitions.Add(new ColumnDefinition());
             actions.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
             actions.Children.Add(new TextBlock { Name = "NativeVerdictStatus",
-                Text = diagnostic ? (result.Accepted ? "验证通过" : "验证失败") : (result.Accepted ? "导入成功" : "导入失败"), FontSize = 15,
+                Text = diagnostic
+                    ? (result.Accepted ? Strings.Get("BadgeDiagPass") : Strings.Get("BadgeDiagFail"))
+                    : (result.Accepted ? Strings.Get("BadgeTokenPass") : Strings.Get("BadgeTokenFail")),
+                FontSize = 15,
                 FontWeight = FontWeights.Bold, Foreground = result.Accepted ? AuthStatus.Success : AuthStatus.Error,
                 VerticalAlignment = VerticalAlignment.Center });
-            Button close = AuthWindow.ActionButton("关闭", true);
+            Button close = AuthWindow.ActionButton(Strings.Get("Close"), true);
             close.IsDefault = true; close.IsCancel = true;
             close.Click += delegate { Close(); };
             Grid.SetColumn(close, 1); actions.Children.Add(close); footer.Child = actions;
@@ -250,7 +264,7 @@ namespace Bridge.IstaManualAuth
             Exception failure = null;
             Thread thread = new Thread(delegate() { try { show(); } catch (Exception error) { failure = error; } });
             thread.SetApartmentState(ApartmentState.STA); thread.Start(); thread.Join();
-            if (failure != null) throw new InvalidOperationException("无法显示认证结果。", failure);
+            if (failure != null) throw new InvalidOperationException(Strings.Get("ErrResultWindow"), failure);
         }
     }
 }

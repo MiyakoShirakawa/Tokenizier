@@ -50,18 +50,20 @@ internal static class PatchRoutesTests
     private static void Certificate(ModuleDefinition module,StringBuilder dump)
     {
         var ecu=Types(module.Types).Single(t=>t.FullName=="BMW.Rheingold.VehicleCommunication.ECUKom");
-        var ca=ecu.Methods.Single(m=>m.Name=="RequestCaAndSubCACertificates");
-        foreach(bool testRun in new[] {false,true}) {
-            var path=Reach(ca,i=>ParameterBranch(i,"testRun",testRun));
-            Check(path.Any(i=>Hook(i,"ReceiveSec4Diag"))==!testRun,"CA testRun="+testRun+" selects intended reply producer");
-            Check(path.Any(i=>Call(i,"SendDataToBackend"))==testRun && path.Any(i=>Call(i,"GetUserTokenByOperationId"))==testRun,"CA testRun="+testRun+" keeps network and account token on original branch");
-            Check(path.Any(i=>Call(i,"CreateS29CertificateInstallCertificatesAndWriteToFile")),"CA testRun="+testRun+" reaches native certificate consumer");
+        var ca = ecu.Methods.Single(m => m.Name == "RequestCaAndSubCACertificates");
+        foreach (bool testRun in new[] { false, true }) {
+            var path = Reach(ca, i => ParameterBranch(i, "testRun", testRun));
+            Check(path.Any(i => Hook(i, "ReceiveSec4Diag")) == !testRun, "CA testRun=" + testRun + " selects intended reply producer");
+            Check(path.Any(i => Call(i, "SendDataToBackend")) == testRun && path.Any(i => Call(i, "GetUserTokenByOperationId")) == testRun, "CA testRun=" + testRun + " keeps network and account token on original branch");
+            Check(path.Any(i => Call(i, "CreateS29CertificateInstallCertificatesAndWriteToFile")), "CA testRun=" + testRun + " reaches native certificate consumer");
         }
-        var s29=ecu.Methods.Single(m=>m.Name=="RequestCertificate");var foreground=Reach(s29,i=>null);
-        Check(foreground.Any(i=>Hook(i,"ReceiveSec4Diag")) && !foreground.Any(i=>Call(i,"SendDataToBackend") || Call(i,"GetUserTokenByOperationId")),"S29 foreground receives full response without backend call");
-        Check(foreground.Any(i=>Call(i,"CreateS29CertificateInstallCertificatesAndWriteToFileForAos")),"S29 retains native certificate construction");
-        Check(ca.Body.Instructions.Single(i=>Hook(i,"ReceiveSec4Diag")).Previous.Operand as string=="CaSubCa" && s29.Body.Instructions.Single(i=>Hook(i,"ReceiveSec4Diag")).Previous.Operand as string=="S29","certificate route is supplied explicitly at native call site");
-        Dump(dump,ca);Dump(dump,s29);
+        var s29 = ecu.Methods.Single(m => m.Name == "RequestCertificate"); var foreground = Reach(s29, i => null);
+        Check(foreground.Any(i => Hook(i, "ReceiveSec4Diag")) && !foreground.Any(i => Call(i, "SendDataToBackend") || Call(i, "GetUserTokenByOperationId") || Call(i, "TryGetService")), "S29 foreground receives full response without backend or login client dependency");
+        Check(foreground.Any(i => Call(i, "CreateS29CertificateInstallCertificatesAndWriteToFileForAos")), "S29 retains native certificate construction");
+        var handleS29 = ecu.Methods.Single(m => m.Name == "HandleS29Authentication");
+        var handleReach = Reach(handleS29, i => null);
+        Check(handleReach.Any(i => Call(i, "RequestCaAndSubCACertificates")), "HandleS29Authentication reaches certificate acquisition offline without SEC4DIAG_Error_004 abort");
+        Dump(dump, ca); Dump(dump, s29); Dump(dump, handleS29);
     }
     private static string Effect(Instruction i)
     {
@@ -188,7 +190,8 @@ internal static class PatchRoutesTests
         var signature=(MethodReference)receive.Operand;
         Check(signature.ReturnType.FullName=="System.String" && signature.Parameters.Select(p=>p.ParameterType.FullName).SequenceEqual(new[] {"System.String","System.String","System.Object"}),"SFA manual transport accepts request path, original text and live session and returns only text");
         Check(receive.Previous.OpCode==OpCodes.Ldfld && ((FieldReference)receive.Previous.Operand).Name=="session" &&
-            receive.Previous.Previous.OpCode==OpCodes.Ldarg_0 && receive.Previous.Previous.Previous.OpCode==OpCodes.Ldloc_1 &&
+            receive.Previous.Previous.OpCode==OpCodes.Ldarg_0 &&
+            (receive.Previous.Previous.Previous.OpCode==OpCodes.Ldloc_1 || (receive.Previous.Previous.Previous.OpCode==OpCodes.Ldloc && ((VariableDefinition)receive.Previous.Previous.Previous.Operand).Index==1)) &&
             receive.Previous.Previous.Previous.Previous.OpCode==OpCodes.Ldarg && receive.Previous.Previous.Previous.Previous.Operand==method.Parameters[0],
             "SFA manual transport receives the original request and owning session");
         Check(body.Count(i=>Call(i,"ReadAllText"))==1 && body.Single(i=>Call(i,"ReadAllText")).Next.OpCode==OpCodes.Stloc_1 &&
@@ -243,18 +246,34 @@ internal static class PatchRoutesTests
             Dump(dump,save);
         }
         var import=manager.Methods.Single(m=>m.Name=="ImportTokenResponseJson" && m.Parameters.Count==2);
-        var fullManual=manager.Methods.Single(m=>m.Name=="StartFullManualProcedure");
-        var savedRequest=fullManual.Body.Instructions.Single(i=>Call(i,"SaveRequestToFile"));
-        var saveGuard=savedRequest.Next.Next.Next;
-        Check(savedRequest.Next.OpCode==OpCodes.Dup && Call(savedRequest.Next.Next,"get_Result") && saveGuard.OpCode==OpCodes.Brtrue &&
-            ((Instruction)saveGuard.Operand).OpCode==OpCodes.Pop,"manual procedure checks the original save result before discarding it");
-        foreach(bool success in new[] {false,true}) {
-            var path=Reach(fullManual,i=>Object.ReferenceEquals(i,saveGuard)?(bool?)success:null,savedRequest);
-            Check(path.Any(i=>Call(i,"ShowQuestionWindow"))==success && path.Any(i=>Call(i,"ImportTokenResponseJson"))==success,"manual save success="+success+" selects the native continuation path");
+        var fullManual = manager.Methods.Single(m => m.Name == "StartFullManualProcedure");
+        var savedRequest = fullManual.Body.Instructions.Single(i => Call(i, "SaveRequestToFile"));
+        var saveGuard = savedRequest.Next.Next.Next;
+        Check(savedRequest.Next.OpCode == OpCodes.Dup && Call(savedRequest.Next.Next, "get_Result") && saveGuard.OpCode == OpCodes.Brtrue &&
+            ((Instruction)saveGuard.Operand).OpCode == OpCodes.Pop, "manual procedure checks the original save result before discarding it");
+        Check(fullManual.Body.Instructions.Any(i => Hook(i, "HasReadyTokenReply")), "manual procedure skips redundant question prompt when reply is already captured");
+        foreach (bool success in new[] { false, true }) {
+            var path = Reach(fullManual, i => Object.ReferenceEquals(i, saveGuard) ? (bool?)success : null, savedRequest);
+            Check(path.Any(i => Call(i, "ImportTokenResponseJson")) == success, "manual save success=" + success + " selects the native continuation path");
         }
-        Check(saveGuard.Next.OpCode==OpCodes.Pop && saveGuard.Next.Next.OpCode==OpCodes.Ldloc_0 && saveGuard.Next.Next.Next.OpCode==OpCodes.Ret &&
-            fullManual.Body.Variables[0].VariableType.FullName==fullManual.ReturnType.FullName,"failed manual save returns the existing empty native answer without importing");
-        Dump(dump,fullManual);
+        Check(saveGuard.Next.OpCode == OpCodes.Pop && saveGuard.Next.Next.OpCode == OpCodes.Ldloc && saveGuard.Next.Next.Next.OpCode == OpCodes.Ret &&
+            fullManual.Body.Variables[0].VariableType.FullName == fullManual.ReturnType.FullName, "failed manual save returns the existing empty native answer without importing");
+        Dump(dump, fullManual);
+
+        var tokenGen = Types(module.Types).Single(t => t.Name == "SecureECUModeTokenGenerator");
+        var retrieveSfa = tokenGen.Methods.Single(m => m.Name == "RetrieveSfaResponseFromServer" && m.Parameters.Count == 3);
+        Check(retrieveSfa.Body.Instructions.Any(i => Hook(i, "ReceiveDirectSfaReply")) && !retrieveSfa.Body.Instructions.Any(i => Call(i, "PostJsonRequestToServer")),
+            "direct SFA response retrieval replaces backend HTTP with manual/watch hook");
+        var getTokensEcu = tokenGen.Methods.Single(m => m.Name == "GetSecureTokensForEcu" && m.Parameters.Count == 3);
+        Check(getTokensEcu.Body.Instructions.Any(i => Hook(i, "ConsumeDirectReplyAborted")) &&
+            getTokensEcu.Body.Instructions.Any(i => i.OpCode == OpCodes.Newobj && ((MethodReference)i.Operand).DeclaringType.FullName.Contains("List`1<System.String>")),
+            "GetSecureTokensForEcu guards null response path list and propagates direct-reply abort");
+        var sfaOnline = Types(module.Types).Single(t => t.FullName == "BMW.Rheingold.Programming.Common.SfaService").Methods.Single(m => m.Name == "IsSecureFeatureActivationServerOnline");
+        Check(sfaOnline.Body.Instructions.Count == 2 && Call(sfaOnline.Body.Instructions[0], "get_SuccessResult") && sfaOnline.Body.Instructions[1].OpCode == OpCodes.Ret,
+            "IsSecureFeatureActivationServerOnline returns SuccessResult offline");
+        var connMgr = Types(module.Types).Single(t => t.FullName == "BMW.Rheingold.Programming.ConnectionManager").Methods.Single(m => m.Name == "RegisterCallbackAndPassCertificatesToPsdz");
+        Check(connMgr.Body.Instructions.Any(i => Hook(i, "ReceiveSec4Diag")) && !connMgr.Body.Instructions.Any(i => Call(i, "SendDataToBackend")),
+            "ConnectionManager AOS PSdZ Sec4Diag uses ReceiveSec4Diag offline");
         foreach(bool manual in new[] {false,true}) {
             var path=Reach(import,i=>i.Previous!=null && Hook(i.Previous,"TryGetTokenReplyPath")?(bool?)!manual:null);
             Check(path.Any(i=>Call(i,"ShowWindow"))==!manual,"import manual="+manual+" selects intended source path");
@@ -285,13 +304,16 @@ internal static class PatchRoutesTests
             terminal.Previous.Previous.OpCode==OpCodes.Ldloc && terminal.Previous.Previous.Operand==invocationScope &&
             notifications.All(i=>((MethodReference)i.Operand).Parameters.Count==2),
             "normal and exceptional native results retain the exact manager invocation scope");
-        Check(nativeImport.Offset<normal.Offset && nativeImport.Next.OpCode==OpCodes.Stloc_1 && normal.Previous.OpCode==OpCodes.Ldloc_1,"normal result presentation receives the complete original service result after native import");
+        Check(nativeImport.Offset<normal.Offset && nativeImport.Next.OpCode==OpCodes.Stloc_1 &&
+            (normal.Previous.OpCode==OpCodes.Ldloc_1 || (normal.Previous.OpCode==OpCodes.Ldloc && ((VariableDefinition)normal.Previous.Operand).Index==1)),
+            "normal result presentation receives the complete original service result after native import");
         Check(normal.Next.Next.Next.OpCode==OpCodes.Brfalse && normal.Next.Next.Next.Operand==popup &&
             normal.Next.Next.Next.Next.OpCode==OpCodes.Pop && normal.Next.Next.Next.Next.Next.OpCode==OpCodes.Pop &&
             normal.Next.Next.Next.Next.Next.Next.OpCode==OpCodes.Br && normal.Next.Next.Next.Next.Next.Next.Operand==popup.Next,"manual presentation skips only the original boolean popup and preserves its nonmanual branch");
         var returnBridge=terminal.Next.Next;
         var returned=returnBridge.Next.Operand as Instruction;
-        Check(terminal.Previous.OpCode==OpCodes.Ldloc_3 && terminal.Next.OpCode==OpCodes.Pop && returnBridge.OpCode==OpCodes.Stloc &&
+        Check((terminal.Previous.OpCode==OpCodes.Ldloc_3 || (terminal.Previous.OpCode==OpCodes.Ldloc && ((VariableDefinition)terminal.Previous.Operand).Index==3)) &&
+            terminal.Next.OpCode==OpCodes.Pop && returnBridge.OpCode==OpCodes.Stloc &&
             returnBridge.Next.OpCode==OpCodes.Leave && returned!=null && returned.OpCode==OpCodes.Ldloc && returned.Operand==returnBridge.Operand && returned.Next.OpCode==OpCodes.Ret,
             "terminal notification returns the original native object through its cleanup bridge");
         Check(normal.Previous.Previous.Previous.OpCode==OpCodes.Stloc &&

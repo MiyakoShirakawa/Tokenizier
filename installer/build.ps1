@@ -11,7 +11,7 @@ $releasePath=Join-Path $stagePath 'release'
 [void][IO.Directory]::CreateDirectory($releasePath)
 $approved=Get-Content -LiteralPath (Join-Path $stagePath 'evidence\authentication-acceptance.json') -Raw | ConvertFrom-Json
 $package=Get-Content -LiteralPath (Join-Path $stagePath 'dist\package.json') -Raw | ConvertFrom-Json
-if ($approved.nativeModifiedMethods -ne 16 -or $approved.tests.totalIndividualChecks -lt 642 -or -not $approved.tests.uiVerified) {throw 'Unexpected authentication staging verification.'}
+if ($approved.nativeModifiedMethods -lt 21 -or $approved.tests.totalIndividualChecks -lt 642 -or -not $approved.tests.uiVerified) {throw 'Unexpected authentication staging verification.'}
 if (($package.files | ConvertTo-Json -Depth 5 -Compress) -cne ($approved.files | ConvertTo-Json -Depth 5 -Compress)) {throw 'Package differs from verified authentication payload.'}
 foreach($source in $approved.source) {
     if((Get-FileHash -LiteralPath (Join-Path $stagePath $source.path)).Hash -ine $source.sha256) {throw ('Source changed since authentication checks: '+$source.path)}
@@ -25,13 +25,7 @@ foreach ($file in $package.files) {
 $frameworkPath=Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319'
 $compiler=Join-Path $frameworkPath 'csc.exe'
 $nativeTool=Join-Path $objPath 'NativePatchTool.exe'
-$nativeReport=Get-Content -LiteralPath (Join-Path $stagePath 'evidence\patch-verification.json') -Raw | ConvertFrom-Json
-$contract="internal static class NativeContract { internal static readonly string[][] Routes=new string[][] {`r`n"
-foreach($route in $nativeReport.modifiedMethods) {$contract+='new string[] {"'+$route.assembly+'","'+$route.method+'","'+$route.originalBodyFingerprint+'"},'+"`r`n"}
-$contract+='}; }'
-$contractPath=Join-Path $objPath 'NativeContract.cs'
-[IO.File]::WriteAllText($contractPath,$contract,(New-Object Text.UTF8Encoding($false)))
-& $compiler /nologo /target:exe /platform:x64 /optimize+ /warnaserror+ /main:InstallerPatcher ('/out:'+$nativeTool) ('/reference:'+(Join-Path $stagePath 'tools\Mono.Cecil.dll')) ('/reference:'+(Join-Path $frameworkPath 'System.Web.Extensions.dll')) $contractPath (Join-Path $stagePath 'src\PatchTool.cs') (Join-Path $installerPath 'src\InstallerPatcher.cs')
+& $compiler /nologo /target:exe /platform:x64 /optimize+ /warnaserror+ /main:InstallerPatcher ('/out:'+$nativeTool) ('/reference:'+(Join-Path $stagePath 'tools\Mono.Cecil.dll')) ('/reference:'+(Join-Path $frameworkPath 'System.Web.Extensions.dll')) (Join-Path $stagePath 'src\PatchTool.cs') (Join-Path $installerPath 'src\InstallerPatcher.cs')
 if ($LASTEXITCODE -ne 0) {throw 'Native patch generator compilation failed.'}
 foreach ($item in @(
     @{name='NativePatchTool.exe';path=$nativeTool},
@@ -58,7 +52,7 @@ $refs=@('System.dll','System.Core.dll','System.Drawing.dll','System.Windows.Form
 $embed=@($resources | ForEach-Object {'/resource:'+$_.path+',SfaPayload.'+$_.name})
 & $compiler /nologo /target:winexe /platform:x64 /optimize+ /warnaserror+ ('/out:'+$exePath) ('/win32manifest:'+(Join-Path $installerPath 'src\installer.manifest')) @refs @embed $catalogPath (Join-Path $installerPath 'src\InstallerEngine.cs') (Join-Path $installerPath 'src\PathGuard.cs') (Join-Path $installerPath 'src\InstallerWindow.cs')
 if ($LASTEXITCODE -ne 0) {throw 'Installer compilation failed.'}
-$record=[ordered]@{name='SFA安全认证补丁';versionPolicy='no-version-allowlist';nativePayloadSource='generated-from-installed-files';patchId=$patchId;file='SFA安全认证补丁.exe';sha256=(Get-FileHash -LiteralPath $exePath).Hash.ToLowerInvariant();size=(Get-Item -LiteralPath $exePath).Length;resources=@($resources | Select-Object name,sha256);nativeServicesExecuted=$false;installed=$false}
+$record=[ordered]@{name='SFA安全认证补丁';versionPolicy='structural-capability-matching';nativePayloadSource='generated-from-installed-files';patchId=$patchId;file='SFA安全认证补丁.exe';sha256=(Get-FileHash -LiteralPath $exePath).Hash.ToLowerInvariant();size=(Get-Item -LiteralPath $exePath).Length;resources=@($resources | Select-Object name,sha256);nativeServicesExecuted=$false;installed=$false}
 [IO.File]::WriteAllText((Join-Path $releasePath 'installer-package.json'),($record | ConvertTo-Json -Depth 7),(New-Object Text.UTF8Encoding($false)))
 [IO.File]::WriteAllText((Join-Path $objPath 'resources.json'),($resources | ConvertTo-Json -Depth 4),(New-Object Text.UTF8Encoding($false)))
 Write-Output ('Built: '+$exePath)

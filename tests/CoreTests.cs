@@ -65,7 +65,7 @@ internal static class CoreTests
             request.PayloadBytes[0]^=1;
             Throws<InvalidOperationException>(delegate { AuthRequest.FromSec4Diag(new object()); },"unexpected request model rejected");
             File.WriteAllText(nativeFile,"not-json");
-            Throws<Newtonsoft.Json.JsonReaderException>(delegate { AuthRequest.FromTokenFile(nativeFile); },"malformed token request rejected");
+            Throws<FormatException>(delegate { AuthRequest.FromTokenFile(nativeFile); },"malformed token request rejected");
             Check(EntryPoints.CaptureTokenFile("nonexistent","nonexistent",null,true)==null,"background token export skips popup and payload access");
             Throws<TimeoutException>(delegate { EntryPoints.Collect(request,store,delegate(string text) {return null;},
                 delegate(AuthRequest input,CaptureStore target,Func<string,PreparedReply> prepare) {return new CaptureOutcome {Action=CaptureAction.TimedOut};}); },

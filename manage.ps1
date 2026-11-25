@@ -104,7 +104,7 @@ function Assert-BmaFilesSchema {
         'QRCoder.dll' = 'add'
     }
     $seen = @{}
-    if (@($Files).Count -ne $expected.Count) { throw 'The package must contain exactly the five approved files.' }
+    $replacedCount = 0
     foreach ($file in @($Files)) {
         $name = Get-BmaProperty $file 'name'
         Assert-BmaName $name
@@ -114,6 +114,7 @@ function Assert-BmaFilesSchema {
         if ($operation -cne $expected[$name]) { throw "Unexpected file action: $name" }
         Assert-BmaHash (Get-BmaProperty $file 'sha256') $name
         if ($operation -eq 'replace') {
+            $replacedCount++
             Assert-BmaHash (Get-BmaProperty $file 'originalSha256') "$name original"
             if ($file.originalSha256 -eq $file.sha256) { throw "Replacement equals the original file: $name" }
         }
@@ -121,6 +122,9 @@ function Assert-BmaFilesSchema {
             $exists = Get-BmaProperty $file 'originalExists'
             if ($exists -isnot [bool] -or $exists -ne ($operation -eq 'replace')) { throw "Invalid original-existence record: $name" }
         }
+    }
+    if (-not $seen.ContainsKey('Bridge.IstaManualAuth.dll') -or -not $seen.ContainsKey('QRCoder.dll') -or $replacedCount -lt 1) {
+        throw 'The package must include Bridge.IstaManualAuth.dll, QRCoder.dll, and at least one approved native assembly.'
     }
 }
 

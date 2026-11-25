@@ -101,8 +101,10 @@ internal static class InstallerTests
             string output=process.StandardOutput.ReadToEnd(),error=process.StandardError.ReadToEnd();process.WaitForExit();
             if(process.ExitCode!=0) throw new Exception(label+": "+error+output);
             Dictionary<string,object> result=new JavaScriptSerializer().Deserialize<Dictionary<string,object>>(output);
+            Dictionary<string,object> manifest=new JavaScriptSerializer().Deserialize<Dictionary<string,object>>(File.ReadAllText(Path.Combine(stage,@"evidence\patch-verification.json")));
+            int expectedCount=((System.Collections.ICollection)manifest["modifiedMethods"]).Count;
             Check((bool)result["helperSignatureVerified"],label+" adapter strong-name signature is valid");
-            Check(((System.Collections.ICollection)result["integrationMethodsResolved"]).Count==16,label+" all native integration methods pass isolated CLR JIT preparation");
+            Check(((System.Collections.ICollection)result["integrationMethodsResolved"]).Count==expectedCount,label+" all "+expectedCount+" native integration methods pass isolated CLR JIT preparation");
         }
     }
 
@@ -188,6 +190,16 @@ internal static class InstallerTests
             Check(changed.Types.Single(t=>t.FullName=="BMW.Rheingold.VehicleCommunication.ECUKom").Methods.Single(m=>m.Name=="FixtureMetadataShift").Body.Instructions.Single().OpCode==Mono.Cecil.Cil.OpCodes.Ret,
                 "unrelated native method introduced by the target build is preserved");
         Check(Run(path,"Revert").ok && originals.All(f=>Hash(Bin(path,f.Key))==f.Value),"rollback restores the exact synthetic nonbaseline originals");
+        string shifted=Fixture();
+        RewriteVehicle(shifted,delegate(ModuleDefinition module) {
+            MethodDefinition request=module.Types.Single(t=>t.FullName=="BMW.Rheingold.VehicleCommunication.ECUKom").Methods.Single(m=>m.Name=="RequestCertificate");
+            var backend=request.Body.Instructions.Single(i=>i.Operand is MethodReference && ((MethodReference)i.Operand).Name=="SendDataToBackend");
+            request.Body.GetILProcessor().InsertBefore(backend,Mono.Cecil.Cil.Instruction.Create(Mono.Cecil.Cil.OpCodes.Nop));
+        });
+        Check(Run(shifted,"Apply").ok,"harmless IL shift inside RequestCertificate is accepted by structural matching");
+        ClrProbe(shifted,"shifted-IL generated package");
+        Check(Run(shifted,"Revert").ok,"shifted-IL fixture rolls back cleanly");
+
         foreach(bool changedTransport in new[] {false,true}) {
             string unsupported=Fixture();
             RewriteVehicle(unsupported,delegate(ModuleDefinition module) {
@@ -195,12 +207,12 @@ internal static class InstallerTests
                 if(!changedTransport) request.Name="UnknownCertificateEntry";
                 else {
                     var backend=request.Body.Instructions.Single(i=>i.Operand is MethodReference && ((MethodReference)i.Operand).Name=="SendDataToBackend");
-                    request.Body.GetILProcessor().InsertBefore(backend,Mono.Cecil.Cil.Instruction.Create(Mono.Cecil.Cil.OpCodes.Nop));
+                    ((MethodReference)backend.Operand).Name="UnknownBackendTransport";
                 }
             });
             string before=Snapshot(unsupported);OperationResult failed=Run(unsupported,"Apply");
             Check(!failed.ok && Snapshot(unsupported)==before && !Directory.Exists(Path.Combine(unsupported,"_manual-auth-backup")),
-                (changedTransport?"changed native transport block":"missing native integration signature")+" is refused before installation writes");
+                (changedTransport?"missing native transport anchor":"missing native integration signature")+" is refused before installation writes");
         }
         string recovery=Fixture();Check(Run(recovery,"Apply").ok,"prepare recovery independence fixture");
         File.AppendAllText(Bin(recovery,"RheingoldCoreFramework.dll"),"synthetic external dependency change");
@@ -222,7 +234,10 @@ internal static class InstallerTests
         }
         Check(Run(adapted,"Apply").ok,"changed dependency version is adapted without changing trust settings");
         using(ModuleDefinition helper=ModuleDefinition.ReadModule(Bin(adapted,"Bridge.IstaManualAuth.dll"))) {
-            Check(helper.AssemblyReferences.Single(r=>r.Name=="RheingoldCoreFramework").Version==new Version(9,8,7,6),"adapter binds the target dependency version");
+            Check(!helper.AssemblyReferences.Any(r=>r.Name=="RheingoldCoreFramework"),"helper has zero coupling to RheingoldCoreFramework");
+            string[] ext=helper.AssemblyReferences.Where(r=>r.Name!="mscorlib" && r.Name!="System" && !r.Name.StartsWith("System.",StringComparison.Ordinal) &&
+                r.Name!="WindowsBase" && r.Name!="PresentationCore" && r.Name!="PresentationFramework").Select(r=>r.Name).ToArray();
+            Check(ext.Length==1 && ext[0]=="QRCoder","helper external reference list contains only QRCoder");
         }
         ClrProbe(adapted,"dependency-adapted generated package");
         Check(Run(adapted,"Revert").ok,"dependency-adapted package rolls back");
@@ -283,6 +298,11 @@ internal static class InstallerTests
     {foreach(Control control in owner.Controls) {yield return control;foreach(Control nested in Controls(control)) yield return nested;}}
     private static void UserInterface()
     {
+        string settingsPath=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),@"BridgeMobility\IstaManualAuth\settings.json");
+        bool hadSettings=File.Exists(settingsPath);
+        byte[] savedSettings=hadSettings?File.ReadAllBytes(settingsPath):null;
+        try {
+        InstallerText.CurrentLanguage="zh-CN";
         string path=Fixture();InstallerWindow window=new InstallerWindow(path);Exception failure=null;int phase=0;
         DateTime limit=DateTime.UtcNow.AddSeconds(45);
         System.Windows.Forms.Timer timer=new System.Windows.Forms.Timer {Interval=100};
@@ -290,6 +310,7 @@ internal static class InstallerTests
             try {
                 if(DateTime.UtcNow>limit) throw new Exception("UI workflow timed out");
                 if(window.Busy) return;
+                if(failure!=null) {timer.Stop();window.Close();return;}
                 Check(window.LastResult!=null && window.LastResult.ok,"UI operation reaches a successful result at phase "+phase);
                 string caption=phase==0?"Ready":phase==1?"Applied":"Reverted";
                 using(Bitmap bitmap=new Bitmap(window.Width,window.Height)) {
@@ -297,6 +318,13 @@ internal static class InstallerTests
                 }
                 Check(window.Text=="SFA安全认证补丁","installer window uses the requested title");
                 if(phase==0) {
+                    Check(Controls(window).OfType<Label>().Any(l=>l.Text=="✓ 已适配"),"UI renders module compatibility status after inspection");
+                    Controls(window).OfType<Button>().Single(b=>b.Text=="EN").PerformClick();
+                    Check(window.Text=="SFA Security Auth Patch","installer switches live to English");
+                    Controls(window).OfType<Button>().Single(b=>b.Text=="日本語").PerformClick();
+                    Check(window.Text=="SFA セキュリティ認証パッチ","installer switches live to Japanese");
+                    Controls(window).OfType<Button>().Single(b=>b.Text=="中文").PerformClick();
+                    Check(window.Text=="SFA安全认证补丁","installer restores live Simplified Chinese");
                     Check(window.LastResult.canInstall && !window.LastResult.canRestore,"UI enables installation only after inspection");
                     window.Start("Apply");window.Close();
                     Check(!window.IsDisposed && window.Busy && !Controls(window).OfType<Button>().Any(b=>b.Enabled),"in-flight transaction blocks window closure and repeat clicks");
@@ -304,11 +332,17 @@ internal static class InstallerTests
                 else if(phase==1) {Check(window.LastResult.canRestore && !window.LastResult.canInstall,"installed UI offers restoration");window.Start("Revert");}
                 else {State(path,false);timer.Stop();window.Close();}
                 phase++;
-            } catch(Exception error) {failure=error;timer.Stop();if(!window.Busy) window.Close();}
+            } catch(Exception error) {failure=error;if(!window.Busy) {timer.Stop();window.Close();}}
         };
         window.Shown+=delegate {timer.Start();};Application.Run(window);timer.Dispose();
         if(failure!=null) throw failure;
         Check(phase==3,"GUI performs inspect install and restore as a complete workflow");
+        } finally {
+            try {
+                if(hadSettings) File.WriteAllBytes(settingsPath,savedSettings);
+                else if(File.Exists(settingsPath)) File.Delete(settingsPath);
+            } catch(Exception) { }
+        }
     }
 
     [STAThread]
@@ -317,7 +351,7 @@ internal static class InstallerTests
         try {
             stage=Path.GetFullPath(args[0]);root=Path.GetFullPath(args[1]);Directory.CreateDirectory(root);
             package=new JavaScriptSerializer().Deserialize<Package>(File.ReadAllText(Path.Combine(stage,@"dist\package.json")));
-            count+=InstallerSecurityTests.Run(root);PrepareDependencies();EndToEnd();Rejections();TransactionFailures();VersionAndStructure();ResourcesAndIsolation();
+            count+=InstallerSecurityTests.Run(root);PrepareDependencies();EndToEnd();Rejections();TransactionFailures();VersionAndStructure();count+=MultiVersionPatchTests.Run(stage,root);ResourcesAndIsolation();
             Application.EnableVisualStyles();Application.SetCompatibleTextRenderingDefault(false);UserInterface();
             Console.WriteLine("Passed "+count+" installer checks. Fixtures: "+root);return 0;
         } catch(Exception error) {Console.Error.WriteLine(error);return 1;}
