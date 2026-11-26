@@ -32,7 +32,7 @@ foreach ($path in $dependencyPaths) {
     [IO.File]::Copy($path,(Join-Path $PSScriptRoot (Split-Path -Leaf $path)),$true)
 }
 $references = @($dependencyPaths | Where-Object { $_ -notlike '*WebView2Loader.dll' } | ForEach-Object { '/reference:' + $_ })
-$frameworkReferences = @('System.dll','System.Core.dll','System.Security.dll','System.Drawing.dll','System.Xaml.dll','System.Windows.Forms.dll','System.IO.Compression.dll','System.IO.Compression.FileSystem.dll')
+$frameworkReferences = @('System.dll','System.Core.dll','System.Security.dll','System.Drawing.dll','System.Xaml.dll','System.Windows.Forms.dll','System.IO.Compression.dll','System.IO.Compression.FileSystem.dll','System.Xml.dll')
 $references += @($frameworkReferences | ForEach-Object { '/reference:' + (Join-Path $framework $_) })
 $references += @('WindowsBase.dll','PresentationCore.dll','PresentationFramework.dll' | ForEach-Object { '/reference:' + (Join-Path $wpf $_) })
 $test = Join-Path $PSScriptRoot 'IstaManualAuth.Tests.exe'
@@ -41,6 +41,12 @@ if ($LASTEXITCODE -ne 0) { throw 'Core test compile failed.' }
 $coreOutput=@(& $test)
 $coreOutput | Write-Output
 if ($LASTEXITCODE -ne 0) { throw 'Core tests failed.' }
+$inspectorExe = Join-Path $PSScriptRoot 'PackageInspectorTests.exe'
+& $compiler /nologo /target:exe /platform:x64 /warnaserror+ ('/out:' + $inspectorExe) ('/reference:' + (Join-Path $project 'dist\Bridge.IstaManualAuth.dll')) ('/reference:' + (Join-Path $framework 'System.Core.dll')) ('/reference:' + (Join-Path $framework 'System.Xml.dll')) ('/reference:' + (Join-Path $framework 'System.IO.Compression.dll')) ('/reference:' + (Join-Path $framework 'System.IO.Compression.FileSystem.dll')) (Join-Path $PSScriptRoot 'PackageInspectorTests.cs')
+if ($LASTEXITCODE -ne 0) { throw 'PackageInspector test compile failed.' }
+$inspectorOutput = @(& $inspectorExe)
+$inspectorOutput | Write-Output
+if ($LASTEXITCODE -ne 0) { throw 'PackageInspector tests failed.' }
 $adapterOutput=@(& (Join-Path $PSScriptRoot 'adapter.ps1'))
 $adapterOutput | Write-Output
 $staticOutput=@(& (Join-Path $PSScriptRoot 'static.ps1'))
@@ -74,7 +80,7 @@ $sourceHashes = @($sourceFiles | ForEach-Object {
 $acceptance = [ordered]@{
     completedUtc=[DateTime]::UtcNow.ToString('o')
     nativeModifiedMethods=$expectedMethodCount
-    tests=[ordered]@{totalIndividualChecks=@(@($coreOutput)+@($adapterOutput)+@($staticOutput)+@($offlineOutput)+@($uiOutput) | Where-Object {$_ -cmatch "^PASS "}).Count;clrJitMethods=$expectedMethodCount;helperSignatureVerified=$true;uiVerified=[bool]$Ui}
+    tests=[ordered]@{totalIndividualChecks=@(@($coreOutput)+@($inspectorOutput)+@($adapterOutput)+@($staticOutput)+@($offlineOutput)+@($uiOutput) | Where-Object {$_ -cmatch "^PASS "}).Count;clrJitMethods=$expectedMethodCount;helperSignatureVerified=$true;uiVerified=[bool]$Ui}
     files=(Get-Content -LiteralPath (Join-Path $project 'dist\package.json') -Raw | ConvertFrom-Json).files
     source=$sourceHashes
 }

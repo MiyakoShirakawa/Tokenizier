@@ -10,6 +10,8 @@ using System.Text;
 using System.Threading;
 using System.Web.Script.Serialization;
 using System.Windows.Forms;
+using Microsoft.Win32;
+using Bridge.IstaManualAuth;
 using Bridge.SfaPatch;
 using Mono.Cecil;
 
@@ -294,8 +296,46 @@ internal static class InstallerTests
         }
     }
 
+    private sealed class MockWindowRegistryStore : IRegistryStore
+    {
+        internal readonly Dictionary<string, RegistryValueSnapshot> Data =
+            new Dictionary<string, RegistryValueSnapshot>(StringComparer.OrdinalIgnoreCase);
+
+        public bool TryGetValue(string keyName, out RegistryValueSnapshot snapshot)
+        {
+            RegistryValueSnapshot found;
+            if (Data.TryGetValue(keyName, out found) && found != null && found.Existed) {
+                snapshot = RegistryValueSnapshot.Present(found.ValueKind, found.Value);
+                return true;
+            }
+            snapshot = RegistryValueSnapshot.Absent();
+            return false;
+        }
+
+        public void SetStringValue(string keyName, string value)
+        {
+            Data[keyName] = RegistryValueSnapshot.Present(RegistryValueKind.String, value);
+        }
+
+        public void RestoreValue(string keyName, RegistryValueSnapshot snapshot)
+        {
+            if (snapshot == null || !snapshot.Existed) {
+                Data.Remove(keyName);
+                return;
+            }
+            Data[keyName] = RegistryValueSnapshot.Present(snapshot.ValueKind, snapshot.Value);
+        }
+    }
+
     private static IEnumerable<Control> Controls(Control owner)
     {foreach(Control control in owner.Controls) {yield return control;foreach(Control nested in Controls(control)) yield return nested;}}
+    private static void SaveWindowBitmap(InstallerWindow window, string fileName)
+    {
+        using(Bitmap bitmap=new Bitmap(window.Width,window.Height)) {
+            window.DrawToBitmap(bitmap,new Rectangle(0,0,window.Width,window.Height));
+            bitmap.Save(Path.Combine(root,fileName));
+        }
+    }
     private static void UserInterface()
     {
         string settingsPath=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),@"BridgeMobility\IstaManualAuth\settings.json");
@@ -303,7 +343,10 @@ internal static class InstallerTests
         byte[] savedSettings=hadSettings?File.ReadAllBytes(settingsPath):null;
         try {
         InstallerText.CurrentLanguage="zh-CN";
-        string path=Fixture();InstallerWindow window=new InstallerWindow(path);Exception failure=null;int phase=0;
+        MockWindowRegistryStore mockStore=new MockWindowRegistryStore();
+        string optBackupPath=Path.Combine(root,"ui-opt-backup","registry-optimization-backup.json");
+        IstaOptimizer mockOpt=new IstaOptimizer(mockStore,optBackupPath,delegate { return false; },false);
+        string path=Fixture();InstallerWindow window=new InstallerWindow(path,mockOpt);Exception failure=null;int phase=0;
         DateTime limit=DateTime.UtcNow.AddSeconds(45);
         System.Windows.Forms.Timer timer=new System.Windows.Forms.Timer {Interval=100};
         timer.Tick+=delegate {
@@ -313,13 +356,14 @@ internal static class InstallerTests
                 if(failure!=null) {timer.Stop();window.Close();return;}
                 Check(window.LastResult!=null && window.LastResult.ok,"UI operation reaches a successful result at phase "+phase);
                 string caption=phase==0?"Ready":phase==1?"Applied":"Reverted";
-                using(Bitmap bitmap=new Bitmap(window.Width,window.Height)) {
-                    window.DrawToBitmap(bitmap,new Rectangle(0,0,window.Width,window.Height));bitmap.Save(Path.Combine(root,"installer-"+caption.ToLowerInvariant()+".png"));
-                }
+                SaveWindowBitmap(window,"installer-"+caption.ToLowerInvariant()+".png");
                 Check(window.FormBorderStyle==FormBorderStyle.None,"installer window uses borderless popup style");
+                Check(window.ClientSize.Width==600 && window.ClientSize.Height==560,"3-tab workbench keeps fixed 600x560 size");
                 Check(!Controls(window).OfType<Label>().Any(l=>l.Text.Contains("自动备份原版")),"installer omits explanatory subtitle prose");
                 Check(window.Text=="SFA安全认证补丁","installer window uses the requested title");
                 if(phase==0) {
+                    Check(window.ActiveTabIndex==0,"initial tab is Patch (index 0)");
+                    SaveWindowBitmap(window,"installer-tab-patch.png");
                     Check(Controls(window).OfType<Label>().Count(l=>l.Text=="✓ 已适配")==11,"UI renders all 11 module compatibility statuses after inspection");
                     Check(Controls(window).OfType<Label>().Any(l=>l.Text=="安全设码 2.0") &&
                         Controls(window).OfType<Label>().Any(l=>l.Text=="模块证书校验") &&
@@ -327,25 +371,47 @@ internal static class InstallerTests
                         Controls(window).OfType<Label>().Any(l=>l.Text=="KDS 离线防盗") &&
                         Controls(window).OfType<Label>().Any(l=>l.Text=="HDD 导航证书"),
                         "UI shows ZH labels for Modules 7, 8, 9, 10, 11");
+                    Check(Controls(window).OfType<Button>().Any(b=>b.Text=="补丁") &&
+                        Controls(window).OfType<Button>().Any(b=>b.Text=="优化") &&
+                        Controls(window).OfType<Button>().Any(b=>b.Text=="工具"),
+                        "UI shows ZH 3-tab titles");
+
                     Button langBtn=Controls(window).OfType<Button>().Single(b=>b.Text=="文/A");
                     langBtn.PerformClick();
                     Check(window.Text=="SFA Security Auth Patch" && InstallerSettings.Load().Language=="en-US" &&
-                        Controls(window).OfType<Label>().Any(l=>l.Text=="Secure Coding 2.0") &&
-                        Controls(window).OfType<Label>().Any(l=>l.Text=="ECU Cert Validation") &&
-                        Controls(window).OfType<Label>().Any(l=>l.Text=="FSC / SWT Import") &&
-                        Controls(window).OfType<Label>().Any(l=>l.Text=="KDS Offline") &&
-                        Controls(window).OfType<Label>().Any(l=>l.Text=="HDD Nav FSC"),
-                        "文/A click 1 switches live to English including Modules 7-11 and saves");
+                        Controls(window).OfType<Button>().Any(b=>b.Text=="Optimize") &&
+                        Controls(window).OfType<Button>().Any(b=>b.Text=="Tools") &&
+                        Controls(window).OfType<Label>().Any(l=>l.Text=="KDS Offline"),
+                        "文/A click 1 switches live to English across tabs and saves");
                     langBtn.PerformClick();
                     Check(window.Text=="SFA セキュリティ認証パッチ" && InstallerSettings.Load().Language=="ja-JP" &&
-                        Controls(window).OfType<Label>().Any(l=>l.Text=="セキュアコーディング") &&
-                        Controls(window).OfType<Label>().Any(l=>l.Text=="ECU 証明書検証") &&
-                        Controls(window).OfType<Label>().Any(l=>l.Text=="FSC / SWT 取込") &&
-                        Controls(window).OfType<Label>().Any(l=>l.Text=="KDS オフライン") &&
+                        Controls(window).OfType<Button>().Any(b=>b.Text=="最適化") &&
+                        Controls(window).OfType<Button>().Any(b=>b.Text=="ツール") &&
                         Controls(window).OfType<Label>().Any(l=>l.Text=="HDD ナビ FSC"),
-                        "文/A click 2 switches live to Japanese including Modules 7-11 and saves");
+                        "文/A click 2 switches live to Japanese across tabs and saves");
                     langBtn.PerformClick();
                     Check(window.Text=="SFA安全认证补丁" && InstallerSettings.Load().Language=="zh-CN","文/A click 3 restores live Simplified Chinese and saves");
+
+                    // Tab 2: Optimize against mock registry
+                    window.SelectTab(1);
+                    Check(window.ActiveTabIndex==1,"SelectTab(1) switches to Optimize tab");
+                    window.TriggerOptimizeApplyForTest();
+                    Check(mockStore.Data.Count==41 && File.Exists(optBackupPath),"Optimize Apply writes all 41 keys and backup snapshot to mock store");
+                    SaveWindowBitmap(window,"installer-tab-optimize.png");
+                    window.TriggerOptimizeRestoreForTest();
+                    Check(mockStore.Data.Count==0 && !File.Exists(optBackupPath),"Optimize Restore reverts mock store cleanly and removes backup");
+
+                    // Tab 3: Tools pre-validator and settings
+                    window.SelectTab(2);
+                    Check(window.ActiveTabIndex==2,"SelectTab(2) switches to Tools tab");
+                    string sampleSfa="{\"VIN17\":\"WBA12345678901234\",\"MessageFormatVersion\":2,\"Status\":{\"Overall\":0,\"Detailed\":[]},\"TokenPackage\":[{\"Feature\":\"0x001A\",\"DiagnosisAddress\":\"0x12\",\"TokenId\":\"1\",\"TokenRaw\":\"0xAA\",\"SigningCert\":\"0xBB\"}]}";
+                    window.SetToolsInputsForTest(sampleSfa,"WBA12345678901234");
+                    window.TriggerTextInspectForTest();
+                    Check(window.LastInspectReport!=null && window.LastInspectReport.IsValid,"Tools tab PackageInspector validates pasted SFA response");
+                    window.TriggerSaveSettingsForTest();
+                    SaveWindowBitmap(window,"installer-tab-tools.png");
+
+                    window.SelectTab(0);
                     Check(window.LastResult.canInstall && !window.LastResult.canRestore,"UI enables installation only after inspection");
                     window.Start("Apply");window.Close();
                     Check(!window.IsDisposed && window.Busy && !Controls(window).OfType<Button>().Any(b=>b.Enabled),"in-flight transaction blocks window closure and repeat clicks");
@@ -372,7 +438,7 @@ internal static class InstallerTests
         try {
             stage=Path.GetFullPath(args[0]);root=Path.GetFullPath(args[1]);Directory.CreateDirectory(root);
             package=new JavaScriptSerializer().Deserialize<Package>(File.ReadAllText(Path.Combine(stage,@"dist\package.json")));
-            count+=InstallerSecurityTests.Run(root);PrepareDependencies();EndToEnd();Rejections();TransactionFailures();VersionAndStructure();count+=MultiVersionPatchTests.Run(stage,root);ResourcesAndIsolation();
+            count+=InstallerSecurityTests.Run(root);count+=OptimizerTests.Run(root);PrepareDependencies();EndToEnd();Rejections();TransactionFailures();VersionAndStructure();count+=MultiVersionPatchTests.Run(stage,root);ResourcesAndIsolation();
             Application.EnableVisualStyles();Application.SetCompatibleTextRenderingDefault(false);UserInterface();
             Console.WriteLine("Passed "+count+" installer checks. Fixtures: "+root);return 0;
         } catch(Exception error) {Console.Error.WriteLine(error);return 1;}

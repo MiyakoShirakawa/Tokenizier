@@ -67,6 +67,7 @@ $referencePaths = @(
     (Join-Path $framework 'System.Windows.Forms.dll'),
     (Join-Path $framework 'System.IO.Compression.dll'),
     (Join-Path $framework 'System.IO.Compression.FileSystem.dll'),
+    (Join-Path $framework 'System.Xml.dll'),
     (Join-Path $framework 'System.Xaml.dll'),
     (Join-Path $wpf 'WindowsBase.dll'),
     (Join-Path $wpf 'PresentationCore.dll'),

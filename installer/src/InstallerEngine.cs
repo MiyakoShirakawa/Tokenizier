@@ -111,6 +111,15 @@ namespace Bridge.SfaPatch
     {
         public string Language { get; set; }
         public string LastIstaPath { get; set; }
+        public bool WatchEnabled { get; set; }
+        public string WatchDirectory { get; set; }
+        public bool AutoExportToWatch { get; set; }
+        public int TimeoutSeconds { get; set; }
+
+        internal static string ResolvedSettingsPath
+        {
+            get { return SettingsPath; }
+        }
 
         private static string SettingsPath
         {
@@ -122,17 +131,37 @@ namespace Bridge.SfaPatch
             }
         }
 
+        private static int ClampTimeout(int raw)
+        {
+            if (raw < 60) return 60;
+            if (raw > 3600) return 3600;
+            return raw;
+        }
+
         internal static InstallerSettings Load()
         {
-            InstallerSettings s = new InstallerSettings { Language = "", LastIstaPath = "" };
+            InstallerSettings s = new InstallerSettings {
+                Language = "",
+                LastIstaPath = "",
+                WatchEnabled = false,
+                WatchDirectory = "",
+                AutoExportToWatch = false,
+                TimeoutSeconds = 600
+            };
             try {
                 string path = SettingsPath;
                 if (!File.Exists(path)) return s;
                 Dictionary<string, object> dict = new JavaScriptSerializer().Deserialize<Dictionary<string, object>>(File.ReadAllText(path, Encoding.UTF8));
                 if (dict != null) {
-                    object lang, ista;
-                    if (dict.TryGetValue("language", out lang) && lang is string) s.Language = (string)lang;
-                    if (dict.TryGetValue("lastIstaPath", out ista) && ista is string) s.LastIstaPath = (string)ista;
+                    object val;
+                    if (dict.TryGetValue("language", out val) && val is string) s.Language = (string)val;
+                    if (dict.TryGetValue("lastIstaPath", out val) && val is string) s.LastIstaPath = (string)val;
+                    if (dict.TryGetValue("watchEnabled", out val) && val is bool) s.WatchEnabled = (bool)val;
+                    if (dict.TryGetValue("watchDirectory", out val) && val is string) s.WatchDirectory = (string)val;
+                    if (dict.TryGetValue("autoExportToWatch", out val) && val is bool) s.AutoExportToWatch = (bool)val;
+                    if (dict.TryGetValue("timeoutSeconds", out val) && (val is int || val is long || val is decimal)) {
+                        s.TimeoutSeconds = ClampTimeout(Convert.ToInt32(val, System.Globalization.CultureInfo.InvariantCulture));
+                    }
                 }
             }
             catch (Exception) { }
@@ -142,21 +171,143 @@ namespace Bridge.SfaPatch
         internal static void SaveFields(string language, string lastIstaPath)
         {
             try {
-                string path = SettingsPath;
-                Directory.CreateDirectory(Path.GetDirectoryName(path));
-                Dictionary<string, object> dict = new Dictionary<string, object>();
-                if (File.Exists(path)) {
-                    try {
-                        Dictionary<string, object> existing = new JavaScriptSerializer().Deserialize<Dictionary<string, object>>(File.ReadAllText(path, Encoding.UTF8));
-                        if (existing != null) dict = existing;
-                    }
-                    catch (Exception) { }
-                }
+                Dictionary<string, object> dict = LoadRawDictionary();
                 if (language != null) dict["language"] = language;
                 if (lastIstaPath != null) dict["lastIstaPath"] = lastIstaPath;
-                File.WriteAllText(path, new JavaScriptSerializer().Serialize(dict), new UTF8Encoding(false));
+                WriteRawDictionary(dict);
             }
             catch (Exception) { }
+        }
+
+        internal static bool SaveAll(InstallerSettings settings)
+        {
+            if (settings == null) return false;
+            try {
+                Dictionary<string, object> dict = LoadRawDictionary();
+                if (settings.Language != null) dict["language"] = settings.Language;
+                if (settings.LastIstaPath != null) dict["lastIstaPath"] = settings.LastIstaPath;
+                dict["watchEnabled"] = settings.WatchEnabled;
+                dict["watchDirectory"] = settings.WatchDirectory ?? "";
+                dict["autoExportToWatch"] = settings.AutoExportToWatch;
+                dict["timeoutSeconds"] = ClampTimeout(settings.TimeoutSeconds);
+                WriteRawDictionary(dict);
+                return true;
+            }
+            catch (Exception) {
+                return false;
+            }
+        }
+
+        internal static bool ValidateWatchDirectory(string candidate, bool watchEnabled, out string errorKey)
+        {
+            errorKey = null;
+            if (String.IsNullOrWhiteSpace(candidate)) {
+                if (watchEnabled) {
+                    errorKey = "ErrWatchDirRequired";
+                    return false;
+                }
+                return true;
+            }
+
+            string trimmed = candidate.Trim();
+            if (trimmed.StartsWith(@"\\", StringComparison.Ordinal)) {
+                errorKey = "ErrWatchDirInvalid";
+                return false;
+            }
+
+            string full;
+            string root;
+            try {
+                full = Path.GetFullPath(trimmed);
+                root = Path.GetPathRoot(full);
+            }
+            catch (Exception) {
+                errorKey = "ErrWatchDirInvalid";
+                return false;
+            }
+
+            string normFull = full.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+            string normRoot = String.IsNullOrEmpty(root) ? "" : root.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+            if (String.IsNullOrEmpty(root) || String.Equals(normFull, normRoot, StringComparison.OrdinalIgnoreCase)) {
+                errorKey = "ErrWatchDirInvalid";
+                return false;
+            }
+
+            try {
+                if (new DriveInfo(root).DriveType == DriveType.Network) {
+                    errorKey = "ErrWatchDirInvalid";
+                    return false;
+                }
+            }
+            catch (Exception) {
+                errorKey = "ErrWatchDirInvalid";
+                return false;
+            }
+
+            if (IsSystemDirectory(normFull)) {
+                errorKey = "ErrWatchDirInvalid";
+                return false;
+            }
+
+            try {
+                string check = full;
+                while (!String.IsNullOrEmpty(check) && !String.Equals(check, root, StringComparison.OrdinalIgnoreCase)) {
+                    if (Directory.Exists(check) || File.Exists(check)) {
+                        if ((File.GetAttributes(check) & FileAttributes.ReparsePoint) != 0) {
+                            errorKey = "ErrReparse";
+                            return false;
+                        }
+                    }
+                    check = Path.GetDirectoryName(check);
+                }
+            }
+            catch (Exception) {
+                errorKey = "ErrWatchDirInvalid";
+                return false;
+            }
+
+            return true;
+        }
+
+        private static bool IsSystemDirectory(string normFull)
+        {
+            string winDir = Environment.GetFolderPath(Environment.SpecialFolder.Windows).TrimEnd(Path.DirectorySeparatorChar);
+            string pfDir = Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles).TrimEnd(Path.DirectorySeparatorChar);
+            string pf86Dir = Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86).TrimEnd(Path.DirectorySeparatorChar);
+            string pdDir = Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData).TrimEnd(Path.DirectorySeparatorChar);
+
+            if (IsSameOrInside(normFull, winDir)) return true;
+            if (IsSameOrInside(normFull, pfDir)) return true;
+            if (!String.IsNullOrEmpty(pf86Dir) && IsSameOrInside(normFull, pf86Dir)) return true;
+            if (!String.IsNullOrEmpty(pdDir) && String.Equals(normFull, pdDir, StringComparison.OrdinalIgnoreCase)) return true;
+            return false;
+        }
+
+        private static bool IsSameOrInside(string candidate, string systemRoot)
+        {
+            if (String.IsNullOrEmpty(systemRoot)) return false;
+            if (String.Equals(candidate, systemRoot, StringComparison.OrdinalIgnoreCase)) return true;
+            return candidate.StartsWith(systemRoot + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase);
+        }
+
+        private static Dictionary<string, object> LoadRawDictionary()
+        {
+            string path = SettingsPath;
+            if (File.Exists(path)) {
+                try {
+                    Dictionary<string, object> existing = new JavaScriptSerializer().Deserialize<Dictionary<string, object>>(File.ReadAllText(path, Encoding.UTF8));
+                    if (existing != null) return existing;
+                }
+                catch (Exception) { }
+            }
+            return new Dictionary<string, object>();
+        }
+
+        private static void WriteRawDictionary(Dictionary<string, object> dict)
+        {
+            string path = SettingsPath;
+            Directory.CreateDirectory(Path.GetDirectoryName(path));
+            File.WriteAllText(path, new JavaScriptSerializer().Serialize(dict), new UTF8Encoding(false));
         }
     }
 
