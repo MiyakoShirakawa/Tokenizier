@@ -286,12 +286,13 @@ namespace Bridge.IstaManualAuth
         private readonly string directory;
         private readonly AuthRequest request;
         private readonly Action<string[]> onCandidates;
+        private readonly HashSet<string> initialStamps = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         private readonly HashSet<string> ignoredStamps = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         private readonly HashSet<string> exportedFiles = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         private readonly object gate = new object();
         private FileSystemWatcher watcher;
         private Timer pollTimer;
-        private bool disposed;
+        private volatile bool disposed;
 
         internal WatchFolderMonitor(string directory, AuthRequest request, bool autoExport, Action<string[]> onCandidates)
         {
@@ -305,15 +306,21 @@ namespace Bridge.IstaManualAuth
             if (autoExport) {
                 string exportPath = Path.Combine(this.directory, request.DefaultFileName);
                 try {
-                    exportedFiles.Add(exportPath);
-                    CaptureStore.ExportRequest(request, exportPath);
-                    RecordStamp(exportPath);
+                    if (!File.Exists(exportPath) || (File.GetAttributes(exportPath) & FileAttributes.ReparsePoint) == 0) {
+                        exportedFiles.Add(exportPath);
+                        CaptureStore.ExportRequest(request, exportPath);
+                        RecordStamp(exportPath);
+                    }
                 }
                 catch (Exception) { }
             }
 
             foreach (string existing in EnumerateFiles()) {
-                RecordStamp(existing);
+                string stamp = BuildStamp(existing);
+                if (stamp != null) {
+                    initialStamps.Add(stamp);
+                    ignoredStamps.Add(stamp);
+                }
             }
 
             watcher = new FileSystemWatcher(this.directory) {
@@ -416,6 +423,7 @@ namespace Bridge.IstaManualAuth
         {
             try {
                 if (disposed || String.IsNullOrEmpty(path) || !IsCandidateExtension(path)) return;
+                string[] toDeliver = null;
                 lock (gate) {
                     if (disposed) return;
                     if (exportedFiles.Contains(path)) return;
@@ -431,16 +439,19 @@ namespace Bridge.IstaManualAuth
                     }
                     string kind = request != null ? request.Kind : string.Empty;
                     string[] candidates;
+                    List<string> bundledStamps = null;
 
                     if (kind == "FscActivate") {
                         if (IsFscCertExtension(ext)) {
                             ignoredStamps.Add(stamp);
                             ignoredStamps.RemoveWhere(delegate(string s) {
-                                return s.IndexOf(".fsc|", StringComparison.OrdinalIgnoreCase) >= 0;
+                                return s.IndexOf(".fsc|", StringComparison.OrdinalIgnoreCase) >= 0 && !initialStamps.Contains(s);
                             });
                             bool anyPrimary = false;
                             foreach (string other in EnumerateFiles()) {
-                                if (!exportedFiles.Contains(other) && IsFscPrimaryExtension(Path.GetExtension(other))) {
+                                string oExt = Path.GetExtension(other);
+                                string oStamp = BuildStamp(other);
+                                if (!exportedFiles.Contains(other) && IsFscPrimaryExtension(oExt) && oStamp != null && !initialStamps.Contains(oStamp)) {
                                     anyPrimary = true;
                                     break;
                                 }
@@ -455,11 +466,39 @@ namespace Bridge.IstaManualAuth
                             string candidatePath = dirFiles[i];
                             if (exportedFiles.Contains(candidatePath)) continue;
                             string ce = Path.GetExtension(candidatePath);
-                            if (IsFscPrimaryExtension(ce) || IsFscCertExtension(ce))
+                            if (IsFscCertExtension(ce)) {
                                 fscBatch.Add(candidatePath);
+                                continue;
+                            }
+                            if (IsFscPrimaryExtension(ce)) {
+                                bool isCurrent = String.Equals(candidatePath, path, StringComparison.OrdinalIgnoreCase);
+                                string cStamp = isCurrent ? stamp : BuildStamp(candidatePath);
+                                if (isCurrent || (cStamp != null && !ignoredStamps.Contains(cStamp)))
+                                    fscBatch.Add(candidatePath);
+                            }
                         }
                         if (fscBatch.Count == 0) return;
                         candidates = TryLoadBatchWithRetry(fscBatch.ToArray(), kind);
+                    } else if (kind == "KdsOffline" && String.Equals(ext, ".json", StringComparison.OrdinalIgnoreCase)) {
+                        List<string> kdsBatch = new List<string>();
+                        bundledStamps = new List<string>();
+                        string[] dirFiles = EnumerateFiles();
+                        Array.Sort(dirFiles, StringComparer.OrdinalIgnoreCase);
+                        for (int i = 0; i < dirFiles.Length && kdsBatch.Count < 64; i++) {
+                            string candidatePath = dirFiles[i];
+                            if (exportedFiles.Contains(candidatePath)) continue;
+                            if (!String.Equals(Path.GetExtension(candidatePath), ".json", StringComparison.OrdinalIgnoreCase)) continue;
+                            string cStamp = BuildStamp(candidatePath);
+                            if (cStamp == null || initialStamps.Contains(cStamp)) continue;
+                            if (IsRequestSelfEcho(candidatePath, request)) {
+                                ignoredStamps.Add(cStamp);
+                                continue;
+                            }
+                            kdsBatch.Add(candidatePath);
+                            bundledStamps.Add(cStamp);
+                        }
+                        if (kdsBatch.Count == 0) return;
+                        candidates = TryLoadBatchWithRetry(kdsBatch.ToArray(), kind);
                     } else {
                         candidates = TryLoadBatchWithRetry(new[] { path }, kind);
                     }
@@ -474,7 +513,13 @@ namespace Bridge.IstaManualAuth
                         }
                     }
                     ignoredStamps.Add(stamp);
-                    try { onCandidates(candidates); }
+                    if (bundledStamps != null) {
+                        for (int bs = 0; bs < bundledStamps.Count; bs++) ignoredStamps.Add(bundledStamps[bs]);
+                    }
+                    toDeliver = candidates;
+                }
+                if (toDeliver != null && !disposed) {
+                    try { onCandidates(toDeliver); }
                     catch (Exception) { }
                 }
             }
@@ -530,11 +575,31 @@ namespace Bridge.IstaManualAuth
 
         public void Dispose()
         {
+            Timer timerToDispose;
+            FileSystemWatcher watcherToDispose;
             lock (gate) {
                 if (disposed) return;
                 disposed = true;
-                if (pollTimer != null) { pollTimer.Dispose(); pollTimer = null; }
-                if (watcher != null) { watcher.EnableRaisingEvents = false; watcher.Dispose(); watcher = null; }
+                timerToDispose = pollTimer;
+                pollTimer = null;
+                watcherToDispose = watcher;
+                watcher = null;
+            }
+            if (timerToDispose != null) {
+                try { timerToDispose.Dispose(); }
+                catch (Exception) { }
+            }
+            if (watcherToDispose != null) {
+                try { watcherToDispose.Created -= OnFsEvent; }
+                catch (Exception) { }
+                try { watcherToDispose.Changed -= OnFsEvent; }
+                catch (Exception) { }
+                try { watcherToDispose.Renamed -= OnFsRenamed; }
+                catch (Exception) { }
+                try { watcherToDispose.EnableRaisingEvents = false; }
+                catch (Exception) { }
+                try { watcherToDispose.Dispose(); }
+                catch (Exception) { }
             }
         }
     }
