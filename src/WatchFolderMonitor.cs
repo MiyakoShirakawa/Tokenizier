@@ -100,7 +100,7 @@ namespace Bridge.IstaManualAuth
         private readonly object gate = new object();
         private FileSystemWatcher watcher;
         private Timer pollTimer;
-        private bool disposed;
+        private volatile bool disposed;
 
         internal WatchFolderMonitor(string directory, AuthRequest request, bool autoExport, Action<string[]> onCandidates)
         {
@@ -209,6 +209,7 @@ namespace Bridge.IstaManualAuth
         {
             try {
                 if (disposed || String.IsNullOrEmpty(path) || !IsCandidateExtension(path)) return;
+                string[] toDeliver = null;
                 lock (gate) {
                     if (disposed) return;
                     if (exportedFiles.Contains(path)) return;
@@ -226,7 +227,10 @@ namespace Bridge.IstaManualAuth
                         }
                     }
                     ignoredStamps.Add(stamp);
-                    try { onCandidates(candidates); }
+                    toDeliver = candidates;
+                }
+                if (toDeliver != null && !disposed) {
+                    try { onCandidates(toDeliver); }
                     catch (Exception) { }
                 }
             }
@@ -252,11 +256,31 @@ namespace Bridge.IstaManualAuth
 
         public void Dispose()
         {
+            Timer timerToDispose;
+            FileSystemWatcher watcherToDispose;
             lock (gate) {
                 if (disposed) return;
                 disposed = true;
-                if (pollTimer != null) { pollTimer.Dispose(); pollTimer = null; }
-                if (watcher != null) { watcher.EnableRaisingEvents = false; watcher.Dispose(); watcher = null; }
+                timerToDispose = pollTimer;
+                pollTimer = null;
+                watcherToDispose = watcher;
+                watcher = null;
+            }
+            if (timerToDispose != null) {
+                try { timerToDispose.Dispose(); }
+                catch (Exception) { }
+            }
+            if (watcherToDispose != null) {
+                try { watcherToDispose.Created -= OnFsEvent; }
+                catch (Exception) { }
+                try { watcherToDispose.Changed -= OnFsEvent; }
+                catch (Exception) { }
+                try { watcherToDispose.Renamed -= OnFsRenamed; }
+                catch (Exception) { }
+                try { watcherToDispose.EnableRaisingEvents = false; }
+                catch (Exception) { }
+                try { watcherToDispose.Dispose(); }
+                catch (Exception) { }
             }
         }
     }

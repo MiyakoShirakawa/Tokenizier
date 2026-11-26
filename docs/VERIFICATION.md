@@ -5,8 +5,8 @@
 ## 本地验证结果
 
 - **辅助程序集依赖隔离与 CLR/JIT**：`Bridge.IstaManualAuth.dll` 仅保留唯一外部非框架引用 `QRCoder.dll`（零 ISTA / WebView2 / BouncyCastle / Newtonsoft.Json 引用），强名称验签有效，全部 21 个原生接入方法（6 大模块）通过隔离 CLR 加载与 JIT 编译准备。
-- **主测试套件（`.\tests\run.ps1 -Ui`）**：总共 702 项独立检查通过，包括：
-  - 42 项核心存储、DPAPI 加密绑定及重解析点导出拦截检查通过；
+- **主测试套件（`.\tests\run.ps1 -Ui`）**：总共 703 项独立检查通过，包括：
+  - 43 项核心存储、DPAPI 加密绑定、监视目录并发释放无死锁及重解析点导出拦截检查通过；
   - 393 项适配器检查通过（涵盖 Sec4Diag S29 / CA-SubCA、`SecureToken` v1/v2 与空地址 `vin` 范围、`SfaNewFeature`、`KdsToken`、`SfaPackage`、`ProgrammingProtection`、>1 MB 大载荷、严格 JSON 重复键拒绝、ZH/EN/JA 运行期词条、`RealProxy` 透明代理 VIN 读取）；
   - 145 项静态 IL 路由与结果观察门禁检查通过；
   - 10 组目录句柄锁定、联接防护与安装回滚测试通过；
@@ -37,7 +37,7 @@
 2. 通过 `manage.ps1 -Action Revert -IstaPath 'E:\ISTA'` 卸载旧补丁并还原原版，`RheingoldVehicleCommunication.dll`、`RheingoldProgramming.dll` 与 `RheingoldSessionController.dll` SHA-256 与基线原件完全一致。
 3. 使用新打包的 `release\SFA安全认证补丁.exe` 执行 `Inspect`（`Ready`，版本 `4.60.30.33676`，6 个模块全部 `Applied`）与 `Apply`（`Applied`）。
 4. 对 `E:\ISTA\TesterGUI\bin\Release` 执行独立 `Test-ClrLoad.ps1`：辅助程序集强名称验签有效，21/21 方法 `jitPrepared=True`。
-5. 当前 `release\SFA安全认证补丁.exe` SHA-256：`823d40630ee10a8f23a13f4c06734da3421c3f96bc265ddbc25226183ebfc54e`。
+5. 当前 `release\SFA安全认证补丁.exe` SHA-256：`e1bd806e38e414f639da49ee3fbc69bb554b63dba1b5127a96bd284b706a75c6`。
 6. 离线启动 `E:\ISTA\TesterGUI\bin\Release\ISTAGUI.exe` 冒烟 15 秒：`ISTAGUI` 进程存活、响应正常、成功创建 `'ISTA'` 主窗口，应用程序事件日志无 `.NET Runtime` 或 `Application Error` 崩溃记录，随后正常关闭。
 
 ## 仍需实车环境最终验收的边界
