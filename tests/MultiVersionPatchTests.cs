@@ -138,17 +138,17 @@ internal static class MultiVersionPatchTests
         stageDir = stage;
         rootDir = root;
 
-        // V1: Baseline 4.60.30.33676 -> 11/11 Applied, 38 methods
+        // V1: Baseline 4.60.30.33676 -> 11/11 Applied, 39 methods
         {
             string v1 = PrepareFixture("mv-v1", true);
             string bin = Path.Combine(v1, "bin"), outDir = Path.Combine(v1, "out"), rep = Path.Combine(v1, "report.json");
             Check(RunNativePatchTool(bin, outDir, rep) == 0, "V1 baseline NativePatchTool succeeds");
             var r = new JavaScriptSerializer().Deserialize<VariantReport>(File.ReadAllText(rep));
-            Check(r.ok && r.modules.Length == 11 && r.modules.All(m => m.status == "Applied") && r.modifiedMethods.Length == 38, "V1 baseline applies all 11 modules (38 methods)");
-            VerifyClrJit(outDir, bin, rep, 38, "V1 baseline");
+            Check(r.ok && r.modules.Length == 11 && r.modules.All(m => m.status == "Applied") && r.modifiedMethods.Length == 39, "V1 baseline applies all 11 modules (39 methods)");
+            VerifyClrJit(outDir, bin, rep, 39, "V1 baseline");
         }
 
-        // V2: Future 4.6x+ (extra Nop + locals inside methods, bumped version on CoreFramework & ISTAGUI) -> 11/11 Applied, 38 methods
+        // V2: Future 4.6x+ (extra Nop + locals inside methods, bumped version on CoreFramework & ISTAGUI) -> 11/11 Applied, 39 methods
         {
             string v2 = PrepareFixture("mv-v2", true);
             string bin = Path.Combine(v2, "bin"), outDir = Path.Combine(v2, "out"), rep = Path.Combine(v2, "report.json");
@@ -188,11 +188,11 @@ internal static class MultiVersionPatchTests
             });
             Check(RunNativePatchTool(bin, outDir, rep) == 0, "V2 future 4.6x+ with shifted IL and bumped CoreFramework succeeds");
             var repObj = new JavaScriptSerializer().Deserialize<VariantReport>(File.ReadAllText(rep));
-            Check(repObj.ok && repObj.modules.Length == 11 && repObj.modules.All(m => m.status == "Applied") && repObj.modifiedMethods.Length == 38, "V2 future adapts all 11 modules (38 methods)");
-            VerifyClrJit(outDir, bin, rep, 38, "V2 future");
+            Check(repObj.ok && repObj.modules.Length == 11 && repObj.modules.All(m => m.status == "Applied") && repObj.modifiedMethods.Length == 39, "V2 future adapts all 11 modules (39 methods)");
+            VerifyClrJit(outDir, bin, rep, 39, "V2 future");
         }
 
-        // V3: Simulated 4.5x (no ProgrammingProtection, no AOS PSdZ Sec4Diag, no WebView2 DLLs) -> 34 methods
+        // V3: Simulated 4.5x (no ProgrammingProtection, no AOS PSdZ Sec4Diag, no WebView2 DLLs) -> 35 methods
         {
             string v3 = PrepareFixture("mv-v3", false);
             string bin = Path.Combine(v3, "bin"), outDir = Path.Combine(v3, "out"), rep = Path.Combine(v3, "report.json");
@@ -215,11 +215,11 @@ internal static class MultiVersionPatchTests
                 ModStatus(r, "SfaPackage") == "Applied" && ModStatus(r, "Sec4DiagDiagnostic") == "Applied" &&
                 ModStatus(r, "SecureCoding") == "Applied" && ModStatus(r, "EcuValidation") == "Applied" &&
                 ModStatus(r, "FscImport") == "Applied" && ModStatus(r, "KdsOffline") == "Applied" && ModStatus(r, "HddNavFsc") == "Applied" &&
-                r.modifiedMethods.Length == 34, "V3 simulated 4.5x marks Protection/AOS NotPresent and patches 34 methods");
-            VerifyClrJit(outDir, bin, rep, 34, "V3 4.5x");
+                r.modifiedMethods.Length == 35, "V3 simulated 4.5x marks Protection/AOS NotPresent and patches 35 methods");
+            VerifyClrJit(outDir, bin, rep, 35, "V3 4.5x");
         }
 
-        // V4: Simulated 4.4x (no Sec4Diag, no Protection, no AOS, no IsSecureFeatureActivationServerOnline, no BouncyCastle/WebView2) -> 27 methods
+        // V4: Simulated 4.4x (no Sec4Diag, no Protection, no AOS, no IsSecureFeatureActivationServerOnline, no BouncyCastle/WebView2) -> 28 methods
         {
             string v4 = PrepareFixture("mv-v4", false);
             string bin = Path.Combine(v4, "bin"), outDir = Path.Combine(v4, "out"), rep = Path.Combine(v4, "report.json");
@@ -250,9 +250,9 @@ internal static class MultiVersionPatchTests
                 ModStatus(r, "SecureTokenAuto") == "Applied" && ModStatus(r, "SecureTokenManual") == "Applied" && ModStatus(r, "SfaPackage") == "Applied" &&
                 ModStatus(r, "SecureCoding") == "Applied" && ModStatus(r, "EcuValidation") == "Applied" &&
                 ModStatus(r, "FscImport") == "Applied" && ModStatus(r, "KdsOffline") == "Applied" && ModStatus(r, "HddNavFsc") == "Applied" &&
-                r.modifiedMethods.Length == 27 && r.patchedAssemblies.Length == 1 && r.patchedAssemblies[0] == "RheingoldProgramming.dll",
-                "V4 simulated 4.4x patches only RheingoldProgramming.dll (27 methods) with optional online check skipped");
-            VerifyClrJit(outDir, bin, rep, 27, "V4 4.4x");
+                r.modifiedMethods.Length == 28 && r.patchedAssemblies.Length == 1 && r.patchedAssemblies[0] == "RheingoldProgramming.dll",
+                "V4 simulated 4.4x patches only RheingoldProgramming.dll (28 methods) with optional online check skipped");
+            VerifyClrJit(outDir, bin, rep, 28, "V4 4.4x");
         }
 
         // V5: Negative fail-closed - ECUKom.RequestCertificate missing SendDataToBackend -> Sec4DiagDiagnostic Unsupported, exit != 0, 0 files written
@@ -288,6 +288,23 @@ internal static class MultiVersionPatchTests
                 (r.patchedAssemblies == null || r.patchedAssemblies.Length == 0) &&
                 (!Directory.Exists(outDir) || Directory.GetFiles(outDir, "Rheingold*.dll").Length == 0),
                 "V6 reports SecureTokenAuto=Unsupported and writes zero patched native DLLs");
+        }
+
+        // V6b: Negative fail-closed - RegisterCallbackAndPassCertificatesToPsdz keeps SendDataToBackend but loses BuildRequestModelForPSdZInAos -> Sec4DiagPsdzAos Unsupported
+        {
+            string v6b = PrepareFixture("mv-v6b", true);
+            string bin = Path.Combine(v6b, "bin"), outDir = Path.Combine(v6b, "out"), rep = Path.Combine(v6b, "report.json");
+            RewriteModule(Path.Combine(bin, "RheingoldProgramming.dll"), mod => {
+                var reg = mod.Types.Single(t => t.FullName == "BMW.Rheingold.Programming.ConnectionManager")
+                    .Methods.Single(m => m.Name == "RegisterCallbackAndPassCertificatesToPsdz");
+                var build = reg.Body.Instructions.Single(i => i.Operand is MethodReference && ((MethodReference)i.Operand).Name == "BuildRequestModelForPSdZInAos");
+                ((MethodReference)build.Operand).Name = "MovedBuildRequestModel";
+            });
+            Check(RunNativePatchTool(bin, outDir, rep) != 0, "V6b Sec4DiagPsdzAos missing BuildRequestModel while SendDataToBackend remains fails closed");
+            var r = new JavaScriptSerializer().Deserialize<VariantReport>(File.ReadAllText(rep));
+            Check(!r.ok && ModStatus(r, "Sec4DiagPsdzAos") == "Unsupported" &&
+                (r.patchedAssemblies == null || r.patchedAssemblies.Length == 0),
+                "V6b reports Sec4DiagPsdzAos=Unsupported and writes zero files");
         }
 
         // V7: Simulated legacy version without SecureCoding / EcuValidation / FscImport / KdsOffline / HddNavFsc -> 5 NotPresent, 21 Applied
@@ -363,7 +380,23 @@ internal static class MultiVersionPatchTests
                 "V10 reports FscImport=Unsupported and writes zero files");
         }
 
-        // V11: Optional-if-present Phase 2 hooks & absent KdsOffline/HddNavFsc -> FscImport Applied (4), KdsOffline/HddNavFsc NotPresent -> 30 methods
+        // V9b: Negative fail-closed - ExecuteIPBEcuValidation corrupted fallback layout while calling ExecuteEcuValidationViaBusinessServiceProgrammes -> Unsupported
+        {
+            string v9b = PrepareFixture("mv-v9b", true);
+            string bin = Path.Combine(v9b, "bin"), outDir = Path.Combine(v9b, "out"), rep = Path.Combine(v9b, "report.json");
+            RewriteModule(Path.Combine(bin, "RheingoldProgramming.dll"), mod => {
+                var ipb = mod.Types.Single(t => t.FullName == "BMW.Rheingold.Programming.ProgrammingService")
+                    .Methods.Single(m => m.Name == "ExecuteIPBEcuValidation");
+                var call = ipb.Body.Instructions.Single(i => i.Operand is MethodReference && ((MethodReference)i.Operand).Name == "ExecuteEcuValidationViaBusinessServiceProgrammes");
+                ipb.Body.GetILProcessor().InsertAfter(call, Mono.Cecil.Cil.Instruction.Create(Mono.Cecil.Cil.OpCodes.Nop));
+            });
+            Check(RunNativePatchTool(bin, outDir, rep) != 0, "V9b corrupted ExecuteIPBEcuValidation fails closed");
+            var r = new JavaScriptSerializer().Deserialize<VariantReport>(File.ReadAllText(rep));
+            Check(!r.ok && ModStatus(r, "EcuValidation") == "Unsupported" && (!Directory.Exists(outDir) || Directory.GetFiles(outDir, "Rheingold*.dll").Length == 0),
+                "V9b reports EcuValidation=Unsupported and writes zero files");
+        }
+
+        // V11: Optional-if-present Phase 2 hooks & absent KdsOffline/HddNavFsc -> FscImport Applied (4), KdsOffline/HddNavFsc NotPresent -> 31 methods
         {
             string v11 = PrepareFixture("mv-v11", true);
             string bin = Path.Combine(v11, "bin"), outDir = Path.Combine(v11, "out"), rep = Path.Combine(v11, "report.json");
@@ -379,9 +412,9 @@ internal static class MultiVersionPatchTests
             });
             Check(RunNativePatchTool(bin, outDir, rep) == 0, "V11 absent Phase 2 methods skips cleanly");
             var r = new JavaScriptSerializer().Deserialize<VariantReport>(File.ReadAllText(rep));
-            Check(r.ok && ModStatus(r, "FscImport") == "Applied" && ModStatus(r, "KdsOffline") == "NotPresent" && ModStatus(r, "HddNavFsc") == "NotPresent" && r.modifiedMethods.Length == 30,
-                "V11 marks KdsOffline/HddNavFsc NotPresent and skips optional FscImport extensions (30 methods)");
-            VerifyClrJit(outDir, bin, rep, 30, "V11 no-phase2");
+            Check(r.ok && ModStatus(r, "FscImport") == "Applied" && ModStatus(r, "KdsOffline") == "NotPresent" && ModStatus(r, "HddNavFsc") == "NotPresent" && r.modifiedMethods.Length == 31,
+                "V11 marks KdsOffline/HddNavFsc NotPresent and skips optional FscImport extensions (31 methods)");
+            VerifyClrJit(outDir, bin, rep, 31, "V11 no-phase2");
         }
 
         // V12: Negative fail-closed - ComponentTheftProtectionInteraction missing offline processor -> KdsOffline Unsupported

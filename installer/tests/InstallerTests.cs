@@ -213,8 +213,8 @@ internal static class InstallerTests
                 }
             });
             string before=Snapshot(unsupported);OperationResult failed=Run(unsupported,"Apply");
-            Check(!failed.ok && Snapshot(unsupported)==before && !Directory.Exists(Path.Combine(unsupported,"_manual-auth-backup")),
-                (changedTransport?"missing native transport anchor":"missing native integration signature")+" is refused before installation writes");
+            Check(!failed.ok && failed.modules!=null && failed.modules.Any(m=>m.id=="Sec4DiagDiagnostic" && m.status=="Unsupported") && Snapshot(unsupported)==before && !Directory.Exists(Path.Combine(unsupported,"_manual-auth-backup")),
+                (changedTransport?"missing native transport anchor":"missing native integration signature")+" is refused before installation writes and returns module report");
         }
         string recovery=Fixture();Check(Run(recovery,"Apply").ok,"prepare recovery independence fixture");
         File.AppendAllText(Bin(recovery,"RheingoldCoreFramework.dll"),"synthetic external dependency change");
@@ -408,6 +408,10 @@ internal static class InstallerTests
                     window.SetToolsInputsForTest(sampleSfa,"WBA12345678901234");
                     window.TriggerTextInspectForTest();
                     Check(window.LastInspectReport!=null && window.LastInspectReport.IsValid,"Tools tab PackageInspector validates pasted SFA response");
+                    TextBox verifyBox=Controls(window).OfType<TextBox>().FirstOrDefault(t=>t.Multiline && !t.ReadOnly);
+                    Label statusLbl=Controls(window).OfType<Label>().FirstOrDefault(l=>l.AutoEllipsis && l.TextAlign==ContentAlignment.MiddleLeft && l.Font.Bold);
+                    Check(verifyBox!=null && verifyBox.MaxLength==0,"Tab 3 verifyInputBox allows unlimited paste length");
+                    Check(statusLbl!=null && statusLbl.Width>=400,"Tab 3 settingsStatusLabel has full card width without clipping");
                     window.TriggerSaveSettingsForTest();
                     SaveWindowBitmap(window,"installer-tab-tools.png");
 

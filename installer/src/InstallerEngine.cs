@@ -266,6 +266,11 @@ namespace Bridge.SfaPatch
                 return false;
             }
 
+            if (File.Exists(full)) {
+                errorKey = "ErrWatchDirInvalid";
+                return false;
+            }
+
             return true;
         }
 

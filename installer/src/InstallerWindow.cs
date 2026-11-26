@@ -495,17 +495,18 @@ namespace Bridge.SfaPatch
             // === TAB 3: TOOLS ===
             Panel toolsRoot = new Panel { Dock = DockStyle.Fill, BackColor = CanvasGray, Visible = false, Margin = Padding.Empty, AllowDrop = true };
             TableLayoutPanel toolsOuter = new TableLayoutPanel { Dock = DockStyle.Fill, Padding = new Padding(20, 12, 20, 14), Margin = Padding.Empty, ColumnCount = 1, RowCount = 3 };
-            toolsOuter.RowStyles.Add(new RowStyle(SizeType.Absolute, 166));
+            toolsOuter.RowStyles.Add(new RowStyle(SizeType.Absolute, 178));
             toolsOuter.RowStyles.Add(new RowStyle(SizeType.Absolute, 10));
             toolsOuter.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
 
             // Upper Card: Watch Folder & Timeout settings
             Panel settingsCard = new Panel { Dock = DockStyle.Fill, BackColor = Color.White, Padding = new Padding(14, 10, 14, 8), Margin = Padding.Empty };
-            TableLayoutPanel settingsGrid = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 5, Margin = Padding.Empty };
-            settingsGrid.RowStyles.Add(new RowStyle(SizeType.Absolute, 26));
-            settingsGrid.RowStyles.Add(new RowStyle(SizeType.Absolute, 34));
-            settingsGrid.RowStyles.Add(new RowStyle(SizeType.Absolute, 26));
-            settingsGrid.RowStyles.Add(new RowStyle(SizeType.Absolute, 34));
+            TableLayoutPanel settingsGrid = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 6, Margin = Padding.Empty };
+            settingsGrid.RowStyles.Add(new RowStyle(SizeType.Absolute, 24));
+            settingsGrid.RowStyles.Add(new RowStyle(SizeType.Absolute, 32));
+            settingsGrid.RowStyles.Add(new RowStyle(SizeType.Absolute, 24));
+            settingsGrid.RowStyles.Add(new RowStyle(SizeType.Absolute, 32));
+            settingsGrid.RowStyles.Add(new RowStyle(SizeType.Absolute, 20));
             settingsGrid.RowStyles.Add(new RowStyle(SizeType.Absolute, 24));
 
             chkWatchEnabled = new CheckBox { Dock = DockStyle.Fill, Font = new Font(Font, FontStyle.Bold), ForeColor = TextPrimary };
@@ -550,15 +551,10 @@ namespace Bridge.SfaPatch
             timeoutRow.Controls.Add(settingsSaveBtn, 3, 0);
             settingsGrid.Controls.Add(timeoutRow, 0, 3);
 
-            TableLayoutPanel settingsMetaRow = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 1, Margin = Padding.Empty };
-            settingsMetaRow.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
-            settingsMetaRow.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 72));
-            settingsMetaRow.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 28));
             settingsPathLabel = new Label { Dock = DockStyle.Fill, ForeColor = TextMuted, Font = new Font(Font.FontFamily, 7.8f), TextAlign = ContentAlignment.MiddleLeft, AutoEllipsis = true };
-            settingsStatusLabel = new Label { Dock = DockStyle.Fill, Font = new Font(Font, FontStyle.Bold), TextAlign = ContentAlignment.MiddleRight };
-            settingsMetaRow.Controls.Add(settingsPathLabel, 0, 0);
-            settingsMetaRow.Controls.Add(settingsStatusLabel, 1, 0);
-            settingsGrid.Controls.Add(settingsMetaRow, 0, 4);
+            settingsStatusLabel = new Label { Dock = DockStyle.Fill, Font = new Font(Font, FontStyle.Bold), TextAlign = ContentAlignment.MiddleLeft, AutoEllipsis = true };
+            settingsGrid.Controls.Add(settingsPathLabel, 0, 4);
+            settingsGrid.Controls.Add(settingsStatusLabel, 0, 5);
             settingsCard.Controls.Add(settingsGrid);
             toolsOuter.Controls.Add(settingsCard, 0, 0);
             toolsOuter.Controls.Add(new Panel { Dock = DockStyle.Fill, BackColor = CanvasGray }, 0, 1);
@@ -606,7 +602,7 @@ namespace Bridge.SfaPatch
             verifyGrid.Controls.Add(verifyBar, 0, 1);
 
             Panel inputWrap = new Panel { Dock = DockStyle.Fill, BackColor = CanvasGray, Margin = new Padding(0, 4, 0, 4), Padding = new Padding(8, 5, 8, 5) };
-            verifyInputBox = new TextBox { Dock = DockStyle.Fill, Multiline = true, BorderStyle = BorderStyle.None, BackColor = CanvasGray, ForeColor = TextPrimary, ScrollBars = ScrollBars.Vertical, Font = new Font("Consolas", 8.5f), AllowDrop = true };
+            verifyInputBox = new TextBox { Dock = DockStyle.Fill, Multiline = true, MaxLength = 0, BorderStyle = BorderStyle.None, BackColor = CanvasGray, ForeColor = TextPrimary, ScrollBars = ScrollBars.Vertical, Font = new Font("Consolas", 8.5f), AllowDrop = true };
             inputWrap.Controls.Add(verifyInputBox);
             verifyGrid.Controls.Add(inputWrap, 0, 2);
 
@@ -732,6 +728,11 @@ namespace Bridge.SfaPatch
             foreach (KeyValuePair<string, Label> pair in moduleNameLabels) {
                 pair.Value.Text = InstallerText.Get("Mod_" + pair.Key, pair.Key);
             }
+            if (LastResult == null && engine == null) {
+                status.ForeColor = TextMuted;
+                status.Text = InstallerText.Get("SelectFolderPrompt");
+            }
+
             RenderResult(LastResult);
 
             // Tab 2
@@ -863,10 +864,13 @@ namespace Bridge.SfaPatch
         {
             if (String.IsNullOrEmpty(lastSettingsStatusKey)) {
                 settingsStatusLabel.Text = "";
+                toolTip.SetToolTip(settingsStatusLabel, "");
                 return;
             }
-            settingsStatusLabel.Text = InstallerText.Get(lastSettingsStatusKey);
+            string text = InstallerText.Get(lastSettingsStatusKey);
+            settingsStatusLabel.Text = text;
             settingsStatusLabel.ForeColor = lastSettingsError ? StatusRed : StatusGreen;
+            toolTip.SetToolTip(settingsStatusLabel, text);
         }
 
         private void RefreshOptimizeStatus()
@@ -997,14 +1001,30 @@ namespace Bridge.SfaPatch
         private void InspectPackageFile(string filePath)
         {
             string expectedVin = verifyVinBox.Text == null ? "" : verifyVinBox.Text.Trim();
-            lastInspectReport = PackageInspector.InspectFile(filePath, expectedVin);
+            try {
+                lastInspectReport = PackageInspector.InspectFile(filePath, expectedVin);
+            }
+            catch (Exception ex) {
+                InspectedPackageReport err = new InspectedPackageReport();
+                err.Errors.Add(ex.Message);
+                err.SummaryText = "ERROR: " + ex.Message;
+                lastInspectReport = err;
+            }
             RenderInspectResult();
         }
 
         private void RunTextInspection()
         {
             string expectedVin = verifyVinBox.Text == null ? "" : verifyVinBox.Text.Trim();
-            lastInspectReport = PackageInspector.InspectText(verifyInputBox.Text, expectedVin);
+            try {
+                lastInspectReport = PackageInspector.InspectText(verifyInputBox.Text, expectedVin);
+            }
+            catch (Exception ex) {
+                InspectedPackageReport err = new InspectedPackageReport();
+                err.Errors.Add(ex.Message);
+                err.SummaryText = "ERROR: " + ex.Message;
+                lastInspectReport = err;
+            }
             RenderInspectResult();
         }
 

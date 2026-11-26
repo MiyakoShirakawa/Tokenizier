@@ -1,5 +1,6 @@
 using System;
 using System.IO;
+using System.IO.Compression;
 using System.Security.Cryptography;
 using System.Text;
 using Bridge.IstaManualAuth;
@@ -84,6 +85,54 @@ internal static class CoreTests
                 else Throws<TimeoutException>(save,"save preserves timeout at commit");
                 Check(!Directory.Exists(abortedDirectory),"aborted commit removes its complete reply session; cancelled="+cancelled);
             }
+
+            // PR #3 review regressions: StrictJson unicode, ReplyFileLoader zip caps/spoofed length, WatchFolderMonitor corrupt file + reparse safety
+            Throws<JsonFormatException>(delegate { StrictJson.ParseObject("{\"a\":\"\\u 041\"}"); }, "StrictJson rejects whitespace in unicode escape");
+
+            string badZip = Path.Combine(root, "corrupt.zip");
+            File.WriteAllBytes(badZip, new byte[] { 0x50, 0x4B, 0x03, 0x04, 0xFF, 0x00 });
+            Throws<InvalidDataException>(delegate { ReplyFileLoader.LoadCandidateTexts(badZip); }, "corrupt ZIP throws InvalidDataException directly");
+
+            string overEntriesZip = Path.Combine(root, "many-entries.zip");
+            using (FileStream zfs = File.Create(overEntriesZip))
+            using (ZipArchive za = new ZipArchive(zfs, ZipArchiveMode.Create)) {
+                for (int i = 0; i < 33; i++) {
+                    ZipArchiveEntry e = za.CreateEntry("item_" + i + ".json");
+                    using (Stream es = e.Open()) { byte[] d = Encoding.UTF8.GetBytes("{}"); es.Write(d, 0, d.Length); }
+                }
+            }
+            Throws<InvalidOperationException>(delegate { ReplyFileLoader.LoadCandidateTexts(overEntriesZip); }, "ZIP exceeding 32 JSON candidates is rejected");
+
+            string watchDir = Path.Combine(root, "watch-safe");
+            Directory.CreateDirectory(watchDir);
+            File.WriteAllBytes(Path.Combine(watchDir, "bad-before-start.zip"), new byte[] { 0x50, 0x4B, 0x03, 0x04, 0x14 });
+            using (WatchFolderMonitor mon = new WatchFolderMonitor(watchDir, request, false, delegate { })) {
+                File.WriteAllBytes(Path.Combine(watchDir, "corrupt-live.zip"), new byte[] { 0x50, 0x4B, 0x03, 0x04, 0xFF });
+                File.WriteAllBytes(Path.Combine(watchDir, "bad-utf8.json"), new byte[] { 0xFF, 0xFE, 0x00 });
+                mon.ScanNow();
+            }
+            Check(true, "WatchFolderMonitor absorbs corrupt zip and invalid UTF-8 without escaping thread exceptions");
+
+            string junctionTarget = Path.Combine(root, "junc-target");
+            string junctionPath = Path.Combine(root, "junc-link");
+            Directory.CreateDirectory(junctionTarget);
+            System.Diagnostics.ProcessStartInfo jpsi = new System.Diagnostics.ProcessStartInfo("cmd.exe", "/c mklink /J \"" + junctionPath + "\" \"" + junctionTarget + "\"") { CreateNoWindow = true, UseShellExecute = false };
+            using (System.Diagnostics.Process jp = System.Diagnostics.Process.Start(jpsi)) { jp.WaitForExit(); }
+            Throws<IOException>(delegate { using (new WatchFolderMonitor(junctionPath, request, false, delegate { })) { } }, "WatchFolderMonitor rejects directory reparse points");
+
+            // PR #6 review regression: KdsOffline ignores self-exported KdsRequest.json before LoadCandidatesForKind wrapping
+            string kdsReqJson = "{\"vin17\":\"TEST0000000000000\",\"flow\":\"KdsOffline\"}";
+            AuthRequest kdsReq = AuthRequest.Create("KdsOffline", kdsReqJson, Encoding.UTF8.GetBytes(kdsReqJson), "TEST0000000000000", "KdsRequest.json");
+            string kdsWatchDir = Path.Combine(root, "kds-echo");
+            Directory.CreateDirectory(kdsWatchDir);
+            int kdsHits = 0;
+            using (WatchFolderMonitor mon = new WatchFolderMonitor(kdsWatchDir, kdsReq, false, delegate { kdsHits++; })) {
+                File.WriteAllText(Path.Combine(kdsWatchDir, "KdsRequest_copy.json"), kdsReqJson, new UTF8Encoding(false));
+                mon.ScanNow();
+                System.Threading.Thread.Sleep(200);
+            }
+            Check(kdsHits == 0, "WatchFolderMonitor ignores KdsRequest.json self-echo for KdsOffline");
+
             Console.WriteLine("Passed " + count + " core checks. Synthetic sessions: " + root);
             return 0;
         } catch(Exception error) { Console.Error.WriteLine(error); return 1; }

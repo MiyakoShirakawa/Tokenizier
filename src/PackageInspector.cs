@@ -105,7 +105,7 @@ namespace Bridge.IstaManualAuth
         public static InspectedPackageReport InspectFile(string path, string expectedVin, DateTime utcNow)
         {
             InspectedPackageReport report = new InspectedPackageReport();
-            report.SourceName = String.IsNullOrEmpty(path) ? string.Empty : Path.GetFileName(path);
+            report.SourceName = SafeGetFileName(path);
 
             if (String.IsNullOrWhiteSpace(path)) {
                 report.Errors.Add("File path is empty.");
@@ -120,6 +120,7 @@ namespace Bridge.IstaManualAuth
                 report.Errors.Add("Invalid file path: " + ex.Message);
                 return FinalizeReport(report, expectedVin);
             }
+            report.SourceName = SafeGetFileName(fullPath);
 
             if (!File.Exists(fullPath)) {
                 report.Errors.Add("File not found: " + fullPath);
@@ -154,7 +155,7 @@ namespace Bridge.IstaManualAuth
                 return FinalizeReport(report, expectedVin);
             }
 
-            return InspectBytes(bytes, Path.GetFileName(fullPath), expectedVin, utcNow);
+            return InspectBytes(bytes, SafeGetFileName(fullPath), expectedVin, utcNow);
         }
 
         public static InspectedPackageReport InspectText(string text, string expectedVin)
@@ -236,9 +237,10 @@ namespace Bridge.IstaManualAuth
                 return InspectText(textCandidate, expectedVin, report.SourceName, utcNow);
             }
 
-            string ext = Path.GetExtension(report.SourceName);
+            string ext = SafeGetExtension(report.SourceName);
             bool certHint = String.Equals(ext, ".cer", StringComparison.OrdinalIgnoreCase) ||
-                            String.Equals(ext, ".der", StringComparison.OrdinalIgnoreCase);
+                            String.Equals(ext, ".der", StringComparison.OrdinalIgnoreCase) ||
+                            String.Equals(ext, ".crt", StringComparison.OrdinalIgnoreCase);
 
             if (certHint) {
                 InspectX509Bytes(bytes, "Certificate", report, utcNow);
@@ -303,7 +305,7 @@ namespace Bridge.IstaManualAuth
             }
 
             // ECU validation response
-            if (HasAnyKeyIgnoreCase(root, "certificates", "ecuCertificates", "certificateBindings", "ecuBindings", "validationResults", "ecuValidation")) {
+            if (HasAnyKeyIgnoreCase(root, "certificates", "ecuCertificates", "certificateBindings", "ecuBindings", "validationResults", "ecuValidation", "bindings", "certList", "ecuValidationResponse")) {
                 if (report.Kind == InspectedPackageKind.Unknown) report.Kind = InspectedPackageKind.EcuValidation;
                 InspectEcuValidationObject(root, report, utcNow);
                 return;
@@ -330,12 +332,13 @@ namespace Bridge.IstaManualAuth
                 report.ItemCount++;
                 string ecuTarget = GetFirstNonEmptyString(root, "DiagnosisAddress", "DiagAddr", "EcuName", "KdsId");
                 if (!String.IsNullOrEmpty(ecuTarget)) report.TargetIds.Add(ecuTarget);
-                else if (!String.IsNullOrEmpty(entryPrefix)) report.TargetIds.Add(Path.GetFileName(entryPrefix));
+                else if (!String.IsNullOrEmpty(entryPrefix)) report.TargetIds.Add(SafeGetFileName(entryPrefix));
                 return;
             }
 
             // Detect request payloads pasted by mistake
-            if (HasAnyKeyIgnoreCase(root, "TokenRequests", "certReqProfile", "publicKey", "calculateNcd", "ncdRequest")) {
+            if (HasAnyKeyIgnoreCase(root, "TokenRequests", "certReqProfile", "publicKey", "calculateNcd", "ncdRequest", "calcEcuData", "ecuValidationRequest", "needed")
+                || String.Equals(GetStringIgnoreCase(root, "flow"), "KdsOffline", StringComparison.OrdinalIgnoreCase)) {
                 report.Errors.Add("This appears to be a request file rather than a response package.");
                 return;
             }
@@ -376,9 +379,7 @@ namespace Bridge.IstaManualAuth
             if (String.IsNullOrEmpty(report.Vin)) {
                 report.Errors.Add("SecureCoding SCB response is missing VIN17.");
             }
-            string status = GetStringIgnoreCase(root, "status");
-            if (String.IsNullOrEmpty(status)) status = GetStringIgnoreCase(root, "overallStatus");
-            if (!String.IsNullOrEmpty(status)) report.OverallStatus = status;
+            InspectStatusField(root, report, true);
 
             JsonArray arr = GetValueIgnoreCase(root, "signedNcd") as JsonArray;
             if (arr == null) arr = GetValueIgnoreCase(root, "ncdList") as JsonArray;
@@ -416,19 +417,29 @@ namespace Bridge.IstaManualAuth
 
         private static void InspectEcuValidationObject(JsonObject root, InspectedPackageReport report, DateTime utcNow)
         {
+            JsonObject nested = GetValueIgnoreCase(root, "ecuValidationResponse") as JsonObject;
+            JsonObject target = nested ?? root;
+            if (nested != null) {
+                string innerVin = ExtractFirstVin(nested);
+                if (!String.IsNullOrEmpty(innerVin)) {
+                    if (String.IsNullOrEmpty(report.Vin)) report.Vin = innerVin;
+                    else if (!VinMatches(report.Vin, innerVin))
+                        report.Errors.Add("Conflicting VIN17 in ecuValidationResponse: " + report.Vin + " vs " + innerVin);
+                }
+            }
+
             string errCode = GetStringIgnoreCase(root, "errorCode");
             string errMsg = GetStringIgnoreCase(root, "errorMessage");
-            string status = GetStringIgnoreCase(root, "status");
+            if (String.IsNullOrEmpty(errCode) && nested != null) errCode = GetStringIgnoreCase(nested, "errorCode");
+            if (String.IsNullOrEmpty(errMsg) && nested != null) errMsg = GetStringIgnoreCase(nested, "errorMessage");
             if (!String.IsNullOrEmpty(errCode) && !String.Equals(errCode, "0", StringComparison.OrdinalIgnoreCase)) {
                 report.Errors.Add("ECU validation returned errorCode=" + errCode + (String.IsNullOrEmpty(errMsg) ? string.Empty : (" (" + errMsg + ")")));
             }
-            if (!String.IsNullOrEmpty(status)) report.OverallStatus = status;
+            InspectStatusField(root, report, false);
+            if (nested != null) InspectStatusField(nested, report, false);
 
-            JsonArray list = GetValueIgnoreCase(root, "certificates") as JsonArray;
-            if (list == null) list = GetValueIgnoreCase(root, "ecuCertificates") as JsonArray;
-            if (list == null) list = GetValueIgnoreCase(root, "certificateBindings") as JsonArray;
-            if (list == null) list = GetValueIgnoreCase(root, "ecuBindings") as JsonArray;
-            if (list == null) list = GetValueIgnoreCase(root, "validationResults") as JsonArray;
+            JsonArray list = FindFirstEcuValidationArray(target);
+            if (list == null && target != root) list = FindFirstEcuValidationArray(root);
 
             if (list == null || list.Count == 0) {
                 report.Errors.Add("ECU validation response contains no certificate/binding entries.");
@@ -439,7 +450,7 @@ namespace Bridge.IstaManualAuth
                 JsonObject item = list[i] as JsonObject;
                 if (item == null) continue;
                 report.ItemCount++;
-                string addr = GetFirstNonEmptyString(item, "diagAddress", "diagnosisAddress", "ecuAddress", "ecuId", "ecuName");
+                string addr = GetFirstNonEmptyString(item, "diagAddress", "diagnosisAddress", "ecuAddress", "ecuId", "ecuName", "ecu");
                 if (!String.IsNullOrEmpty(addr)) report.TargetIds.Add(addr);
 
                 string certB64 = GetFirstNonEmptyString(item, "certificate", "cert", "x509", "certificateData");
@@ -447,6 +458,65 @@ namespace Bridge.IstaManualAuth
                     byte[] raw;
                     if (TryDecodeBase64(certB64, out raw) && raw.Length > 0 && raw[0] == 0x30) {
                         AddCertificateBytes(raw, String.IsNullOrEmpty(addr) ? String.Format(CultureInfo.InvariantCulture, "ecu[{0}]", i) : addr, report, utcNow, true);
+                    }
+                }
+            }
+        }
+
+        private static JsonArray FindFirstEcuValidationArray(JsonObject obj)
+        {
+            string[] keys = { "certificates", "ecuCertificates", "certificateBindings", "ecuBindings", "validationResults", "bindings", "certList" };
+            for (int i = 0; i < keys.Length; i++) {
+                JsonArray arr = GetValueIgnoreCase(obj, keys[i]) as JsonArray;
+                if (arr != null) return arr;
+            }
+            return null;
+        }
+
+        private static void InspectStatusField(JsonObject obj, InspectedPackageReport report, bool strictScb0200)
+        {
+            JsonNode statusNode = GetValueIgnoreCase(obj, "status");
+            if (statusNode == null && strictScb0200) statusNode = GetValueIgnoreCase(obj, "overallStatus");
+            if (statusNode == null) return;
+
+            JsonObject statusObj = statusNode as JsonObject;
+            if (statusObj != null) {
+                string code = GetStringIgnoreCase(statusObj, "code");
+                string errMsg = GetStringIgnoreCase(statusObj, "errorMessage");
+                if (!String.IsNullOrWhiteSpace(code)) {
+                    string trimmed = code.Trim();
+                    report.OverallStatus = trimmed;
+                    bool ok = strictScb0200
+                        ? String.Equals(trimmed, "0200", StringComparison.Ordinal)
+                        : (String.Equals(trimmed, "0200", StringComparison.OrdinalIgnoreCase)
+                           || String.Equals(trimmed, "200", StringComparison.OrdinalIgnoreCase)
+                           || String.Equals(trimmed, "OK", StringComparison.OrdinalIgnoreCase)
+                           || String.Equals(trimmed, "0", StringComparison.OrdinalIgnoreCase));
+                    if (!ok) {
+                        report.Errors.Add("Response returned failure status code=" + trimmed
+                            + (String.IsNullOrWhiteSpace(errMsg) ? string.Empty : (" (" + errMsg + ")")));
+                    }
+                }
+                return;
+            }
+
+            if (!(statusNode is JsonArray)) {
+                string s = null;
+                try { s = statusNode.AsString(); } catch (Exception) { }
+                if (!String.IsNullOrWhiteSpace(s)) {
+                    string trimmed = s.Trim();
+                    report.OverallStatus = trimmed;
+                    bool ok = strictScb0200
+                        ? (String.Equals(trimmed, "0200", StringComparison.Ordinal)
+                           || String.Equals(trimmed, "OK", StringComparison.OrdinalIgnoreCase)
+                           || String.Equals(trimmed, "SUCCESS", StringComparison.OrdinalIgnoreCase))
+                        : (String.Equals(trimmed, "OK", StringComparison.OrdinalIgnoreCase)
+                           || String.Equals(trimmed, "SUCCESS", StringComparison.OrdinalIgnoreCase)
+                           || String.Equals(trimmed, "200", StringComparison.OrdinalIgnoreCase)
+                           || String.Equals(trimmed, "0200", StringComparison.OrdinalIgnoreCase)
+                           || String.Equals(trimmed, "0", StringComparison.OrdinalIgnoreCase));
+                    if (!ok) {
+                        report.Errors.Add("Response returned failure status=" + trimmed);
                     }
                 }
             }
@@ -480,7 +550,7 @@ namespace Bridge.IstaManualAuth
             if (pkg == null) {
                 if (HasAnyKeyIgnoreCase(root, "Protection", "SecureEcuMode", "UnlockedUntil")) {
                     report.ItemCount++;
-                    string target = GetFirstNonEmptyString(root, "DiagnosisAddress", "DiagAddr", "Ecu");
+                    string target = ReadAddressString(root, "DiagnosisAddress", "DiagAddr", "Ecu");
                     if (!String.IsNullOrEmpty(target)) report.TargetIds.Add(target);
                     return;
                 }
@@ -500,7 +570,7 @@ namespace Bridge.IstaManualAuth
                     continue;
                 }
                 string feat = GetFirstNonEmptyString(tok, "Feature", "FeatureId");
-                string addr = GetFirstNonEmptyString(tok, "DiagnosisAddress", "DiagAddr");
+                string addr = ReadAddressString(tok, "DiagnosisAddress", "DiagAddr");
                 if (String.IsNullOrEmpty(feat)) {
                     report.Errors.Add(String.Format(CultureInfo.InvariantCulture, "TokenPackage[{0}] is missing Feature.", i));
                 }
@@ -509,6 +579,21 @@ namespace Bridge.IstaManualAuth
                 }
                 report.ItemCount++;
             }
+        }
+
+        private static string ReadAddressString(JsonObject obj, params string[] keys)
+        {
+            string str = GetFirstNonEmptyString(obj, keys);
+            if (!String.IsNullOrEmpty(str)) return str;
+            for (int i = 0; i < keys.Length; i++) {
+                JsonNode node = GetValueIgnoreCase(obj, keys[i]);
+                if (node == null) continue;
+                long? num = node.AsInt64();
+                if (num.HasValue && num.Value >= 0) {
+                    return "0x" + num.Value.ToString("X2", CultureInfo.InvariantCulture);
+                }
+            }
+            return null;
         }
 
         private static void InspectZipBytes(byte[] bytes, InspectedPackageReport report, DateTime utcNow)
@@ -530,6 +615,14 @@ namespace Bridge.IstaManualAuth
                     List<string> ncdEntries = new List<string>();
                     bool hasFpXml = false;
                     int fscCount = 0;
+                    bool archiveHasNcd = false;
+                    for (int i = 0; i < archive.Entries.Count; i++) {
+                        string prePath = archive.Entries[i].FullName ?? string.Empty;
+                        if (prePath.EndsWith(".ncd", StringComparison.OrdinalIgnoreCase)) {
+                            archiveHasNcd = true;
+                            break;
+                        }
+                    }
 
                     for (int i = 0; i < archive.Entries.Count; i++) {
                         ZipArchiveEntry entry = archive.Entries[i];
@@ -563,11 +656,12 @@ namespace Bridge.IstaManualAuth
                             return;
                         }
 
-                        string fileName = Path.GetFileName(normalizedPath);
-                        string ext = Path.GetExtension(fileName).ToLowerInvariant();
+                        string fileName = SafeGetFileName(normalizedPath);
+                        string ext = SafeGetExtension(fileName).ToLowerInvariant();
 
                         if (ext == ".ncd") {
                             report.Kind = InspectedPackageKind.SecureCodingNcdZip;
+                            ExtractZipPathVin(normalizedPath, report);
                             if (entryData.Length == 0) {
                                 report.Errors.Add("Empty .ncd file in archive: " + normalizedPath);
                             } else {
@@ -575,7 +669,7 @@ namespace Bridge.IstaManualAuth
                                 report.TargetIds.Add(fileName);
                                 report.ItemCount++;
                             }
-                        } else if (String.Equals(fileName, "fp.xml", StringComparison.OrdinalIgnoreCase)) {
+                        } else if (archiveHasNcd && ext == ".xml" && fileName.IndexOf("fp", StringComparison.OrdinalIgnoreCase) >= 0) {
                             hasFpXml = true;
                             ValidateXmlStructureOnly(entryData, normalizedPath, report);
                         } else if (ext == ".json") {
@@ -584,8 +678,10 @@ namespace Bridge.IstaManualAuth
                         } else if (ext == ".xml") {
                             fscCount++;
                             if (report.Kind == InspectedPackageKind.Unknown) report.Kind = InspectedPackageKind.FscSwt;
-                            string xmlText = Encoding.UTF8.GetString(StripUtf8Bom(entryData));
-                            InspectXmlText(xmlText, report, utcNow);
+                            string xmlText;
+                            if (TryDecodeUtf8Strict(entryData, normalizedPath, report, out xmlText)) {
+                                InspectXmlText(xmlText, report, utcNow);
+                            }
                         } else if (ext == ".fsc") {
                             fscCount++;
                             if (report.Kind == InspectedPackageKind.Unknown) report.Kind = InspectedPackageKind.FscSwt;
@@ -613,6 +709,9 @@ namespace Bridge.IstaManualAuth
             catch (InvalidDataException ex) {
                 report.Errors.Add("Invalid ZIP archive: " + ex.Message);
             }
+            catch (ArgumentException ex) {
+                report.Errors.Add("Invalid ZIP entry path: " + ex.Message);
+            }
             finally {
                 ms.Dispose();
             }
@@ -620,7 +719,8 @@ namespace Bridge.IstaManualAuth
 
         private static void InspectJsonEntryInZip(byte[] entryData, string entryPath, InspectedPackageReport report, DateTime utcNow)
         {
-            string text = Encoding.UTF8.GetString(StripUtf8Bom(entryData));
+            string text;
+            if (!TryDecodeUtf8Strict(entryData, entryPath, report, out text)) return;
             JsonObject obj;
             try {
                 obj = StrictJson.ParseObject(text);
@@ -634,7 +734,8 @@ namespace Bridge.IstaManualAuth
 
         private static void ValidateXmlStructureOnly(byte[] xmlBytes, string entryPath, InspectedPackageReport report)
         {
-            string xmlText = Encoding.UTF8.GetString(StripUtf8Bom(xmlBytes));
+            string xmlText;
+            if (!TryDecodeUtf8Strict(xmlBytes, entryPath, report, out xmlText)) return;
             XmlReaderSettings settings = CreateSafeXmlSettings();
             try {
                 using (XmlReader reader = XmlReader.Create(new StringReader(xmlText), settings)) {
@@ -656,6 +757,7 @@ namespace Bridge.IstaManualAuth
             string vinFull = null;
             string vinShort = null;
             int foundFscNodes = 0;
+            List<string> xmlTargets = new List<string>();
 
             try {
                 string currentElement = null;
@@ -676,11 +778,11 @@ namespace Bridge.IstaManualAuth
 
                                 if (String.Equals(elemName, "applicationNo", StringComparison.OrdinalIgnoreCase) ||
                                     String.Equals(elemName, "appNo", StringComparison.OrdinalIgnoreCase)) {
-                                    FlushXmlFscTarget(ref appNo, ref upgIdx, foundFscNodes, report);
+                                    CollectXmlFscTarget(ref appNo, ref upgIdx, xmlTargets);
                                     appNo = val;
                                 } else if (String.Equals(elemName, "upgradeIndex", StringComparison.OrdinalIgnoreCase)) {
                                     upgIdx = val;
-                                    FlushXmlFscTarget(ref appNo, ref upgIdx, foundFscNodes, report);
+                                    CollectXmlFscTarget(ref appNo, ref upgIdx, xmlTargets);
                                 } else if (String.Equals(elemName, "vin", StringComparison.OrdinalIgnoreCase) ||
                                            String.Equals(elemName, "vin17", StringComparison.OrdinalIgnoreCase) ||
                                            String.Equals(elemName, "vinLong", StringComparison.OrdinalIgnoreCase)) {
@@ -693,13 +795,20 @@ namespace Bridge.IstaManualAuth
                                     if (TryDecodeBase64(val, out fscBytes) && fscBytes.Length > 0) {
                                         foundFscNodes++;
                                         InspectBinaryFsc(fscBytes, report);
+                                    } else {
+                                        report.Errors.Add("Invalid or empty Base64 in <fsc> element.");
                                     }
                                 } else if (String.Equals(elemName, "fscCert", StringComparison.OrdinalIgnoreCase) ||
                                            String.Equals(elemName, "sigCert", StringComparison.OrdinalIgnoreCase) ||
                                            String.Equals(elemName, "certificate", StringComparison.OrdinalIgnoreCase)) {
-                                    byte[] certBytes;
-                                    if (TryDecodeBase64(val, out certBytes) && certBytes.Length > 0) {
-                                        AddCertificateBytes(certBytes, elemName, report, utcNow, false);
+                                    if (!String.IsNullOrEmpty(val)) {
+                                        byte[] certBytes;
+                                        if (TryDecodeBase64(val, out certBytes) && certBytes.Length > 0) {
+                                            AddCertificateBytes(certBytes, elemName, report, utcNow, false);
+                                        } else {
+                                            report.CertValidity = MergeCertState(report.CertValidity, CertValidityState.Invalid);
+                                            report.Errors.Add("Invalid Base64 certificate in <" + elemName + "> element.");
+                                        }
                                     }
                                 }
                             }
@@ -724,19 +833,22 @@ namespace Bridge.IstaManualAuth
                 }
             }
 
-            FlushXmlFscTarget(ref appNo, ref upgIdx, foundFscNodes, report);
+            CollectXmlFscTarget(ref appNo, ref upgIdx, xmlTargets);
+            for (int i = 0; i < xmlTargets.Count; i++) {
+                if (!report.TargetIds.Contains(xmlTargets[i])) report.TargetIds.Add(xmlTargets[i]);
+            }
+            if (foundFscNodes == 0) report.ItemCount += xmlTargets.Count;
 
             if (report.ItemCount == 0 && foundFscNodes == 0 && report.Errors.Count == 0) {
                 report.Errors.Add("XML does not contain recognized FSC/SWT elements (applicationNo or fsc).");
             }
         }
 
-        private static void FlushXmlFscTarget(ref string appNo, ref string upgIdx, int foundFscNodes, InspectedPackageReport report)
+        private static void CollectXmlFscTarget(ref string appNo, ref string upgIdx, List<string> xmlTargets)
         {
             if (String.IsNullOrEmpty(appNo)) return;
             string id = "AppNo=" + appNo + (String.IsNullOrEmpty(upgIdx) ? string.Empty : ("/UI=" + upgIdx));
-            if (!report.TargetIds.Contains(id)) report.TargetIds.Add(id);
-            if (foundFscNodes == 0) report.ItemCount++;
+            if (!xmlTargets.Contains(id)) xmlTargets.Add(id);
             appNo = null;
             upgIdx = null;
         }
@@ -1058,7 +1170,8 @@ namespace Bridge.IstaManualAuth
                 return false;
             }
             for (int i = 0; i < entryPath.Length; i++) {
-                if (entryPath[i] < 0x20 || entryPath[i] == ':') {
+                char ch = entryPath[i];
+                if (ch < 0x20 || ch == ':' || ch == '<' || ch == '>' || ch == '"' || ch == '|' || ch == '?' || ch == '*') {
                     error = "ZIP entry path contains invalid character.";
                     return false;
                 }
@@ -1075,6 +1188,85 @@ namespace Bridge.IstaManualAuth
                 }
             }
             return true;
+        }
+
+        private static bool TryDecodeUtf8Strict(byte[] data, string entryPath, InspectedPackageReport report, out string text)
+        {
+            text = null;
+            try {
+                UTF8Encoding strictUtf8 = new UTF8Encoding(false, true);
+                text = strictUtf8.GetString(StripUtf8Bom(data));
+                return true;
+            }
+            catch (DecoderFallbackException) {
+                report.Errors.Add("Invalid UTF-8 encoding in " + entryPath + ".");
+                return false;
+            }
+            catch (ArgumentException ex) {
+                report.Errors.Add("Invalid UTF-8 encoding in " + entryPath + ": " + ex.Message);
+                return false;
+            }
+        }
+
+        private static void ExtractZipPathVin(string entryPath, InspectedPackageReport report)
+        {
+            if (String.IsNullOrWhiteSpace(entryPath)) return;
+            string[] segs = entryPath.Split(new[] { '/', '\\' }, StringSplitOptions.RemoveEmptyEntries);
+            for (int i = 0; i < segs.Length; i++) {
+                string seg = segs[i].Trim();
+                if (seg.Length != 17 || !IsAlnum17(seg)) continue;
+                string upper = seg.ToUpperInvariant();
+                if (String.IsNullOrEmpty(report.Vin)) {
+                    report.Vin = upper;
+                } else if (!VinMatches(report.Vin, upper)) {
+                    report.Errors.Add("Conflicting VIN17 in archive path: " + report.Vin + " vs " + upper);
+                }
+            }
+        }
+
+        private static bool IsAlnum17(string value)
+        {
+            for (int i = 0; i < value.Length; i++) {
+                char c = value[i];
+                bool ok = (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9');
+                if (!ok) return false;
+            }
+            return true;
+        }
+
+        private static string SafeGetFileName(string path)
+        {
+            if (String.IsNullOrEmpty(path)) return string.Empty;
+            int idx = path.LastIndexOfAny(new[] { '/', '\\' });
+            string leaf = idx >= 0 ? path.Substring(idx + 1) : path;
+            char[] invalid = Path.GetInvalidFileNameChars();
+            StringBuilder sb = null;
+            for (int i = 0; i < leaf.Length; i++) {
+                char ch = leaf[i];
+                bool bad = false;
+                for (int j = 0; j < invalid.Length; j++) {
+                    if (ch == invalid[j]) { bad = true; break; }
+                }
+                if (bad) {
+                    if (sb == null) {
+                        sb = new StringBuilder(leaf.Length);
+                        sb.Append(leaf, 0, i);
+                    }
+                    sb.Append('_');
+                } else if (sb != null) {
+                    sb.Append(ch);
+                }
+            }
+            return sb == null ? leaf : sb.ToString();
+        }
+
+        private static string SafeGetExtension(string path)
+        {
+            string leaf = SafeGetFileName(path);
+            if (String.IsNullOrEmpty(leaf)) return string.Empty;
+            int dot = leaf.LastIndexOf('.');
+            if (dot < 0 || dot == leaf.Length - 1) return string.Empty;
+            return leaf.Substring(dot);
         }
 
         private static bool TryDecodePemCertificate(string pem, out byte[] der)

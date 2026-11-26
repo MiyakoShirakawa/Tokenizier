@@ -158,6 +158,7 @@ namespace Bridge.SfaPatch
     public sealed class IstaOptimizer
     {
         public static readonly OptimizationEntry[] Entries = BuildCatalog();
+        private static readonly HashSet<string> AllowedKeySet = BuildAllowedKeySet();
 
         private readonly IRegistryStore store;
         private readonly string backupPath;
@@ -289,6 +290,8 @@ namespace Bridge.SfaPatch
             HashSet<OptimizationGroupId> groupSet = new HashSet<OptimizationGroupId>(groups);
             if (groupSet.Count == 0 || !File.Exists(backupPath)) return 0;
 
+            EnsureBackupDirectorySafe();
+
             Dictionary<string, BackupRecord> backup = LoadBackupStrict();
             if (backup.Count == 0) return 0;
 
@@ -319,6 +322,8 @@ namespace Bridge.SfaPatch
             EnsureIstaNotRunning();
             if (!File.Exists(backupPath)) return 0;
 
+            EnsureBackupDirectorySafe();
+
             Dictionary<string, BackupRecord> backup = LoadBackupStrict();
             if (backup.Count == 0) return 0;
 
@@ -326,6 +331,7 @@ namespace Bridge.SfaPatch
             List<string> keys = new List<string>(backup.Keys);
             for (int i = 0; i < keys.Count; i++) {
                 string keyName = keys[i];
+                if (!AllowedKeySet.Contains(keyName)) continue;
                 BackupRecord record = backup[keyName];
                 store.RestoreValue(keyName, record.ToSnapshot());
                 restored++;
@@ -527,7 +533,7 @@ namespace Bridge.SfaPatch
                 d["valueKind"] = ValueKind.ToString();
                 if (!Existed || Value == null) {
                     d["value"] = null;
-                } else if (ValueKind == RegistryValueKind.Binary && Value is byte[]) {
+                } else if ((ValueKind == RegistryValueKind.Binary || ValueKind == RegistryValueKind.None) && Value is byte[]) {
                     d["value"] = Convert.ToBase64String((byte[])Value);
                 } else {
                     d["value"] = Value;
@@ -555,7 +561,7 @@ namespace Bridge.SfaPatch
                     rec.Value = unchecked((int)Convert.ToInt64(rawVal, CultureInfo.InvariantCulture));
                 } else if (kind == RegistryValueKind.QWord) {
                     rec.Value = Convert.ToInt64(rawVal, CultureInfo.InvariantCulture);
-                } else if (kind == RegistryValueKind.Binary) {
+                } else if (kind == RegistryValueKind.Binary || kind == RegistryValueKind.None) {
                     string b64 = rawVal as string;
                     if (b64 != null) {
                         rec.Value = Convert.FromBase64String(b64);
@@ -643,6 +649,15 @@ namespace Bridge.SfaPatch
                 new OptimizationEntry(OptimizationGroupId.OfflineHygiene, "BMW.Rheingold.NtpTimeServer.Enabled", "False"),
                 new OptimizationEntry(OptimizationGroupId.OfflineHygiene, "BMW.Rheingold.Logging.HouseKeeping.Enabled", "True")
             };
+        }
+
+        private static HashSet<string> BuildAllowedKeySet()
+        {
+            HashSet<string> set = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            for (int i = 0; i < Entries.Length; i++) {
+                set.Add(Entries[i].KeyName);
+            }
+            return set;
         }
     }
 }

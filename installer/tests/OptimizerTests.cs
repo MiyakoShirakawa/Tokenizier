@@ -148,6 +148,34 @@ internal static class OptimizerTests
             "Original DWord(1) FASTAEnabled restored losslessly after idempotent re-apply");
         Check(object.Equals(store.Data["BMW.Rheingold.Logging.HouseKeeping.Enabled"].Value, "False"),
             "Original HouseKeeping=False restored losslessly");
+
+        // PR #5 P2/P3: AllowedKeySet filter + RegistryValueKind.None byte[] round-trip + ValidateWatchDirectory file check
+        MockRegistryStore noneStore = new MockRegistryStore();
+        byte[] noneBytes = new byte[] { 0xDE, 0xAD, 0xBE, 0xEF };
+        noneStore.Data["FASTAEnabled"] = RegistryValueSnapshot.Present(RegistryValueKind.None, noneBytes);
+        string noneBackup = Path.Combine(tempRoot, "none", "backup.json");
+        IstaOptimizer noneOpt = new IstaOptimizer(noneStore, noneBackup, delegate { return false; }, false);
+        noneOpt.ApplyGroups(new OptimizationGroupId[] { OptimizationGroupId.OfflineHygiene });
+        Check(noneOpt.RestoreAll() == 20 && noneStore.Data["FASTAEnabled"].ValueKind == RegistryValueKind.None
+            && ((byte[])noneStore.Data["FASTAEnabled"].Value).Length == 4
+            && ((byte[])noneStore.Data["FASTAEnabled"].Value)[0] == 0xDE,
+            "RegistryValueKind.None byte[] value round-trips through backup and RestoreAll");
+
+        string rogueBackup = Path.Combine(tempRoot, "rogue", "backup.json");
+        Directory.CreateDirectory(Path.GetDirectoryName(rogueBackup));
+        File.WriteAllText(rogueBackup, "{\"version\":1,\"records\":[{\"keyName\":\"RogueArbitraryKey\",\"existed\":true,\"valueKind\":\"String\",\"value\":\"pwned\"},{\"keyName\":\"FASTAEnabled\",\"existed\":false,\"valueKind\":\"Unknown\",\"value\":null}]}");
+        MockRegistryStore rogueStore = new MockRegistryStore();
+        rogueStore.Data["RogueArbitraryKey"] = RegistryValueSnapshot.Present(RegistryValueKind.String, "orig");
+        IstaOptimizer rogueOpt = new IstaOptimizer(rogueStore, rogueBackup, delegate { return false; }, false);
+        int rogueRestored = rogueOpt.RestoreAll();
+        Check(rogueRestored == 1 && object.Equals(rogueStore.Data["RogueArbitraryKey"].Value, "orig"),
+            "RestoreAll ignores non-catalog keys via AllowedKeySet");
+
+        string existingFile = Path.Combine(tempRoot, "not-a-dir.txt");
+        File.WriteAllText(existingFile, "x");
+        string watchErr;
+        Check(!InstallerSettings.ValidateWatchDirectory(existingFile, true, out watchErr) && watchErr == "ErrWatchDirInvalid",
+            "ValidateWatchDirectory rejects path pointing to an existing file");
     }
 
     private static void VerifyPartialAndCaseInsensitiveStates(string tempRoot)
@@ -228,5 +256,20 @@ internal static class OptimizerTests
         }
         Check(blocked && store.Data.Count == 0,
             "Reparse point (junction) in backup ancestor path is rejected before registry mutation");
+
+        string realDir2 = Path.Combine(tempRoot, "real-restore");
+        string juncRestore = Path.Combine(tempRoot, "junc-restore");
+        Directory.CreateDirectory(realDir2);
+        string realBackupFile = Path.Combine(realDir2, "backup.json");
+        File.WriteAllText(realBackupFile, "{\"version\":1,\"records\":[{\"keyName\":\"FASTAEnabled\",\"existed\":false,\"valueKind\":\"Unknown\",\"value\":null}]}");
+        ProcessStartInfo psi2 = new ProcessStartInfo("cmd.exe", "/c mklink /J \"" + juncRestore + "\" \"" + realDir2 + "\"");
+        psi2.CreateNoWindow = true;
+        psi2.UseShellExecute = false;
+        using (Process p2 = Process.Start(psi2)) { p2.WaitForExit(); }
+        IstaOptimizer optJuncRestore = new IstaOptimizer(store, Path.Combine(juncRestore, "backup.json"), delegate { return false; }, false);
+        bool restoreJuncBlocked = false;
+        try { optJuncRestore.RestoreAll(); }
+        catch (IOException) { restoreJuncBlocked = true; }
+        Check(restoreJuncBlocked, "RestoreAll invokes EnsureBackupDirectorySafe and rejects junction ancestor");
     }
 }

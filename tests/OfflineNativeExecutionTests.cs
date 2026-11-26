@@ -449,9 +449,11 @@ internal static class OfflineNativeExecutionTests
         string watchDir = Path.Combine(root, "watch");
         string sfaDir = Path.Combine(root, "sfa");
         string semDir = Path.Combine(root, "sem");
+        string kdsDir = Path.Combine(root, "kds-extract");
         Directory.CreateDirectory(watchDir);
         Directory.CreateDirectory(sfaDir);
         Directory.CreateDirectory(semDir);
+        Directory.CreateDirectory(kdsDir);
 
         string settingsPath = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), @"BridgeMobility\IstaManualAuth\settings.json");
         bool hadSettings = File.Exists(settingsPath);
@@ -465,6 +467,8 @@ internal static class OfflineNativeExecutionTests
 
             SetConfig("BMW.Rheingold.Programming.Security.SFA.ManualRequestSavingPath", sfaDir);
             SetConfig("BMW.Rheingold.Programming.Security.SEM.FileRequestTokenPath", semDir);
+            SetConfig("BMW.Rheingold.Programming.Security.KDS.SecureTokens.ManualRequestSavingPath", kdsDir);
+            SetConfig("BMW.Rheingold.Programming.Security.KDS.SecureTokenLoadingPath", kdsDir);
             SetConfig("BMW.Rheingold.CoreFramework.Ediabas.Thumbprint.Ca", "CA_THUMB");
             SetConfig("BMW.Rheingold.CoreFramework.Ediabas.Thumbprint.SubCa", "SUBCA_THUMB");
             SetConfig("BMW.Rheingold.CoreFramework.IsOssModeActive", "false");
@@ -789,7 +793,7 @@ internal static class OfflineNativeExecutionTests
         byte[] formBBytes = new byte[] { 0xCA, 0xFE, 0xBA, 0xBE, 0x02 };
         using (StartBinaryWatchDropper(watchDir, Path.Combine(watchDir, "sc_formb.zip"),
             BuildZipBytes(new Dictionary<string, byte[]> {
-                { "ncd/" + Vin + "/cafd_0000bbbb_001_002_003.ncd", formBBytes },
+                { "ncd/" + Vin + "/cafd_0000aaaa_001_002_003.ncd", formBBytes },
                 { "fp.xml", Encoding.UTF8.GetBytes("<fp><ok/></fp>") }
             }))) {
             var calcResB = (IBoolResultObject)Invoke(scLogic, "CalculateAndSignNcd", scReqPath);
@@ -800,7 +804,7 @@ internal static class OfflineNativeExecutionTests
             string scVinDir = (string)progAsm.GetType("BMW.Rheingold.Programming.Data.SecureCodingConfigWrapper", true)
                 .GetMethod("GetSecureCodingPathWithVin", BindingFlags.Public | BindingFlags.Static)
                 .Invoke(null, new object[] { Vin });
-            string expectedFileB = Path.Combine(scVinDir, "cafd_0000bbbb_001_002_003.ncd");
+            string expectedFileB = Path.Combine(scVinDir, "cafd_0000aaaa_001_002_003.ncd");
             verify(File.Exists(expectedFileB) && File.ReadAllBytes(expectedFileB).SequenceEqual(formBBytes),
                 "Form B extracts .ncd directly into VIN secure coding folder without backend");
         }
@@ -851,7 +855,19 @@ internal static class OfflineNativeExecutionTests
                 "ECUValidationService.RetrieveCertificatesFromServer returns ERR-00004 on cancel cleanly");
         }
 
-        // Verify IPB ExecuteIPBEcuValidation & SessionController HandleIpbValidation route presence
+        // Verify IPB ExecuteIPBEcuValidation cancel guard skips ExecuteEcuValidationViaBusinessServiceProgrammes
+        using (CancellationTokenSource cts = new CancellationTokenSource()) {
+            cts.CancelAfter(10);
+            object cancelSession = CloneSessionWithCancellation(progSession, cts.Token, null);
+            object evsIpb = FormatterServices.GetUninitializedObject(evsType);
+            SetField(evsIpb, "session", cancelSession);
+            Invoke(evsIpb, "RetrieveCertificatesFromServer", evReqJson);
+            verify(Bridge.IstaManualAuth.EntryPoints.ConsumeEcuValidationAborted(cancelSession),
+                "Cancelled EcuValidation sets IPB abort flag for ExecuteIPBEcuValidation");
+            verify(!Bridge.IstaManualAuth.EntryPoints.ConsumeEcuValidationAborted(cancelSession),
+                "ConsumeEcuValidationAborted is single-use per session");
+        }
+
         Assembly scAsm = AppDomain.CurrentDomain.GetAssemblies().FirstOrDefault(a => a.GetName().Name == "RheingoldSessionController");
         if (scAsm != null) {
             Type sscType = scAsm.GetType("BMW.Rheingold.RheingoldSessionController.SpecialSecurityCaseManager", false);
