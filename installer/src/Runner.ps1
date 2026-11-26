@@ -78,6 +78,7 @@ function New-SfaPackageContent([string]$Workspace,[string]$InstallRoot,[ref]$Out
 }
 
 $state=$null
+$modules=@()
 $answer=[ordered]@{ok=$false;status='';canInstall=$false;canRestore=$false;message='';messageKey='';error='';istaVersion='';modules=@()}
 try {
     $binPath=Join-BmaPath (Resolve-BmaRoot $Root) 'TesterGUI\bin\Release'
@@ -94,7 +95,6 @@ try {
         $answer.message=if ($state.Status -like '*WithDrift') { '文件已被改动，已停止操作。' } else { '安装未完成，请恢复原版后重试。' }
     }
     else {
-        $modules=@()
         $verOut=$answer.istaVersion
         if($Action -ne 'Revert') {
             if($state.Status -eq 'Applied') {
@@ -127,6 +127,7 @@ try {
 catch {
     $answer.ok=$false;$answer.canInstall=$false
     $answer.error=$_.Exception.Message
+    if ($modules.Count -gt 0) { $answer.modules=@($modules) }
     $info=Get-SfaErrorInfo $answer.error
     $answer.messageKey=$info.key
     $answer.message=$info.text

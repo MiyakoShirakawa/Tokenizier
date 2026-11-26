@@ -158,7 +158,7 @@ namespace Bridge.IstaManualAuth
 
         internal string Save(AuthRequest request, string reply, Action validateBeforeCommit)
         {
-            if (request == null || String.IsNullOrWhiteSpace(reply) || reply.Length > ReplyFileLoader.MaxPayloadBytes)
+            if (request == null || String.IsNullOrWhiteSpace(reply) || reply.Length > ReplyFileLoader.MaxPayloadBytes * 3L)
                 throw new InvalidOperationException(Strings.Get("ErrReplyEmpty"));
             request.Verify();
             Guid id;
@@ -391,6 +391,7 @@ namespace Bridge.IstaManualAuth
             succeeded = false;
             errorCode = String.Empty;
             errorMessage = String.Empty;
+            ConsumeDirectReplyAborted(session);
             try {
                 CancellationToken cancellation = SessionCancellation(session);
                 cancellation.ThrowIfCancellationRequested();
@@ -438,6 +439,7 @@ namespace Bridge.IstaManualAuth
         }
 
         private static readonly ConditionalWeakTable<object, AbortState> secureCodingAborts = new ConditionalWeakTable<object, AbortState>();
+        private static readonly ConditionalWeakTable<object, AbortState> ecuValidationAborts = new ConditionalWeakTable<object, AbortState>();
         private static readonly ConditionalWeakTable<object, AbortState> fscAborts = new ConditionalWeakTable<object, AbortState>();
 
         private static void RecordDirectAbort(object session)
@@ -458,6 +460,11 @@ namespace Bridge.IstaManualAuth
         public static bool ConsumeFscAborted(object session)
         {
             return ConsumeAbortFlag(fscAborts, session);
+        }
+
+        public static bool ConsumeEcuValidationAborted(object session)
+        {
+            return ConsumeAbortFlag(ecuValidationAborts, session);
         }
 
         private static void RecordAbortFlag(ConditionalWeakTable<object, AbortState> table, object session)
@@ -591,6 +598,7 @@ namespace Bridge.IstaManualAuth
         internal static object ExecuteEcuValidationReply(string requestJsonData, object session, Type boolResultType,
             CaptureStore store, CaptureHandler capture)
         {
+            ConsumeEcuValidationAborted(session);
             try {
                 CancellationToken cancellation = SessionCancellation(session);
                 cancellation.ThrowIfCancellationRequested();
@@ -623,9 +631,11 @@ namespace Bridge.IstaManualAuth
                 }
             }
             catch (OperationCanceledException ex) {
+                RecordAbortFlag(ecuValidationAborts, session);
                 return BuildNativeBoolResult(boolResultType, false, null, 0, "ERR-00004", 12, ex.Message);
             }
             catch (TimeoutException ex) {
+                RecordAbortFlag(ecuValidationAborts, session);
                 return BuildNativeBoolResult(boolResultType, false, null, 0, "ERR-00004", 12, ex.Message);
             }
             catch (Exception ex) {
@@ -653,7 +663,7 @@ namespace Bridge.IstaManualAuth
             string requestJson;
             string vin17;
             System.Collections.Generic.Dictionary<string, string> neededDiagByKey;
-            BuildFscRequestPayload(fscImportService, session, out requestJson, out vin17, out neededDiagByKey);
+            BuildFscRequestPayload(fscImportService, session, false, out requestJson, out vin17, out neededDiagByKey);
             if (neededDiagByKey.Count == 0)
                 return resultList;
 
@@ -706,6 +716,12 @@ namespace Bridge.IstaManualAuth
         internal static object ExecuteNewFscViaAuth(object fscImportService, object session, Type ifscProvidedType,
             CaptureStore store, CaptureHandler capture)
         {
+            return ExecuteNewFscViaAuthCore(fscImportService, session, ifscProvidedType, true, store, capture);
+        }
+
+        private static object ExecuteNewFscViaAuthCore(object fscImportService, object session, Type ifscProvidedType,
+            bool forceRequireCert, CaptureStore store, CaptureHandler capture)
+        {
             System.Collections.IList resultList = CreateTypedFscList(ifscProvidedType);
             try {
                 CancellationToken cancellation = SessionCancellation(session);
@@ -714,7 +730,7 @@ namespace Bridge.IstaManualAuth
                 string requestJson;
                 string vin17;
                 System.Collections.Generic.Dictionary<string, string> neededDiagByKey;
-                BuildFscRequestPayload(fscImportService, session, out requestJson, out vin17, out neededDiagByKey);
+                BuildFscRequestPayload(fscImportService, session, forceRequireCert, out requestJson, out vin17, out neededDiagByKey);
                 if (neededDiagByKey.Count == 0)
                     return resultList;
 
@@ -782,32 +798,43 @@ namespace Bridge.IstaManualAuth
                 RecordAbortFlag(fscAborts, session);
                 return false;
             }
-            if (!AnyMissingFsc(fscImportService)) return true;
+            int remaining = CountMissingFsc(fscImportService);
+            for (int round = 0; round < 16 && remaining > 0; round++) {
+                object rawList = ExecuteNewFscViaAuthCore(fscImportService, session, ifscProvidedType, false, store, capture);
+                System.Collections.IList list = rawList as System.Collections.IList;
+                if (list == null || list.Count == 0) {
+                    RecordAbortFlag(fscAborts, session);
+                    return false;
+                }
 
-            object rawList = ExecuteNewFscViaAuth(fscImportService, session, ifscProvidedType, store, capture);
-            System.Collections.IList list = rawList as System.Collections.IList;
-            if (list == null || list.Count == 0) {
-                RecordAbortFlag(fscAborts, session);
-                return false;
+                InvokeEvaluateFscs(fscImportService, list, false);
+                int nextRemaining = CountMissingFsc(fscImportService);
+                if (nextRemaining <= 0) return true;
+                if (nextRemaining >= remaining) break;
+                remaining = nextRemaining;
             }
 
-            InvokeEvaluateFscs(fscImportService, list, false);
-            if (!AnyMissingFsc(fscImportService)) return true;
-
+            if (CountMissingFsc(fscImportService) <= 0) return true;
             RecordAbortFlag(fscAborts, session);
             return false;
         }
 
         private static bool AnyMissingFsc(object fscImportService)
         {
+            return CountMissingFsc(fscImportService) > 0;
+        }
+
+        private static int CountMissingFsc(object fscImportService)
+        {
             System.Collections.IEnumerable swtCodes = ReadMemberValue(fscImportService, "swtCodes") as System.Collections.IEnumerable;
             if (swtCodes == null) swtCodes = ReadMemberValue(fscImportService, "SwtCodes") as System.Collections.IEnumerable;
-            if (swtCodes == null) return false;
+            if (swtCodes == null) return 0;
+            int count = 0;
             foreach (object code in swtCodes) {
                 if (code == null) continue;
-                if (ReadMemberValue(code, "Fsc") == null) return true;
+                if (ReadMemberValue(code, "Fsc") == null) count++;
             }
-            return false;
+            return count;
         }
 
         private static void InvokeEvaluateFscs(object fscImportService, object list, bool isRepFsc)
@@ -854,8 +881,8 @@ namespace Bridge.IstaManualAuth
             }
             if (!String.IsNullOrEmpty(payload.FpBase64))
                 WriteMemberValue(responseObj, "fp", payload.FpBase64);
-            if (!String.IsNullOrEmpty(payload.VpcResponseBase64))
-                WriteMemberValue(responseObj, "vpcResponse", payload.VpcResponseBase64);
+            if (!String.IsNullOrEmpty(payload.VpcResponse))
+                WriteMemberValue(responseObj, "vpcResponse", payload.VpcResponse);
             return responseObj;
         }
 
@@ -935,7 +962,7 @@ namespace Bridge.IstaManualAuth
             return (System.Collections.IList)Activator.CreateInstance(listType);
         }
 
-        private static void BuildFscRequestPayload(object fscImportService, object session,
+        private static void BuildFscRequestPayload(object fscImportService, object session, bool forceRequireCert,
             out string requestJson, out string vin17, out System.Collections.Generic.Dictionary<string, string> neededDiagByKey)
         {
             vin17 = SessionVin(session);
@@ -954,11 +981,18 @@ namespace Bridge.IstaManualAuth
                     string appHex = appNo.ToString("X4", System.Globalization.CultureInfo.InvariantCulture);
                     string upgHex = upgIdx.ToString("X4", System.Globalization.CultureInfo.InvariantCulture);
                     string key = appHex + upgHex;
-                    string diag = TryReadEcuDiagAddr(code);
+                    string diag = TryResolveSwtDiagAddr(code, session, appNo, upgIdx);
                     if (!neededDiagByKey.ContainsKey(key)) neededDiagByKey[key] = diag;
+                    bool requireCert = forceRequireCert;
+                    if (!requireCert) {
+                        object srcObj = ReadMemberValue(code, "Source");
+                        if (srcObj != null && Convert.ToInt32(srcObj, System.Globalization.CultureInfo.InvariantCulture) == 1)
+                            requireCert = true;
+                    }
                     if (!first) sb.Append(',');
                     first = false;
                     sb.Append("{\"appNo\":\"").Append(appHex).Append("\",\"upgradeIndex\":\"").Append(upgHex).Append('"');
+                    if (requireCert) sb.Append(",\"requireCert\":true");
                     string title = ReadMemberValue(code, "Description") as string;
                     if (!String.IsNullOrEmpty(title))
                         sb.Append(",\"title\":\"").Append(EscapeJsonText(title)).Append('"');
@@ -967,6 +1001,42 @@ namespace Bridge.IstaManualAuth
             }
             sb.Append("]}");
             requestJson = sb.ToString();
+        }
+
+        private static string TryResolveSwtDiagAddr(object activationCodeSwt, object session, int appNo, int upgIdx)
+        {
+            try {
+                object swtAction = session != null ? ReadMemberValue(session, "SwtAction") : null;
+                System.Collections.IEnumerable ecus = swtAction != null ? ReadMemberValue(swtAction, "Ecus") as System.Collections.IEnumerable : null;
+                if (ecus != null) {
+                    foreach (object ecuObj in ecus) {
+                        if (ecuObj == null) continue;
+                        int ecuDiag = -1;
+                        object ecuIdent = ReadMemberValue(ecuObj, "EcuIdentifier");
+                        object ecuDiagObj = ecuIdent != null ? ReadMemberValue(ecuIdent, "DiagAddrAsInt") : null;
+                        if (ecuDiagObj != null) ecuDiag = Convert.ToInt32(ecuDiagObj, CultureInfo.InvariantCulture);
+
+                        System.Collections.IEnumerable apps = ReadMemberValue(ecuObj, "SwtApplications") as System.Collections.IEnumerable;
+                        if (apps == null) continue;
+                        foreach (object appObj in apps) {
+                            if (appObj == null) continue;
+                            object idObj = ReadMemberValue(appObj, "Id");
+                            if (idObj == null) continue;
+                            int idAppNo = Convert.ToInt32(ReadMemberValue(idObj, "AppNo"), CultureInfo.InvariantCulture);
+                            int idUpg = Convert.ToInt32(ReadMemberValue(idObj, "UpgradeIdx"), CultureInfo.InvariantCulture);
+                            if (idAppNo != appNo || idUpg != upgIdx) continue;
+                            object appDiagObj = ReadMemberValue(appObj, "DiagAddrAsInt");
+                            int resolved = appDiagObj != null ? Convert.ToInt32(appDiagObj, CultureInfo.InvariantCulture) : ecuDiag;
+                            if (resolved > 0 && resolved <= 0xFFFF)
+                                return resolved.ToString("X2", CultureInfo.InvariantCulture);
+                            if (ecuDiag > 0 && ecuDiag <= 0xFFFF)
+                                return ecuDiag.ToString("X2", CultureInfo.InvariantCulture);
+                        }
+                    }
+                }
+            }
+            catch (Exception) { }
+            return TryReadEcuDiagAddr(activationCodeSwt);
         }
 
         private static string TryReadEcuDiagAddr(object activationCodeSwt)

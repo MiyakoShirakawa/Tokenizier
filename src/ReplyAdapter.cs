@@ -29,7 +29,7 @@ namespace Bridge.IstaManualAuth
         internal string ResponseJsonText;
         internal Dictionary<string, byte[]> NcdFiles;
         internal string FpBase64;
-        internal string VpcResponseBase64;
+        internal string VpcResponse;
         internal string Vin17;
     }
 
@@ -271,6 +271,17 @@ namespace Bridge.IstaManualAuth
             if (ncds == null || ncds.Count == 0)
                 throw new InvalidOperationException(Strings.Get("ErrReplyIncomplete"));
 
+            JsonObject canonical = new JsonObject();
+            canonical["vin17"] = JsonValue.FromString(vin.ToUpperInvariant());
+            JsonObject canonicalStatus = new JsonObject();
+            canonicalStatus["code"] = JsonValue.FromString("0200");
+            string stErr = RequestSummaryHelper.GetStringIgnoreCase(status, "errorMessage") ?? string.Empty;
+            string stAppErr = RequestSummaryHelper.GetStringIgnoreCase(status, "appErrorId") ?? string.Empty;
+            canonicalStatus["errorMessage"] = JsonValue.FromString(stErr);
+            canonicalStatus["appErrorId"] = JsonValue.FromString(stAppErr);
+            canonical["status"] = canonicalStatus;
+
+            JsonArray canonicalNcds = new JsonArray();
             for (int i = 0; i < ncds.Count; i++) {
                 JsonObject item = ncds[i] as JsonObject;
                 if (item == null) throw new InvalidOperationException(Strings.Get("ErrReplyFormat"));
@@ -279,17 +290,36 @@ namespace Bridge.IstaManualAuth
                 string ncd = RequestSummaryHelper.GetStringIgnoreCase(item, "ncd");
                 if (String.IsNullOrWhiteSpace(btld) || String.IsNullOrWhiteSpace(cafd) || String.IsNullOrWhiteSpace(ncd))
                     throw new InvalidOperationException(Strings.Get("ErrReplyIncomplete"));
+                string cleanBtld = SanitizeFlatFileName(btld);
+                string cleanCafd = SanitizeFlatFileName(cafd);
+                if (String.IsNullOrEmpty(cleanBtld) || String.IsNullOrEmpty(cleanCafd) ||
+                    !String.Equals(cleanBtld, btld.Trim(), StringComparison.Ordinal) ||
+                    !String.Equals(cleanCafd, cafd.Trim(), StringComparison.Ordinal))
+                    throw new InvalidOperationException(Strings.Get("ErrReplyFormat"));
                 CheckBase64Bounded(ncd, WatchFolderMonitorMaxPayloadBytes());
+
+                JsonObject canonItem = new JsonObject();
+                canonItem["BTLD-SGBM-NO"] = JsonValue.FromString(cleanBtld);
+                canonItem["CAFD-SGBM-ID"] = JsonValue.FromString(cleanCafd);
+                canonItem["ncd"] = JsonValue.FromString(ncd);
+                canonicalNcds.Add(canonItem);
             }
+            canonical["signedNcd"] = canonicalNcds;
 
             string fp = RequestSummaryHelper.GetStringIgnoreCase(obj, "fp");
-            if (!String.IsNullOrWhiteSpace(fp)) CheckBase64Bounded(fp, WatchFolderMonitorMaxPayloadBytes());
+            if (!String.IsNullOrWhiteSpace(fp)) {
+                CheckBase64Bounded(fp, WatchFolderMonitorMaxPayloadBytes());
+                canonical["fp"] = JsonValue.FromString(fp);
+            }
             string vpc = RequestSummaryHelper.GetStringIgnoreCase(obj, "vpcResponse");
-            if (!String.IsNullOrWhiteSpace(vpc)) CheckBase64Bounded(vpc, WatchFolderMonitorMaxPayloadBytes());
+            if (!String.IsNullOrWhiteSpace(vpc)) {
+                ValidateVpcText(vpc);
+                canonical["vpcResponse"] = JsonValue.FromString(vpc.Trim());
+            }
 
             return new SecureCodingReplyPayload {
                 IsPrecomputedZip = false,
-                ResponseJsonText = text,
+                ResponseJsonText = canonical.ToCompactString(),
                 Vin17 = vin.ToUpperInvariant()
             };
         }
@@ -302,7 +332,7 @@ namespace Bridge.IstaManualAuth
             Dictionary<string, byte[]> ncdFiles = new Dictionary<string, byte[]>(StringComparer.OrdinalIgnoreCase);
             string jsonText = null;
             string fpBase64 = null;
-            string vpcBase64 = null;
+            string vpcText = null;
 
             using (System.IO.MemoryStream msZip = new System.IO.MemoryStream(zipBytes, false))
             using (System.IO.Compression.ZipArchive archive = new System.IO.Compression.ZipArchive(msZip, System.IO.Compression.ZipArchiveMode.Read)) {
@@ -318,7 +348,7 @@ namespace Bridge.IstaManualAuth
                         throw new InvalidOperationException(Strings.Get("ErrReplyFormat"));
 
                     byte[] data = ReadZipEntryBounded(entry, ref totalUncompressed);
-                    if (!String.IsNullOrEmpty(request.Vin)) ValidateZipPathVin(entry.FullName, request.Vin);
+                    if (request != null && !String.IsNullOrEmpty(request.Vin)) ValidateZipPathVin(entry.FullName, request.Vin);
 
                     if (safeName.EndsWith(".ncd", StringComparison.OrdinalIgnoreCase)) {
                         string lowerName = safeName.ToLowerInvariant();
@@ -337,7 +367,8 @@ namespace Bridge.IstaManualAuth
                         fpBase64 = Convert.ToBase64String(data);
                     }
                     else if (safeName.IndexOf("vpc", StringComparison.OrdinalIgnoreCase) >= 0) {
-                        vpcBase64 = Convert.ToBase64String(data);
+                        vpcText = DecodeUtf8Strict(data).Trim();
+                        ValidateVpcText(vpcText);
                     }
                     else {
                         throw new InvalidOperationException(Strings.Get("ErrReplyFormat"));
@@ -348,19 +379,21 @@ namespace Bridge.IstaManualAuth
             if (ncdFiles.Count > 0) {
                 if (!String.IsNullOrEmpty(jsonText)) {
                     SecureCodingReplyPayload checkJson = ParseSecureCoding(request, jsonText);
-                    if (String.IsNullOrEmpty(fpBase64) && !String.IsNullOrEmpty(checkJson.ResponseJsonText)) {
+                    if (!String.IsNullOrEmpty(checkJson.ResponseJsonText)) {
                         JsonObject jo = ReadObject(checkJson.ResponseJsonText);
-                        fpBase64 = RequestSummaryHelper.GetStringIgnoreCase(jo, "fp");
-                        if (String.IsNullOrEmpty(vpcBase64))
-                            vpcBase64 = RequestSummaryHelper.GetStringIgnoreCase(jo, "vpcResponse");
+                        if (String.IsNullOrEmpty(fpBase64))
+                            fpBase64 = RequestSummaryHelper.GetStringIgnoreCase(jo, "fp");
+                        if (String.IsNullOrEmpty(vpcText))
+                            vpcText = RequestSummaryHelper.GetStringIgnoreCase(jo, "vpcResponse");
                     }
                 }
+                VerifyRequiredCafdsPresent(request, ncdFiles);
                 return new SecureCodingReplyPayload {
                     IsPrecomputedZip = true,
                     NcdFiles = ncdFiles,
                     FpBase64 = fpBase64,
-                    VpcResponseBase64 = vpcBase64,
-                    Vin17 = String.IsNullOrEmpty(request.Vin) ? string.Empty : request.Vin.ToUpperInvariant()
+                    VpcResponse = vpcText,
+                    Vin17 = request == null || String.IsNullOrEmpty(request.Vin) ? string.Empty : request.Vin.ToUpperInvariant()
                 };
             }
 
@@ -368,6 +401,71 @@ namespace Bridge.IstaManualAuth
                 return ParseSecureCoding(request, jsonText);
 
             throw new InvalidOperationException(Strings.Get("ErrZipNoNcd"));
+        }
+
+        private static void ValidateVpcText(string vpc)
+        {
+            if (vpc.Length > 4096)
+                throw new InvalidOperationException(Strings.Get("ErrReplyFormat"));
+            for (int i = 0; i < vpc.Length; i++) {
+                if (vpc[i] < 0x20)
+                    throw new InvalidOperationException(Strings.Get("ErrReplyFormat"));
+            }
+        }
+
+        private static void VerifyRequiredCafdsPresent(AuthRequest request, Dictionary<string, byte[]> ncdFiles)
+        {
+            if (request == null || String.IsNullOrWhiteSpace(request.Payload)) return;
+            List<string> requiredCafds = ExtractRequestedCafds(request.Payload);
+            if (requiredCafds.Count == 0) return;
+
+            for (int i = 0; i < requiredCafds.Count; i++) {
+                string reqCafd = requiredCafds[i];
+                bool matched = false;
+                foreach (string fileName in ncdFiles.Keys) {
+                    if (fileName.IndexOf(reqCafd, StringComparison.OrdinalIgnoreCase) >= 0) {
+                        matched = true;
+                        break;
+                    }
+                    string reqShort = reqCafd.StartsWith("cafd_", StringComparison.OrdinalIgnoreCase) ? reqCafd.Substring(5) : reqCafd;
+                    if (!String.IsNullOrEmpty(reqShort) && fileName.IndexOf(reqShort, StringComparison.OrdinalIgnoreCase) >= 0) {
+                        matched = true;
+                        break;
+                    }
+                }
+                if (!matched)
+                    throw new InvalidOperationException(Strings.Get("ErrMissingTargets"));
+            }
+        }
+
+        private static List<string> ExtractRequestedCafds(string payload)
+        {
+            List<string> list = new List<string>();
+            try {
+                JsonObject obj = StrictJson.ParseObject(payload);
+                JsonObject calc = RequestSummaryHelper.GetValueIgnoreCase(obj, "calcEcuData") as JsonObject;
+                JsonArray ecuData = calc != null ? RequestSummaryHelper.GetValueIgnoreCase(calc, "ecuData") as JsonArray : null;
+                if (ecuData == null) ecuData = RequestSummaryHelper.GetValueIgnoreCase(obj, "ecuData") as JsonArray;
+                if (ecuData == null) return list;
+                for (int i = 0; i < ecuData.Count; i++) {
+                    JsonObject ecu = ecuData[i] as JsonObject;
+                    if (ecu == null) continue;
+                    JsonNode cafdNode = RequestSummaryHelper.GetValueIgnoreCase(ecu, "CAFD-SGBM-ID");
+                    if (cafdNode == null) cafdNode = RequestSummaryHelper.GetValueIgnoreCase(ecu, "cafd");
+                    if (cafdNode is JsonArray) {
+                        JsonArray ca = (JsonArray)cafdNode;
+                        for (int j = 0; j < ca.Count; j++) {
+                            string s = ca[j] != null ? ca[j].AsString() : null;
+                            if (!String.IsNullOrWhiteSpace(s)) list.Add(s.Trim());
+                        }
+                    } else if (cafdNode != null) {
+                        string s = cafdNode.AsString();
+                        if (!String.IsNullOrWhiteSpace(s)) list.Add(s.Trim());
+                    }
+                }
+            }
+            catch (Exception) { }
+            return list;
         }
 
         internal static string ParseEcuValidation(AuthRequest request, string text)
@@ -380,13 +478,33 @@ namespace Bridge.IstaManualAuth
             if (trimmed.Length <= 2 || trimmed.Substring(1, trimmed.Length - 2).Trim().Length == 0)
                 throw new InvalidOperationException(Strings.Get("ErrReplyIncomplete"));
 
+            if (!HasRecognizedEcuValidationKeys(obj))
+                throw new InvalidOperationException(Strings.Get("ErrReplyFormat"));
+
             string vin = FindVinRecursive(obj);
-            if (!String.IsNullOrEmpty(vin) && !String.IsNullOrEmpty(request.Vin)
+            if (!String.IsNullOrEmpty(vin) && request != null && !String.IsNullOrEmpty(request.Vin)
                 && !String.Equals(vin, request.Vin, StringComparison.OrdinalIgnoreCase))
                 throw new InvalidOperationException(Strings.Get("ErrVehicleMismatch"));
 
             ValidateEcuValidationStatus(obj);
             return text;
+        }
+
+        private static bool HasRecognizedEcuValidationKeys(JsonObject obj)
+        {
+            string[] recognized = {
+                "bindings", "certificates", "ecuCertificates", "certificateBindings",
+                "ecuBindings", "certList", "validationResults", "ecuValidation",
+                "ecuValidationResponse", "keypacks"
+            };
+            for (int i = 0; i < recognized.Length; i++) {
+                if (RequestSummaryHelper.GetValueIgnoreCase(obj, recognized[i]) != null)
+                    return true;
+            }
+            bool hasStatus = RequestSummaryHelper.GetValueIgnoreCase(obj, "status") != null ||
+                             RequestSummaryHelper.GetValueIgnoreCase(obj, "errorCode") != null ||
+                             RequestSummaryHelper.GetValueIgnoreCase(obj, "errorMessage") != null;
+            return hasStatus && !String.IsNullOrEmpty(FindVinRecursive(obj));
         }
 
         internal static FscImportReplyItem[] ParseFscImport(AuthRequest request, string text)
@@ -395,7 +513,8 @@ namespace Bridge.IstaManualAuth
                 throw new InvalidOperationException(Strings.Get("ErrReplyEmpty"));
 
             string expectedVin = request != null ? request.Vin : null;
-            HashSet<string> neededIds = ExtractNeededFscIds(request);
+            HashSet<string> requireCertIds;
+            HashSet<string> neededIds = ExtractNeededFscIds(request, out requireCertIds);
             List<KeyValuePair<string, byte[]>> files = new List<KeyValuePair<string, byte[]>>();
 
             string trimmed = text.TrimStart();
@@ -457,7 +576,7 @@ namespace Bridge.IstaManualAuth
             if (candidates.Count == 0)
                 throw new InvalidOperationException(Strings.Get("ErrFscInvalid"));
 
-            List<FscImportReplyItem> matched = FilterMatchingFscItems(candidates, expectedVin, neededIds);
+            List<FscImportReplyItem> matched = FilterMatchingFscItems(candidates, expectedVin, neededIds, requireCertIds);
             if (matched.Count == 0)
                 throw new InvalidOperationException(Strings.Get("ErrFscMismatch"));
             return matched.ToArray();
@@ -831,7 +950,8 @@ namespace Bridge.IstaManualAuth
             string s = raw.Trim();
             if (s.StartsWith("0x", StringComparison.OrdinalIgnoreCase)) s = s.Substring(2);
             int value;
-            if (!int.TryParse(s, NumberStyles.HexNumber, CultureInfo.InvariantCulture, out value)) return "00";
+            if (!int.TryParse(s, NumberStyles.HexNumber, CultureInfo.InvariantCulture, out value) || value < 0 || value > 0xFFFF)
+                throw new InvalidOperationException(Strings.Get("ErrFscInvalid"));
             return value.ToString("X2", CultureInfo.InvariantCulture);
         }
 
@@ -846,9 +966,10 @@ namespace Bridge.IstaManualAuth
             return false;
         }
 
-        private static HashSet<string> ExtractNeededFscIds(AuthRequest request)
+        private static HashSet<string> ExtractNeededFscIds(AuthRequest request, out HashSet<string> requireCertIds)
         {
             HashSet<string> needed = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            requireCertIds = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             if (request == null || String.IsNullOrWhiteSpace(request.Payload)) return needed;
             try {
                 JsonObject obj = StrictJson.ParseObject(request.Payload);
@@ -859,15 +980,20 @@ namespace Bridge.IstaManualAuth
                     if (item == null) continue;
                     string appNo = RequestSummaryHelper.GetStringIgnoreCase(item, "appNo");
                     string upg = RequestSummaryHelper.GetStringIgnoreCase(item, "upgradeIndex");
-                    if (!String.IsNullOrEmpty(appNo))
-                        needed.Add((appNo + (upg ?? "0000")).ToUpperInvariant());
+                    if (!String.IsNullOrEmpty(appNo)) {
+                        string key = (appNo + (upg ?? "0000")).ToUpperInvariant();
+                        needed.Add(key);
+                        JsonNode reqCert = RequestSummaryHelper.GetValueIgnoreCase(item, "requireCert");
+                        if (reqCert != null && reqCert.AsBoolean() == true)
+                            requireCertIds.Add(key);
+                    }
                 }
             }
             catch (Exception) { }
             return needed;
         }
 
-        private static List<FscImportReplyItem> FilterMatchingFscItems(List<FscImportReplyItem> candidates, string expectedVin, HashSet<string> neededIds)
+        private static List<FscImportReplyItem> FilterMatchingFscItems(List<FscImportReplyItem> candidates, string expectedVin, HashSet<string> neededIds, HashSet<string> requireCertIds)
         {
             List<FscImportReplyItem> result = new List<FscImportReplyItem>();
             HashSet<string> seenIds = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -879,6 +1005,8 @@ namespace Bridge.IstaManualAuth
                 }
                 string key = item.ApplicationNoHex + item.UpgradeIndexHex;
                 if (neededIds.Count > 0 && !neededIds.Contains(key)) continue;
+                if (requireCertIds != null && requireCertIds.Contains(key) && (item.CertBytes == null || item.CertBytes.Length == 0))
+                    throw new InvalidOperationException(Strings.Get("ErrFscInvalid"));
                 if (seenIds.Add(key)) result.Add(item);
             }
             return result;

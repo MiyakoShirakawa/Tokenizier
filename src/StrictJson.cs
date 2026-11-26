@@ -488,7 +488,7 @@ namespace Bridge.IstaManualAuth
                         case 'u':
                             if (index + 4 > s.Length) throw new JsonFormatException("Incomplete unicode escape.");
                             int code;
-                            if (!Int32.TryParse(s.Substring(index, 4), NumberStyles.HexNumber, CultureInfo.InvariantCulture, out code))
+                            if (!Int32.TryParse(s.Substring(index, 4), NumberStyles.AllowHexSpecifier, CultureInfo.InvariantCulture, out code))
                                 throw new JsonFormatException("Invalid unicode escape.");
                             index += 4;
                             sb.Append((char)code);

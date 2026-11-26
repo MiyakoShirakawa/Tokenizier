@@ -1061,6 +1061,8 @@ internal static class PatchTool
             throw new InvalidDataException("Cannot identify handler/VIN locals in RegisterCallbackAndPassCertificatesToPsdz.");
 
         int ossBranchIdx = Array.IndexOf(o, oss) + 1;
+        if (ossBranchIdx <= 0 || ossBranchIdx >= o.Length || o[ossBranchIdx].OpCode.FlowControl != FlowControl.Cond_Branch)
+            throw new InvalidDataException("Unexpected OSS check branch in RegisterCallbackAndPassCertificatesToPsdz.");
         int removeStart = ossBranchIdx + 1;
         int removeEnd = Array.IndexOf(o, send.Next) + 1;
         Instruction consume = o[removeEnd];
@@ -1228,12 +1230,50 @@ internal static class PatchTool
     }
 
     private static List<Delta> PatchEcuValidation(ModuleDefinition module, TypeDefinition helper,
-        MethodDefinition checkServer, MethodDefinition retrieve)
+        MethodDefinition checkServer, MethodDefinition retrieve, MethodDefinition executeIpb)
     {
         List<Delta> deltas = new List<Delta>();
         deltas.Add(PatchCheckEcuValidationServer(module, checkServer));
         deltas.Add(PatchRetrieveEcuValidationCertificates(module, helper, retrieve));
+        if (executeIpb != null) deltas.Add(PatchExecuteIpbEcuValidation(module, helper, executeIpb));
         return deltas;
+    }
+
+    private static Delta PatchExecuteIpbEcuValidation(ModuleDefinition module, TypeDefinition helper, MethodDefinition m)
+    {
+        ExpandBranches(m);
+        Delta delta = new Delta(m);
+        Instruction[] o = delta.Original;
+        int callIdx = -1;
+        for (int i = 0; i < o.Length; i++) {
+            if (Calls(o[i], "ExecuteEcuValidationViaBusinessServiceProgrammes")) {
+                if (callIdx >= 0) throw new InvalidOperationException("Multiple ExecuteEcuValidationViaBusinessServiceProgrammes calls.");
+                callIdx = i;
+            }
+        }
+        if (callIdx < 2 || callIdx + 1 >= o.Length ||
+            o[callIdx - 2].OpCode != OpCodes.Ldarg_0 ||
+            o[callIdx + 1].OpCode != OpCodes.Br)
+            throw new InvalidOperationException("Unexpected ExecuteIPBEcuValidation fallback layout.");
+        VariableDefinition sessLocal = GetLoadedLocal(m, o[callIdx - 1]);
+        if (sessLocal == null || !sessLocal.VariableType.Name.EndsWith("ProgrammingSession", StringComparison.Ordinal))
+            throw new InvalidOperationException("Unexpected session local in ExecuteIPBEcuValidation.");
+
+        Instruction origCallStart = o[callIdx - 2];
+        Instruction storeTarget = (Instruction)o[callIdx + 1].Operand;
+        MethodReference hook = Hook(module, helper, "ConsumeEcuValidationAborted");
+        ILProcessor il = m.Body.GetILProcessor();
+        Instruction firstNew = il.Create(OpCodes.Ldloc, sessLocal);
+        InsertBefore(m, origCallStart, new[] {
+            firstNew,
+            il.Create(OpCodes.Call, hook),
+            il.Create(OpCodes.Brfalse, origCallStart),
+            il.Create(OpCodes.Ldc_I4_0),
+            il.Create(OpCodes.Br, storeTarget)
+        });
+        RedirectBranches(delta, origCallStart, firstNew);
+        FinalizeDelta(delta);
+        return delta;
     }
 
     private static Delta PatchCheckEcuValidationServer(ModuleDefinition module, MethodDefinition m)
@@ -1664,7 +1704,13 @@ internal static class PatchTool
                         if (!modules.TryGetValue("RheingoldProgramming.dll", out prog)) return "NotPresent";
                         TypeDefinition mgr = FindType(prog, "BMW.Rheingold.Programming.Controller.SecureECUMode.SecureECUModeManualManager");
                         TypeDefinition resMgr = FindType(prog, "BMW.Rheingold.Programming.Controller.SecureECUMode.SecureECUModeManager");
-                        if (mgr == null || resMgr == null) return "NotPresent";
+                        if (mgr == null && resMgr == null) return "NotPresent";
+                        if (mgr == null || resMgr == null) {
+                            bool hasMgr = mgr != null && mgr.Methods.Any(m => m.HasBody && (m.Name == "SaveRequestToFile" || m.Name == "StartFullManualProcedure" || m.Name == "ImportTokenResponseJson"));
+                            bool hasRes = resMgr != null && resMgr.Methods.Any(m => m.Name == "ImportTokenResponse" && m.Parameters.Count == 0 && m.HasBody);
+                            if (!hasMgr && !hasRes) return "NotPresent";
+                            throw new InvalidDataException("Incomplete SecureTokenManual types.");
+                        }
                         MethodDefinition[] saves = mgr.Methods.Where(m => m.Name == "SaveRequestToFile" && m.HasBody &&
                             m.Body.Instructions.Any(i => Calls(i, "ShowWindow")) &&
                             m.Body.Instructions.Any(i => Calls(i, "Copy") && ((MethodReference)i.Operand).DeclaringType.FullName == "System.IO.File")).ToArray();
@@ -1689,7 +1735,13 @@ internal static class PatchTool
                         if (!modules.TryGetValue("RheingoldProgramming.dll", out prog)) return "NotPresent";
                         TypeDefinition sfa = FindType(prog, "BMW.Rheingold.Programming.Common.SfaService");
                         TypeDefinition plan = FindType(prog, "BMW.Rheingold.Programming.ProgrammingEngine.States.RetrieveTargetSFADataState");
-                        if (sfa == null || plan == null) return "NotPresent";
+                        if (sfa == null && plan == null) return "NotPresent";
+                        if (sfa == null || plan == null) {
+                            bool hasSfa = sfa != null && sfa.Methods.Any(m => m.Name == "TryRetrieveSecureTokensFromServer" && m.HasBody);
+                            bool hasPlan = plan != null && plan.Methods.Any(m => m.Name == "Handle" && m.Parameters.Count == 1 && m.HasBody);
+                            if (!hasSfa && !hasPlan) return "NotPresent";
+                            throw new InvalidDataException("Incomplete SfaPackage types.");
+                        }
                         MethodDefinition retrieve = sfa.Methods.FirstOrDefault(m => m.Name == "TryRetrieveSecureTokensFromServer" && m.HasBody);
                         MethodDefinition handle = plan.Methods.FirstOrDefault(m => m.Name == "Handle" && m.Parameters.Count == 1 && m.HasBody);
                         if (retrieve == null && handle == null) return "NotPresent";
@@ -1727,11 +1779,18 @@ internal static class PatchTool
 
                     ApplyCapability(report, "Sec4DiagDiagnostic", modules, moduleDeltas, delegate(List<string> methods) {
                         ModuleDefinition vc, sc;
-                        if (!modules.TryGetValue("RheingoldVehicleCommunication.dll", out vc) ||
-                            !modules.TryGetValue("RheingoldSessionController.dll", out sc)) return "NotPresent";
-                        TypeDefinition ecu = FindType(vc, "BMW.Rheingold.VehicleCommunication.ECUKom");
-                        TypeDefinition logic = FindType(sc, "BMW.Rheingold.RheingoldSessionController.Logic");
-                        if (ecu == null || logic == null) return "NotPresent";
+                        modules.TryGetValue("RheingoldVehicleCommunication.dll", out vc);
+                        modules.TryGetValue("RheingoldSessionController.dll", out sc);
+                        TypeDefinition ecu = vc != null ? FindType(vc, "BMW.Rheingold.VehicleCommunication.ECUKom") : null;
+                        TypeDefinition logic = sc != null ? FindType(sc, "BMW.Rheingold.RheingoldSessionController.Logic") : null;
+                        if (ecu == null && logic == null) return "NotPresent";
+                        if (ecu == null || logic == null) {
+                            bool hasEcuSec4 = ecu != null && ecu.Methods.Any(m => m.HasBody && (m.Name == "RequestCaAndSubCACertificates" || m.Name == "RequestCertificate" || m.Name == "HandleS29Authentication"));
+                            bool hasLogicSec4 = logic != null && logic.Methods.Any(m => m.Name == "HandleVCI" && m.Parameters.Count == 3 && m.HasBody &&
+                                m.Body.Instructions.Any(i => Calls(i, "InitVCI") || Calls(i, "CheckAuthentificationState")));
+                            if (!hasEcuSec4 && !hasLogicSec4) return "NotPresent";
+                            throw new InvalidDataException("Incomplete Sec4DiagDiagnostic types.");
+                        }
                         MethodDefinition ca = ecu.Methods.FirstOrDefault(m => m.Name == "RequestCaAndSubCACertificates" && m.HasBody);
                         MethodDefinition s29 = ecu.Methods.FirstOrDefault(m => m.Name == "RequestCertificate" && m.HasBody);
                         MethodDefinition handleS29 = ecu.Methods.FirstOrDefault(m => m.Name == "HandleS29Authentication" && m.HasBody);
@@ -1762,7 +1821,12 @@ internal static class PatchTool
                         TypeDefinition conn = FindType(prog, "BMW.Rheingold.Programming.ConnectionManager");
                         if (conn == null) return "NotPresent";
                         MethodDefinition reg = conn.Methods.FirstOrDefault(m => m.Name == "RegisterCallbackAndPassCertificatesToPsdz" && m.HasBody);
-                        if (reg == null || !reg.Body.Instructions.Any(i => Calls(i, "BuildRequestModelForPSdZInAos"))) return "NotPresent";
+                        if (reg == null) return "NotPresent";
+                        if (!reg.Body.Instructions.Any(i => Calls(i, "BuildRequestModelForPSdZInAos"))) {
+                            if (reg.Body.Instructions.Any(i => Calls(i, "SendDataToBackend")))
+                                throw new InvalidDataException("Missing BuildRequestModelForPSdZInAos anchor while SendDataToBackend is present.");
+                            return "NotPresent";
+                        }
                         Delta d = PatchPsdzAosSec4Diag(prog, helper, reg);
                         moduleDeltas["RheingoldProgramming.dll"].Add(d);
                         methods.Add("RheingoldProgramming.dll::" + d.Method.FullName);
@@ -1797,7 +1861,10 @@ internal static class PatchTool
                         if (checkServer == null && retrieve == null) return "NotPresent";
                         if (checkServer == null || retrieve == null)
                             throw new InvalidOperationException("ECUValidationService methods incomplete.");
-                        List<Delta> deltas = PatchEcuValidation(prog, helper, checkServer, retrieve);
+                        TypeDefinition progSvc = FindType(prog, "BMW.Rheingold.Programming.ProgrammingService");
+                        MethodDefinition ipb = progSvc == null ? null : progSvc.Methods.FirstOrDefault(m => m.Name == "ExecuteIPBEcuValidation" && m.HasBody &&
+                            m.Body.Instructions.Any(i => Calls(i, "ExecuteEcuValidationViaBusinessServiceProgrammes")));
+                        List<Delta> deltas = PatchEcuValidation(prog, helper, checkServer, retrieve, ipb);
                         moduleDeltas["RheingoldProgramming.dll"].AddRange(deltas);
                         foreach (Delta d in deltas) methods.Add("RheingoldProgramming.dll::" + d.Method.FullName);
                         return "Applied";

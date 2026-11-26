@@ -138,17 +138,17 @@ internal static class MultiVersionPatchTests
         stageDir = stage;
         rootDir = root;
 
-        // V1: Baseline 4.60.30.33676 -> 9/9 Applied, 30 methods
+        // V1: Baseline 4.60.30.33676 -> 9/9 Applied, 31 methods
         {
             string v1 = PrepareFixture("mv-v1", true);
             string bin = Path.Combine(v1, "bin"), outDir = Path.Combine(v1, "out"), rep = Path.Combine(v1, "report.json");
             Check(RunNativePatchTool(bin, outDir, rep) == 0, "V1 baseline NativePatchTool succeeds");
             var r = new JavaScriptSerializer().Deserialize<VariantReport>(File.ReadAllText(rep));
-            Check(r.ok && r.modules.All(m => m.status == "Applied") && r.modifiedMethods.Length == 30, "V1 baseline applies all 9 modules (30 methods)");
-            VerifyClrJit(outDir, bin, rep, 30, "V1 baseline");
+            Check(r.ok && r.modules.All(m => m.status == "Applied") && r.modifiedMethods.Length == 31, "V1 baseline applies all 9 modules (31 methods)");
+            VerifyClrJit(outDir, bin, rep, 31, "V1 baseline");
         }
 
-        // V2: Future 4.6x+ (extra Nop + locals inside methods, bumped version on CoreFramework & ISTAGUI) -> 9/9 Applied, 30 methods
+        // V2: Future 4.6x+ (extra Nop + locals inside methods, bumped version on CoreFramework & ISTAGUI) -> 9/9 Applied, 31 methods
         {
             string v2 = PrepareFixture("mv-v2", true);
             string bin = Path.Combine(v2, "bin"), outDir = Path.Combine(v2, "out"), rep = Path.Combine(v2, "report.json");
@@ -182,8 +182,8 @@ internal static class MultiVersionPatchTests
             });
             Check(RunNativePatchTool(bin, outDir, rep) == 0, "V2 future 4.6x+ with shifted IL and bumped CoreFramework succeeds");
             var repObj = new JavaScriptSerializer().Deserialize<VariantReport>(File.ReadAllText(rep));
-            Check(repObj.ok && repObj.modules.All(m => m.status == "Applied") && repObj.modifiedMethods.Length == 30, "V2 future adapts all 9 modules (30 methods)");
-            VerifyClrJit(outDir, bin, rep, 30, "V2 future");
+            Check(repObj.ok && repObj.modules.All(m => m.status == "Applied") && repObj.modifiedMethods.Length == 31, "V2 future adapts all 9 modules (31 methods)");
+            VerifyClrJit(outDir, bin, rep, 31, "V2 future");
         }
 
         // V3: Simulated 4.5x (no ProgrammingProtection, no AOS PSdZ Sec4Diag, no WebView2 DLLs) -> 4 Applied, 2 NotPresent, 17 methods
@@ -208,8 +208,8 @@ internal static class MultiVersionPatchTests
                 ModStatus(r, "SecureTokenAuto") == "Applied" && ModStatus(r, "SecureTokenManual") == "Applied" &&
                 ModStatus(r, "SfaPackage") == "Applied" && ModStatus(r, "Sec4DiagDiagnostic") == "Applied" &&
                 ModStatus(r, "SecureCoding") == "Applied" && ModStatus(r, "EcuValidation") == "Applied" && ModStatus(r, "FscImport") == "Applied" &&
-                r.modifiedMethods.Length == 26, "V3 simulated 4.5x marks Protection/AOS NotPresent and patches 26 methods");
-            VerifyClrJit(outDir, bin, rep, 26, "V3 4.5x");
+                r.modifiedMethods.Length == 27, "V3 simulated 4.5x marks Protection/AOS NotPresent and patches 27 methods");
+            VerifyClrJit(outDir, bin, rep, 27, "V3 4.5x");
         }
 
         // V4: Simulated 4.4x (no Sec4Diag, no Protection, no AOS, no IsSecureFeatureActivationServerOnline, no BouncyCastle/WebView2) -> 3 Applied, 10 methods, only RheingoldProgramming.dll patched
@@ -242,9 +242,9 @@ internal static class MultiVersionPatchTests
                 ModStatus(r, "Sec4DiagPsdzAos") == "NotPresent" &&
                 ModStatus(r, "SecureTokenAuto") == "Applied" && ModStatus(r, "SecureTokenManual") == "Applied" && ModStatus(r, "SfaPackage") == "Applied" &&
                 ModStatus(r, "SecureCoding") == "Applied" && ModStatus(r, "EcuValidation") == "Applied" && ModStatus(r, "FscImport") == "Applied" &&
-                r.modifiedMethods.Length == 19 && r.patchedAssemblies.Length == 1 && r.patchedAssemblies[0] == "RheingoldProgramming.dll",
-                "V4 simulated 4.4x patches only RheingoldProgramming.dll (19 methods) with optional online check skipped");
-            VerifyClrJit(outDir, bin, rep, 19, "V4 4.4x");
+                r.modifiedMethods.Length == 20 && r.patchedAssemblies.Length == 1 && r.patchedAssemblies[0] == "RheingoldProgramming.dll",
+                "V4 simulated 4.4x patches only RheingoldProgramming.dll (20 methods) with optional online check skipped");
+            VerifyClrJit(outDir, bin, rep, 20, "V4 4.4x");
         }
 
         // V5: Negative fail-closed - ECUKom.RequestCertificate missing SendDataToBackend -> Sec4DiagDiagnostic Unsupported, exit != 0, 0 files written
@@ -280,6 +280,23 @@ internal static class MultiVersionPatchTests
                 (r.patchedAssemblies == null || r.patchedAssemblies.Length == 0) &&
                 (!Directory.Exists(outDir) || Directory.GetFiles(outDir, "Rheingold*.dll").Length == 0),
                 "V6 reports SecureTokenAuto=Unsupported and writes zero patched native DLLs");
+        }
+
+        // V6b: Negative fail-closed - RegisterCallbackAndPassCertificatesToPsdz keeps SendDataToBackend but loses BuildRequestModelForPSdZInAos -> Sec4DiagPsdzAos Unsupported
+        {
+            string v6b = PrepareFixture("mv-v6b", true);
+            string bin = Path.Combine(v6b, "bin"), outDir = Path.Combine(v6b, "out"), rep = Path.Combine(v6b, "report.json");
+            RewriteModule(Path.Combine(bin, "RheingoldProgramming.dll"), mod => {
+                var reg = mod.Types.Single(t => t.FullName == "BMW.Rheingold.Programming.ConnectionManager")
+                    .Methods.Single(m => m.Name == "RegisterCallbackAndPassCertificatesToPsdz");
+                var build = reg.Body.Instructions.Single(i => i.Operand is MethodReference && ((MethodReference)i.Operand).Name == "BuildRequestModelForPSdZInAos");
+                ((MethodReference)build.Operand).Name = "MovedBuildRequestModel";
+            });
+            Check(RunNativePatchTool(bin, outDir, rep) != 0, "V6b Sec4DiagPsdzAos missing BuildRequestModel while SendDataToBackend remains fails closed");
+            var r = new JavaScriptSerializer().Deserialize<VariantReport>(File.ReadAllText(rep));
+            Check(!r.ok && ModStatus(r, "Sec4DiagPsdzAos") == "Unsupported" &&
+                (r.patchedAssemblies == null || r.patchedAssemblies.Length == 0),
+                "V6b reports Sec4DiagPsdzAos=Unsupported and writes zero files");
         }
 
         // V7: Simulated version without SecureCoding / EcuValidation / FscImport -> 3 NotPresent, 21 Applied
@@ -348,6 +365,22 @@ internal static class MultiVersionPatchTests
             var r = new JavaScriptSerializer().Deserialize<VariantReport>(File.ReadAllText(rep));
             Check(!r.ok && ModStatus(r, "FscImport") == "Unsupported" && (!Directory.Exists(outDir) || Directory.GetFiles(outDir, "Rheingold*.dll").Length == 0),
                 "V10 reports FscImport=Unsupported and writes zero files");
+        }
+
+        // V9b: Negative fail-closed - ExecuteIPBEcuValidation corrupted fallback layout while calling ExecuteEcuValidationViaBusinessServiceProgrammes -> Unsupported
+        {
+            string v9b = PrepareFixture("mv-v9b", true);
+            string bin = Path.Combine(v9b, "bin"), outDir = Path.Combine(v9b, "out"), rep = Path.Combine(v9b, "report.json");
+            RewriteModule(Path.Combine(bin, "RheingoldProgramming.dll"), mod => {
+                var ipb = mod.Types.Single(t => t.FullName == "BMW.Rheingold.Programming.ProgrammingService")
+                    .Methods.Single(m => m.Name == "ExecuteIPBEcuValidation");
+                var call = ipb.Body.Instructions.Single(i => i.Operand is MethodReference && ((MethodReference)i.Operand).Name == "ExecuteEcuValidationViaBusinessServiceProgrammes");
+                ipb.Body.GetILProcessor().InsertAfter(call, Mono.Cecil.Cil.Instruction.Create(Mono.Cecil.Cil.OpCodes.Nop));
+            });
+            Check(RunNativePatchTool(bin, outDir, rep) != 0, "V9b corrupted ExecuteIPBEcuValidation fails closed");
+            var r = new JavaScriptSerializer().Deserialize<VariantReport>(File.ReadAllText(rep));
+            Check(!r.ok && ModStatus(r, "EcuValidation") == "Unsupported" && (!Directory.Exists(outDir) || Directory.GetFiles(outDir, "Rheingold*.dll").Length == 0),
+                "V9b reports EcuValidation=Unsupported and writes zero files");
         }
 
         Console.WriteLine("Passed " + count + " multi-version compatibility checks.");

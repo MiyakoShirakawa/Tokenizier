@@ -325,17 +325,30 @@ internal static class AdapterTests
         deny(delegate { ReplyAdapter.ParseSecureCoding(scReq, scGoodJson.Replace("\"0200\"", "\"0300\"")); }, "SecureCoding rejects non-0200 status");
         deny(delegate { ReplyAdapter.ParseSecureCoding(scReq, "{\"vin17\":\"" + Vin + "\",\"vin17\":\"" + Vin + "\",\"status\":{\"code\":\"0200\"},\"signedNcd\":[{\"btld\":\"b\",\"cafd\":\"c\",\"ncd\":\"" + sampleNcdB64 + "\"}]}"); }, "SecureCoding rejects duplicate JSON keys");
         deny(delegate { ReplyAdapter.ParseSecureCoding(scReq, "{\"vin17\":\"" + Vin + "\",\"status\":{\"code\":\"0200\"},\"signedNcd\":[]}"); }, "SecureCoding rejects empty signedNcd array");
+        deny(delegate { ReplyAdapter.ParseSecureCoding(scReq, scGoodJson.Replace("\"btld_00001234\"", "\"..\\\\..\\\\evil\"")); }, "SecureCoding Form A rejects path traversal in BTLD");
+        verify(scFormA.ResponseJsonText.Contains("\"BTLD-SGBM-NO\":\"btld_00001234\"") && scFormA.ResponseJsonText.Contains("\"CAFD-SGBM-ID\":\"cafd_0000aaaa\""),
+            "SecureCoding Form A normalizes btld/cafd aliases into canonical DataMember keys");
+        SecureCodingReplyPayload scHexVpc = ReplyAdapter.ParseSecureCoding(scReq, scUpperDataMemberJson.Replace("\"signedNcd\"", "\"vpcResponse\":\"01A2B3C4\",\"signedNcd\""));
+        verify(scHexVpc.ResponseJsonText.Contains("\"vpcResponse\":\"01A2B3C4\""), "SecureCoding Form A accepts non-Base64 hex vpcResponse verbatim");
 
         string scZipPath = Path.Combine(root, "sc_offline.zip");
         WriteZipFile(scZipPath, new System.Collections.Generic.Dictionary<string, byte[]> {
             { "ncd/" + Vin + "/cafd_0000aaaa_001_001_001.ncd", new byte[] { 0x10, 0x20, 0x30 } },
-            { "fp_backend.xml", Encoding.UTF8.GetBytes("<fp><ok/></fp>") }
+            { "ncd/" + Vin + "/cafd_0000bbbb_001_001_001.ncd", new byte[] { 0x40, 0x50, 0x60 } },
+            { "fp_backend.xml", Encoding.UTF8.GetBytes("<fp><ok/></fp>") },
+            { "vpc_crc.txt", Encoding.UTF8.GetBytes("01A2B3C4") }
         });
         string[] scZipPayloads = ReplyFileLoader.LoadCandidatesForKind(new[] { scZipPath }, "SecureCoding");
         verify(scZipPayloads.Length == 1 && scZipPayloads[0].Contains("\"__bridgeBundle\":\"ncdzip\""), "ReplyFileLoader packs Form B .ncd .zip cleanly");
         SecureCodingReplyPayload scFormB = ReplyAdapter.ParseSecureCoding(scReq, scZipPayloads[0]);
-        verify(scFormB.IsPrecomputedZip && scFormB.NcdFiles.ContainsKey("cafd_0000aaaa_001_001_001.ncd") && !string.IsNullOrEmpty(scFormB.FpBase64),
-            "SecureCoding Form B parses precomputed .ncd .zip + fp.xml");
+        verify(scFormB.IsPrecomputedZip && scFormB.NcdFiles.ContainsKey("cafd_0000aaaa_001_001_001.ncd") && !string.IsNullOrEmpty(scFormB.FpBase64) && scFormB.VpcResponse == "01A2B3C4",
+            "SecureCoding Form B parses precomputed .ncd .zip + fp.xml + verbatim vpcResponse");
+
+        string scMissingCafdZip = Path.Combine(root, "sc_missing_cafd.zip");
+        WriteZipFile(scMissingCafdZip, new System.Collections.Generic.Dictionary<string, byte[]> {
+            { "ncd/" + Vin + "/cafd_00009999_001_001_001.ncd", new byte[] { 0x01, 0x02 } }
+        });
+        deny(delegate { ReplyAdapter.ParseSecureCodingZip(scReq, File.ReadAllBytes(scMissingCafdZip)); }, "SecureCoding Form B rejects ZIP missing requested calcEcuData CAFD");
 
         string scTraversalZip = Path.Combine(root, "sc_slip.zip");
         WriteZipFile(scTraversalZip, new System.Collections.Generic.Dictionary<string, byte[]> {
@@ -373,6 +386,13 @@ internal static class AdapterTests
         deny(delegate { ReplyAdapter.ParseEcuValidation(evReq, "{\"vin17\":\"" + Vin + "\",\"vin17\":\"" + Vin + "\",\"bindings\":[]}"); }, "EcuValidation rejects duplicate JSON keys");
         deny(delegate { ReplyAdapter.ParseEcuValidation(evReq, "{\"ecuValidationResponse\":{\"vin17\":\"WBA00000000000001\"},\"status\":\"OK\"}"); }, "EcuValidation rejects nested VIN mismatch");
         deny(delegate { ReplyAdapter.ParseEcuValidation(evReq, "{\"vin17\":\"" + Vin + "\",\"status\":{\"code\":\"500\"}}"); }, "EcuValidation rejects failure status");
+        deny(delegate { ReplyAdapter.ParseEcuValidation(evReq, "{\"foo\":\"bar\"}"); }, "EcuValidation rejects unrelated JSON object");
+
+        // 13 MB Base64 bundle CaptureStore budget check
+        string largeBundle = "{\"__bridgeBundle\":\"ncdzip\",\"name\":\"big.zip\",\"b64\":\"" + new string('A', 17500000) + "\"}";
+        CaptureStore largeStore = new CaptureStore(Path.Combine(root, "large-sessions"));
+        string largeSessionDir = largeStore.Save(evReq, largeBundle);
+        verify(largeStore.ReadReply(evReq, largeSessionDir).Length == largeBundle.Length, "CaptureStore.Save accepts >16MB Base64 __bridgeBundle wrapper");
 
         // 3. FscActivate: XML, XXE blocked, .fsc + .der pairing, .zip, missing cert, wrong VIN/AppNo
         System.Security.Cryptography.RSACryptoServiceProvider rsa;
@@ -424,6 +444,11 @@ internal static class AdapterTests
             });
             string badSigBundle = ReplyFileLoader.LoadCandidatesForKind(new[] { badSigZip }, "FscActivate")[0];
             deny(delegate { ReplyAdapter.ParseFscImport(fscReq, badSigBundle); }, "FscActivate rejects invalid RSA signature");
+
+            string salapaReqPayload = "{\"vin\":\"" + Vin + "\",\"needed\":[{\"appNo\":\"009C\",\"upgradeIndex\":\"0001\",\"requireCert\":true}]}";
+            AuthRequest salapaReq = AuthRequest.Create("FscActivate", salapaReqPayload, Encoding.UTF8.GetBytes(salapaReqPayload), Vin, "FscRequest.json");
+            string xmlNoCert = "<fscProvided><vinShort>" + Vin.Substring(Vin.Length - 7) + "</vinShort><fscItem><swID><applicationNo>009C</applicationNo><upgradeIndex>0001</upgradeIndex></swID><diagnoseAddr>63</diagnoseAddr><fsc code=\"Base64\">" + Convert.ToBase64String(fscBytes9C) + "</fsc></fscItem></fscProvided>";
+            deny(delegate { ReplyAdapter.ParseFscImport(salapaReq, xmlNoCert); }, "FscActivate rejects XML lacking certificate when requireCert=true (Salapa)");
 
             // WatchFolderMonitor FscActivate (.der arrives before .fsc)
             string watchDir = Path.Combine(root, "fsc-watch");
