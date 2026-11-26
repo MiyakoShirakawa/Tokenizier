@@ -624,8 +624,9 @@ namespace Bridge.IstaManualAuth
                         if (test == null) continue;
                         if (test.TokenBytes != null) Array.Clear(test.TokenBytes, 0, test.TokenBytes.Length);
                         LoadCandidatesIntoReplyBox(new[] { candidate });
-                        SetStatusKey("StatusWatchMatched", false);
-                        if (!IsStagedKdsJsonCandidate(candidate))
+                        bool stagedKds = IsStagedKdsJsonCandidate(candidate);
+                        SetStatusKey(stagedKds ? "StatusWatchStaged" : "StatusWatchMatched", false);
+                        if (!stagedKds)
                             SaveReply(this, new RoutedEventArgs());
                         return;
                     }
