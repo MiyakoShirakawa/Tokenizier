@@ -460,6 +460,7 @@ internal static class InstallerTests
                             "Copy gate rejects '"+forbidden[i]+"' in "+k+" ("+lang+")");
                     }
                 }
+                Check(InstallerText.Get("VerifyFileFilter").Contains("*.crt"), "VerifyFileFilter includes *.crt in "+lang);
                 Check(InstallerText.Get("OptReadyStatus")=="","OptReadyStatus is empty in "+lang);
                 string ve=InstallerText.Get("VerifyEmpty");
                 Check(!ve.Contains("拖拽") && !ve.Contains("Drop ") && !ve.Contains("ドロップ") && !ve.Contains("貼り付け") && !ve.Contains("粘贴"),

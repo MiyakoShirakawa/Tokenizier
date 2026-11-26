@@ -130,7 +130,7 @@ namespace Bridge.SfaPatch
                 case "VerifyPass": zh = "✓ 校验通过"; en = "✓ VALID"; ja = "✓ 検証合格"; break;
                 case "VerifyFail": zh = "✗ 校验未通过"; en = "✗ INVALID"; ja = "✗ 検証エラー"; break;
                 case "VerifyEmpty": zh = "尚未选择验证内容"; en = "No package selected"; ja = "検証対象が未選択です"; break;
-                case "VerifyFileFilter": zh = "离线包文件 (*.json;*.zip;*.xml;*.fsc;*.der;*.cer)|*.json;*.zip;*.xml;*.fsc;*.der;*.cer|所有文件 (*.*)|*.*"; en = "Offline Packages (*.json;*.zip;*.xml;*.fsc;*.der;*.cer)|*.json;*.zip;*.xml;*.fsc;*.der;*.cer|All Files (*.*)|*.*"; ja = "応答パッケージ (*.json;*.zip;*.xml;*.fsc;*.der;*.cer)|*.json;*.zip;*.xml;*.fsc;*.der;*.cer|すべてのファイル (*.*)|*.*"; break;
+                case "VerifyFileFilter": zh = "离线包文件 (*.json;*.zip;*.xml;*.fsc;*.der;*.cer;*.crt)|*.json;*.zip;*.xml;*.fsc;*.der;*.cer;*.crt|所有文件 (*.*)|*.*"; en = "Offline Packages (*.json;*.zip;*.xml;*.fsc;*.der;*.cer;*.crt)|*.json;*.zip;*.xml;*.fsc;*.der;*.cer;*.crt|All Files (*.*)|*.*"; ja = "応答パッケージ (*.json;*.zip;*.xml;*.fsc;*.der;*.cer;*.crt)|*.json;*.zip;*.xml;*.fsc;*.der;*.cer;*.crt|すべてのファイル (*.*)|*.*"; break;
 
                 case "StatusReady": zh = "就绪"; en = "Ready"; ja = "適用可能"; break;
                 case "StatusApplied": zh = "已安装"; en = "Installed"; ja = "適用済"; break;

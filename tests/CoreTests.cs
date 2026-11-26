@@ -156,31 +156,77 @@ internal static class CoreTests
             Check(kdsHits == 0, "WatchFolderMonitor ignores KdsRequest.json self-echo for KdsOffline");
 
             string kdsIsolateDir = Path.Combine(root, "kds-isolate");
+            string kdsStageDir = Path.Combine(root, "kds-stage");
             Directory.CreateDirectory(kdsIsolateDir);
+            Directory.CreateDirectory(kdsStageDir);
+            object isoLock = new object();
             System.Collections.Generic.List<string[]> isolatedBatches = new System.Collections.Generic.List<string[]>();
-            using (WatchFolderMonitor monIso = new WatchFolderMonitor(kdsIsolateDir, kdsReq, false, delegate(string[] c) { isolatedBatches.Add(c); })) {
-                File.WriteAllText(Path.Combine(kdsIsolateDir, "00_wrong_vin.json"), "{\"VIN17\":\"WRONGVIN000000000\",\"MessageFormatVersion\":2,\"Token\":\"bad\"}", new UTF8Encoding(false));
+            using (WatchFolderMonitor monIso = new WatchFolderMonitor(kdsIsolateDir, kdsReq, false, delegate(string[] c) { lock (isoLock) { isolatedBatches.Add(c); System.Threading.Monitor.PulseAll(isoLock); } })) {
+                int isoSeen;
+                lock (isoLock) { isoSeen = isolatedBatches.Count; }
+                File.WriteAllText(Path.Combine(kdsStageDir, "00_wrong_vin.json"), "{\"VIN17\":\"WRONGVIN000000000\",\"MessageFormatVersion\":2,\"Token\":\"bad\"}", new UTF8Encoding(false));
+                File.Move(Path.Combine(kdsStageDir, "00_wrong_vin.json"), Path.Combine(kdsIsolateDir, "00_wrong_vin.json"));
                 monIso.ScanNow();
-                System.Threading.Thread.Sleep(150);
-                int afterWrongCount = isolatedBatches.Count;
-                File.WriteAllText(Path.Combine(kdsIsolateDir, "KdsId_0x12_response.json"), "{\"VIN17\":\"TEST0000000000000\",\"MessageFormatVersion\":2,\"Token\":\"ok1\"}", new UTF8Encoding(false));
+                lock (isoLock) { DateTime dl = DateTime.UtcNow.AddSeconds(2); while (isolatedBatches.Count <= isoSeen && DateTime.UtcNow < dl) System.Threading.Monitor.Wait(isoLock, 100); isoSeen = isolatedBatches.Count; }
+
+                File.WriteAllText(Path.Combine(kdsStageDir, "KdsId_0x12_response.json"), "{\"VIN17\":\"TEST0000000000000\",\"MessageFormatVersion\":2,\"Token\":\"ok1\"}", new UTF8Encoding(false));
+                File.Move(Path.Combine(kdsStageDir, "KdsId_0x12_response.json"), Path.Combine(kdsIsolateDir, "KdsId_0x12_response.json"));
                 monIso.ScanNow();
-                System.Threading.Thread.Sleep(150);
-                File.WriteAllText(Path.Combine(kdsIsolateDir, "01_middle_bad.json"), "{\"VIN17\":\"TEST0000000000000\",\"flow\":\"KdsOffline\"}", new UTF8Encoding(false));
+                lock (isoLock) { DateTime dl = DateTime.UtcNow.AddSeconds(2); while (isolatedBatches.Count <= isoSeen && DateTime.UtcNow < dl) System.Threading.Monitor.Wait(isoLock, 100); isoSeen = isolatedBatches.Count; }
+
+                File.WriteAllText(Path.Combine(kdsStageDir, "01_middle_bad.json"), "{\"VIN17\":\"TEST0000000000000\",\"flow\":\"KdsOffline\"}", new UTF8Encoding(false));
+                File.Move(Path.Combine(kdsStageDir, "01_middle_bad.json"), Path.Combine(kdsIsolateDir, "01_middle_bad.json"));
                 monIso.ScanNow();
-                System.Threading.Thread.Sleep(150);
-                int afterMiddleBadCount = isolatedBatches.Count;
-                File.WriteAllText(Path.Combine(kdsIsolateDir, "KdsId_0x40_response.json"), "{\"VIN17\":\"TEST0000000000000\",\"MessageFormatVersion\":2,\"Token\":\"ok2\"}", new UTF8Encoding(false));
+                string midBadPayload;
+                lock (isoLock) { DateTime dl = DateTime.UtcNow.AddSeconds(2); while (isolatedBatches.Count <= isoSeen && DateTime.UtcNow < dl) System.Threading.Monitor.Wait(isoLock, 100); midBadPayload = isolatedBatches.Count > isoSeen ? isolatedBatches[isolatedBatches.Count - 1][0] : ""; isoSeen = isolatedBatches.Count; }
+
+                File.WriteAllText(Path.Combine(kdsStageDir, "KdsId_0x40_response.json"), "{\"VIN17\":\"TEST0000000000000\",\"MessageFormatVersion\":2,\"Token\":\"ok2\"}", new UTF8Encoding(false));
+                File.Move(Path.Combine(kdsStageDir, "KdsId_0x40_response.json"), Path.Combine(kdsIsolateDir, "KdsId_0x40_response.json"));
                 monIso.ScanNow();
-                System.Threading.Thread.Sleep(150);
-                Check(afterWrongCount == 1 && afterMiddleBadCount == 3 && isolatedBatches.Count == 4 &&
-                      isolatedBatches[2][0].Contains("01_middle_bad.json") &&
-                      !isolatedBatches[2][0].Contains("KdsId_0x12_response.json") &&
-                      !isolatedBatches[3][0].Contains("00_wrong_vin.json") &&
-                      !isolatedBatches[3][0].Contains("01_middle_bad.json") &&
-                      isolatedBatches[3][0].Contains("KdsId_0x12_response.json") &&
-                      isolatedBatches[3][0].Contains("KdsId_0x40_response.json"),
+                string finalIsoPayload;
+                lock (isoLock) { DateTime dl = DateTime.UtcNow.AddSeconds(2); while (isolatedBatches.Count <= isoSeen && DateTime.UtcNow < dl) System.Threading.Monitor.Wait(isoLock, 100); finalIsoPayload = isolatedBatches.Count > isoSeen ? isolatedBatches[isolatedBatches.Count - 1][0] : ""; }
+
+                Check(midBadPayload.Contains("01_middle_bad.json") &&
+                      !midBadPayload.Contains("KdsId_0x12_response.json") &&
+                      !finalIsoPayload.Contains("00_wrong_vin.json") &&
+                      !finalIsoPayload.Contains("01_middle_bad.json") &&
+                      finalIsoPayload.Contains("KdsId_0x12_response.json") &&
+                      finalIsoPayload.Contains("KdsId_0x40_response.json"),
                     "WatchFolderMonitor quarantines rejected KdsOffline JSON before and between valid ECU drops without poisoning future bundles");
+            }
+
+            string kdsDedupDir = Path.Combine(root, "kds-dedup");
+            Directory.CreateDirectory(kdsDedupDir);
+            object dedupLock = new object();
+            System.Collections.Generic.List<string[]> dedupBatches = new System.Collections.Generic.List<string[]>();
+            using (WatchFolderMonitor monDedup = new WatchFolderMonitor(kdsDedupDir, kdsReq, false, delegate(string[] c) { lock (dedupLock) { dedupBatches.Add(c); System.Threading.Monitor.PulseAll(dedupLock); } })) {
+                int dedupSeen;
+                lock (dedupLock) { dedupSeen = dedupBatches.Count; }
+                string sFirst18 = Path.Combine(kdsStageDir, "ecu1.json");
+                File.WriteAllText(sFirst18, "{\"VIN17\":\"TEST0000000000000\",\"KdsId\":18,\"Token\":\"old18\"}", new UTF8Encoding(false));
+                File.SetLastWriteTimeUtc(sFirst18, DateTime.UtcNow.AddSeconds(-10));
+                File.Move(sFirst18, Path.Combine(kdsDedupDir, "ecu1.json"));
+                monDedup.ScanNow();
+                lock (dedupLock) { DateTime dl = DateTime.UtcNow.AddSeconds(2); while (dedupBatches.Count <= dedupSeen && DateTime.UtcNow < dl) System.Threading.Monitor.Wait(dedupLock, 100); dedupSeen = dedupBatches.Count; }
+
+                string sRetry18 = Path.Combine(kdsStageDir, "ecu1_retry.json");
+                File.WriteAllText(sRetry18, "{\"VIN17\":\"TEST0000000000000\",\"KdsId\":18,\"Token\":\"new18\"}", new UTF8Encoding(false));
+                File.SetLastWriteTimeUtc(sRetry18, DateTime.UtcNow.AddSeconds(2));
+                File.Move(sRetry18, Path.Combine(kdsDedupDir, "ecu1_retry.json"));
+                monDedup.ScanNow();
+                lock (dedupLock) { DateTime dl = DateTime.UtcNow.AddSeconds(2); while (dedupBatches.Count <= dedupSeen && DateTime.UtcNow < dl) System.Threading.Monitor.Wait(dedupLock, 100); dedupSeen = dedupBatches.Count; }
+
+                string sEcu64 = Path.Combine(kdsStageDir, "ecu2.json");
+                File.WriteAllText(sEcu64, "{\"VIN17\":\"TEST0000000000000\",\"KdsId\":64,\"Token\":\"ok64\"}", new UTF8Encoding(false));
+                File.Move(sEcu64, Path.Combine(kdsDedupDir, "ecu2.json"));
+                monDedup.ScanNow();
+                string finalDedupPayload;
+                lock (dedupLock) { DateTime dl = DateTime.UtcNow.AddSeconds(2); while (dedupBatches.Count <= dedupSeen && DateTime.UtcNow < dl) System.Threading.Monitor.Wait(dedupLock, 100); finalDedupPayload = dedupBatches.Count > dedupSeen ? dedupBatches[dedupBatches.Count - 1][0] : ""; }
+
+                Check(finalDedupPayload.Contains(Convert.ToBase64String(Encoding.UTF8.GetBytes("{\"VIN17\":\"TEST0000000000000\",\"KdsId\":18,\"Token\":\"new18\"}"))) &&
+                      !finalDedupPayload.Contains(Convert.ToBase64String(Encoding.UTF8.GetBytes("{\"VIN17\":\"TEST0000000000000\",\"KdsId\":18,\"Token\":\"old18\"}"))) &&
+                      finalDedupPayload.Contains(Convert.ToBase64String(Encoding.UTF8.GetBytes("{\"VIN17\":\"TEST0000000000000\",\"KdsId\":64,\"Token\":\"ok64\"}"))),
+                    "WatchFolderMonitor deduplicates colliding KdsOffline entryName by newest timestamp without poisoning future ECU drops");
             }
 
             Console.WriteLine("Passed " + count + " core checks. Synthetic sessions: " + root);

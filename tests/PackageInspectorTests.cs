@@ -78,6 +78,24 @@ internal static class PackageInspectorTests
         InspectedPackageReport kdsBad = PackageInspector.InspectFile(kdsConflictZip, null, FixedNow);
         Check(!kdsBad.IsValid, "KDS ZIP rejects conflicting VINs across entries");
 
+        string noVinTokenJson = "{\"MessageFormatVersion\":2,\"Status\":{\"Overall\":\"1\",\"Detailed\":[]},\"TokenPackage\":[{\"Feature\":\"0x001A\",\"DiagnosisAddress\":\"0x12\",\"TokenId\":\"1\",\"TokenRaw\":\"0xAA\",\"SigningCert\":\"0xBB\"}]}";
+        string pathVinOnlyZip = Path.Combine(tempRoot, "kds-path-vin-only.zip");
+        CreateZip(pathVinOnlyZip, new Dictionary<string, byte[]> {
+            { "WBA12345678901234/kds_ecu1.json", Encoding.UTF8.GetBytes(noVinTokenJson) }
+        });
+        InspectedPackageReport rPathVinOnly = PackageInspector.InspectFile(pathVinOnlyZip, null, FixedNow);
+        Check(!rPathVinOnly.IsValid && rPathVinOnly.ErrorItems.Any(e => e.Code == "ErrPkgTokenVinMissing"),
+            "KDS ZIP rejects entry missing VIN17 even when directory name has VIN17");
+
+        string multiMissingVinZip = Path.Combine(tempRoot, "kds-multi-missing-vin.zip");
+        CreateZip(multiMissingVinZip, new Dictionary<string, byte[]> {
+            { "kds_1.json", Encoding.UTF8.GetBytes(sfaJson) },
+            { "kds_2.json", Encoding.UTF8.GetBytes(noVinTokenJson) }
+        });
+        InspectedPackageReport rMultiMissingVin = PackageInspector.InspectFile(multiMissingVinZip, null, FixedNow);
+        Check(!rMultiMissingVin.IsValid && rMultiMissingVin.ErrorItems.Any(e => e.Code == "ErrPkgTokenVinMissing"),
+            "KDS ZIP rejects second entry missing VIN17 when first entry has VIN17");
+
         string kdsNativeZip = Path.Combine(tempRoot, "kds-native.zip");
         CreateZip(kdsNativeZip, new Dictionary<string, byte[]> {
             { "kds_ecu1.json", Encoding.UTF8.GetBytes("{\"VIN17\":\"" + TestVin + "\",\"DiagnosisAddress\":\"0x40\",\"Token\":\"AQID\"}") }
@@ -254,6 +272,11 @@ internal static class PackageInspectorTests
         InspectedPackageReport rNumFail = PackageInspector.InspectText(numFail, TestVin, "num-fail.json", FixedNow);
         Check(!rNumFail.IsValid && rNumFail.Errors.Any(e => e.Contains("500")),
             "PackageInspector rejects numeric status.code=500");
+
+        string floatFail = "{\"VIN17\":\"" + TestVin + "\",\"status\":200.5,\"bindings\":[{\"ecu\":\"IPB\"}]}";
+        InspectedPackageReport rFloatFail = PackageInspector.InspectText(floatFail, TestVin, "float-fail.json", FixedNow);
+        Check(!rFloatFail.IsValid && rFloatFail.Errors.Any(e => e.Contains("200.5")) && !rFloatFail.Errors.Any(e => e.Contains("JsonValue")),
+            "PackageInspector formats double status=200.5 instead of JsonValue type name");
 
         string strOverall = "{\"VIN17\":\"" + TestVin + "\",\"MessageFormatVersion\":2,\"Status\":{\"Overall\":\"1\",\"Detailed\":[]},\"TokenPackage\":[{\"Feature\":\"0x001A\",\"DiagnosisAddress\":\"0x12\",\"TokenId\":\"1\",\"TokenRaw\":\"0xAA\",\"SigningCert\":\"0xBB\"}]}";
         InspectedPackageReport rStrOverall = PackageInspector.InspectText(strOverall, TestVin, "str-overall.json", FixedNow);

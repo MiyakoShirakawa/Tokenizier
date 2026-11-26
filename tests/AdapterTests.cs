@@ -836,6 +836,10 @@ internal static class AdapterTests
         verify(ReplyAdapter.ParseKdsOfflineArchive(kdsReq, largeKdsBundle).Length > 0,
             "ReplyAdapter.ParseKdsOfflineArchive accepts >16 MB Base64 kdszip bundle");
 
+        string paddedVinJson = "{\"VIN17\":\" " + Vin + " \",\"MessageFormatVersion\":2,\"Token\":\"abc\"}";
+        deny(delegate { ReplyAdapter.ParseKdsOfflineArchive(kdsReq, paddedVinJson); },
+            "RequireKdsVin17 rejects whitespace-padded VIN17 matching native untrimmed ValidateResponseFile");
+
         return added;
     }
 

@@ -337,13 +337,13 @@ namespace Bridge.IstaManualAuth
 
             if (HasAnyKeyIgnoreCase(root, "certificate", "certificateChain")) {
                 if (report.Kind == InspectedPackageKind.Unknown) report.Kind = InspectedPackageKind.Sec4Diag;
-                InspectSec4DiagObject(root, report, utcNow);
+                InspectSec4DiagObject(root, vin, report, utcNow);
                 return;
             }
 
             if (HasAnyKeyIgnoreCase(root, "signedNcd", "ncdList", "scbResult")) {
                 if (report.Kind == InspectedPackageKind.Unknown) report.Kind = InspectedPackageKind.SecureCodingJson;
-                InspectSecureCodingObject(root, report);
+                InspectSecureCodingObject(root, vin, report);
                 return;
             }
 
@@ -364,7 +364,7 @@ namespace Bridge.IstaManualAuth
                     else if (isSem) report.Kind = InspectedPackageKind.ProgrammingProtection;
                     else report.Kind = InspectedPackageKind.SfaToken;
                 }
-                InspectTokenPackageObject(root, report);
+                InspectTokenPackageObject(root, vin, report);
                 return;
             }
 
@@ -381,9 +381,9 @@ namespace Bridge.IstaManualAuth
             AddError(report, "ErrPkgJsonSchema", "JSON payload does not match any supported offline response schema.");
         }
 
-        private static void InspectSec4DiagObject(JsonObject root, InspectedPackageReport report, DateTime utcNow)
+        private static void InspectSec4DiagObject(JsonObject root, string entryVin, InspectedPackageReport report, DateTime utcNow)
         {
-            if (String.IsNullOrEmpty(report.Vin)) {
+            if (String.IsNullOrEmpty(entryVin)) {
                 AddError(report, "ErrPkgSec4DiagVinMissing", "Sec4Diag response is missing vin17.");
             }
 
@@ -409,9 +409,9 @@ namespace Bridge.IstaManualAuth
             }
         }
 
-        private static void InspectSecureCodingObject(JsonObject root, InspectedPackageReport report)
+        private static void InspectSecureCodingObject(JsonObject root, string entryVin, InspectedPackageReport report)
         {
-            if (String.IsNullOrEmpty(report.Vin)) {
+            if (String.IsNullOrEmpty(entryVin)) {
                 AddError(report, "ErrPkgScVinMissing", "SecureCoding SCB response is missing VIN17.");
             }
             InspectStatusField(root, report, true);
@@ -558,9 +558,9 @@ namespace Bridge.IstaManualAuth
             }
         }
 
-        private static void InspectTokenPackageObject(JsonObject root, InspectedPackageReport report)
+        private static void InspectTokenPackageObject(JsonObject root, string entryVin, InspectedPackageReport report)
         {
-            if (String.IsNullOrEmpty(report.Vin)) {
+            if (String.IsNullOrEmpty(entryVin)) {
                 AddError(report, "ErrPkgTokenVinMissing", "Token response is missing VIN17.");
             }
 
@@ -1536,7 +1536,13 @@ namespace Bridge.IstaManualAuth
                 bool? b = node.AsBoolean();
                 return b.HasValue ? (b.Value ? "true" : "false") : null;
             }
-            if (node.Kind == JsonKind.Double) return node.ToString();
+            if (node.Kind == JsonKind.Double) {
+                JsonValue jv = node as JsonValue;
+                if (jv != null && jv.RawValue is double) {
+                    return ((double)jv.RawValue).ToString("R", CultureInfo.InvariantCulture);
+                }
+                return null;
+            }
             return null;
         }
 

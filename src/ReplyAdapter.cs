@@ -475,7 +475,7 @@ namespace Bridge.IstaManualAuth
             string vin = GetStringIgnoreCase(obj, "VIN17");
             if (String.IsNullOrWhiteSpace(vin))
                 throw new InvalidOperationException(Strings.Get("ErrReplyIncomplete"));
-            if (String.IsNullOrWhiteSpace(expectedVin) || !String.Equals(vin.Trim(), expectedVin.Trim(), StringComparison.OrdinalIgnoreCase))
+            if (String.IsNullOrWhiteSpace(expectedVin) || !String.Equals(vin, expectedVin.Trim(), StringComparison.OrdinalIgnoreCase))
                 throw new InvalidOperationException(Strings.Get("ErrVehicleMismatch"));
         }
 
