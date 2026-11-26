@@ -16,7 +16,7 @@ internal static class PatchTool
     internal sealed class ModulePatchSummary
     {
         public string id { get; set; }
-        public string status { get; set; } // Applied | NotPresent | Unsupported
+        public string status { get; set; }
         public string reason { get; set; }
         public List<string> methods { get; set; }
         public ModulePatchSummary() { methods = new List<string>(); reason = ""; }
@@ -301,7 +301,7 @@ internal static class PatchTool
         }
     }
 
-    private static Dictionary<Instruction, int> ComputeStackMap(MethodDefinition m)
+    private static Dictionary<Instruction, int> AnalyzeStack(MethodDefinition m, out int maxStack)
     {
         Dictionary<Instruction, int> heights = new Dictionary<Instruction, int>();
         Queue<Instruction> queue = new Queue<Instruction>();
@@ -319,6 +319,7 @@ internal static class PatchTool
             add(h.HandlerStart, h.HandlerType == ExceptionHandlerType.Catch ? 1 : 0);
             if (h.FilterStart != null) add(h.FilterStart, 1);
         }
+        maxStack = 0;
         while (queue.Count > 0) {
             Instruction i = queue.Dequeue();
             int input = heights[i], pop = FixedCount(i.OpCode.StackBehaviourPop.ToString()), push = FixedCount(i.OpCode.StackBehaviourPush.ToString());
@@ -335,6 +336,7 @@ internal static class PatchTool
             if (pop < 0) pop = input;
             if (input < pop) throw new InvalidDataException("IL stack underflow: " + m.Name + " " + i);
             int output = input - pop + push;
+            maxStack = Math.Max(maxStack, Math.Max(input, output));
             if (i.OpCode == OpCodes.Ret || i.OpCode == OpCodes.Endfinally || i.OpCode == OpCodes.Throw || i.OpCode == OpCodes.Rethrow) {
                 if (output != 0) throw new InvalidDataException("IL terminal stack not empty.");
                 continue;
@@ -347,41 +349,17 @@ internal static class PatchTool
         return heights;
     }
 
+    private static Dictionary<Instruction, int> ComputeStackMap(MethodDefinition m)
+    {
+        int unusedMax;
+        return AnalyzeStack(m, out unusedMax);
+    }
+
     private static int VerifyStack(MethodDefinition m)
     {
-        Dictionary<Instruction, int> heights = new Dictionary<Instruction, int>();
-        Queue<Instruction> queue = new Queue<Instruction>();
-        Action<Instruction, int> add = (i, h) => {
-            if (i == null || !m.Body.Instructions.Contains(i)) throw new InvalidDataException("Invalid IL target.");
-            int old;
-            if (heights.TryGetValue(i, out old)) {
-                if (old != h) throw new InvalidDataException("IL stack join differs: " + m.Name + " " + i + " " + old + "/" + h);
-            } else { heights.Add(i, h); queue.Enqueue(i); }
-        };
-        add(m.Body.Instructions[0], 0);
-        foreach (ExceptionHandler h in m.Body.ExceptionHandlers) { add(h.HandlerStart, h.HandlerType == ExceptionHandlerType.Catch ? 1 : 0); if (h.FilterStart != null) add(h.FilterStart, 1); }
-        int maximum = 0;
-        while (queue.Count > 0) {
-            Instruction i = queue.Dequeue(); int input = heights[i], pop = FixedCount(i.OpCode.StackBehaviourPop.ToString()), push = FixedCount(i.OpCode.StackBehaviourPush.ToString());
-            if (i.OpCode.StackBehaviourPop == StackBehaviour.Varpop) {
-                MethodReference called = i.Operand as MethodReference;
-                if (i.OpCode == OpCodes.Ret) pop = m.ReturnType.MetadataType == MetadataType.Void ? 0 : 1;
-                else if (called != null) pop = called.Parameters.Count + (called.HasThis && i.OpCode != OpCodes.Newobj ? 1 : 0);
-                else throw new InvalidDataException("Unsupported variable pop.");
-            }
-            if (i.OpCode.StackBehaviourPush == StackBehaviour.Varpush) {
-                MethodReference called = (MethodReference)i.Operand; push = i.OpCode == OpCodes.Newobj || called.ReturnType.MetadataType != MetadataType.Void ? 1 : 0;
-            }
-            if (pop < 0) pop = input;
-            if (input < pop) throw new InvalidDataException("IL stack underflow: " + m.Name + " " + i);
-            int output = input - pop + push; maximum = Math.Max(maximum, Math.Max(input, output));
-            if (i.OpCode == OpCodes.Ret || i.OpCode == OpCodes.Endfinally || i.OpCode == OpCodes.Throw || i.OpCode == OpCodes.Rethrow) { if (output != 0) throw new InvalidDataException("IL terminal stack not empty."); continue; }
-            if (i.OpCode == OpCodes.Leave || i.OpCode == OpCodes.Leave_S) { add((Instruction)i.Operand, 0); continue; }
-            if (i.Operand is Instruction) add((Instruction)i.Operand, output);
-            if (i.Operand is Instruction[]) foreach (Instruction target in (Instruction[])i.Operand) add(target, output);
-            if (i.OpCode.FlowControl != FlowControl.Branch) add(i.Next, output);
-        }
-        return maximum;
+        int maxStack;
+        AnalyzeStack(m, out maxStack);
+        return maxStack;
     }
 
     private static int FindStatementStart(Instruction[] o, Dictionary<Instruction, int> stacks, int idx, ExceptionHandler[] handlers)
@@ -431,7 +409,6 @@ internal static class PatchTool
         throw new InvalidDataException("Cannot resolve type: " + fullName);
     }
 
-    // ==================== MODULE 1: SecureTokenAuto ====================
 
     private static Delta PatchDirectSfaTransport(ModuleDefinition module, TypeDefinition helper, MethodDefinition m)
     {
@@ -606,7 +583,6 @@ internal static class PatchTool
         ExpandBranches(m); d.VerifyNativeProjection(); return d;
     }
 
-    // ==================== MODULE 2: SecureTokenManual ====================
 
     private static Delta PatchSave(ModuleDefinition module, TypeDefinition helper, MethodDefinition m)
     {
@@ -762,7 +738,6 @@ internal static class PatchTool
         ExpandBranches(m); d.VerifyNativeProjection(); return d;
     }
 
-    // ==================== MODULE 3: SfaPackage ====================
 
     private static Delta PatchSfaTransport(ModuleDefinition module, TypeDefinition helper, MethodDefinition m)
     {
@@ -835,7 +810,6 @@ internal static class PatchTool
         ExpandBranches(m); d.VerifyNativeProjection(); return d;
     }
 
-    // ==================== MODULE 4: ProgrammingProtection ====================
 
     private static Delta PatchProtectionScope(ModuleDefinition module, TypeDefinition helper, MethodDefinition m, bool capture)
     {
@@ -883,7 +857,6 @@ internal static class PatchTool
         ExpandBranches(m); d.VerifyNativeProjection(); return d;
     }
 
-    // ==================== MODULE 5: Sec4DiagDiagnostic ====================
 
     private static Delta PatchHandleS29OfflineGuard(MethodDefinition m)
     {
@@ -891,14 +864,16 @@ internal static class PatchTool
         Instruction err004 = o.FirstOrDefault(i => i.OpCode == OpCodes.Ldstr && ((string)i.Operand).Contains("SEC4DIAG_Error_004"));
         if (err004 == null) throw new InvalidDataException("Cannot locate SEC4DIAG_Error_004 guard in HandleS29Authentication.");
         int errIdx = Array.IndexOf(o, err004);
-        Instruction internet = null, intranet = null;
+        Instruction internet = null;
         for (int n = errIdx - 1; n >= Math.Max(0, errIdx - 15); n--) {
-            if (intranet == null && Calls(o[n], "CheckForIntranetConnection")) intranet = o[n];
             if (Calls(o[n], "CheckForInternetConnection")) { internet = o[n]; break; }
         }
-        if (internet == null || internet.Next == null || !(internet.Next.Operand is Instruction))
+        if (internet == null || internet.Next == null || !(internet.Next.Operand is Instruction) ||
+            (internet.Next.OpCode != OpCodes.Brtrue && internet.Next.OpCode != OpCodes.Brtrue_S))
             throw new InvalidDataException("Cannot locate offline check branches in HandleS29Authentication.");
         Instruction proceedTarget = (Instruction)internet.Next.Operand;
+        if (Array.IndexOf(o, proceedTarget) <= errIdx)
+            throw new InvalidDataException("Unexpected HandleS29Authentication branch direction.");
         Instruction bypass = Instruction.Create(OpCodes.Br, proceedTarget);
         InsertBefore(m, internet, new[] { bypass });
         RedirectBranches(d, internet, bypass);
@@ -1037,7 +1012,6 @@ internal static class PatchTool
         ExpandBranches(m); d.VerifyNativeProjection(); return d;
     }
 
-    // ==================== MODULE 6: Sec4DiagPsdzAos ====================
 
     private static Delta PatchPsdzAosSec4Diag(ModuleDefinition module, TypeDefinition helper, MethodDefinition m)
     {
@@ -1089,7 +1063,6 @@ internal static class PatchTool
         ExpandBranches(m); d.VerifyNativeProjection(); return d;
     }
 
-    // ==================== ORCHESTRATION & REPORTING ====================
 
     private static List<Delta> PatchSecureCoding(ModuleDefinition module, TypeDefinition helper,
         MethodDefinition calcMethod, MethodDefinition stateHandle, MethodDefinition actionMethod)
@@ -1686,7 +1659,6 @@ internal static class PatchTool
                         moduleDeltas[name] = new List<Delta>();
                     }
 
-                    // Apply 6 capability modules independently
                     ApplyCapability(report, "SecureTokenAuto", modules, moduleDeltas, delegate(List<string> methods) {
                         ModuleDefinition prog;
                         if (!modules.TryGetValue("RheingoldProgramming.dll", out prog)) return "NotPresent";

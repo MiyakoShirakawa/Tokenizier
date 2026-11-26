@@ -12,7 +12,7 @@ $expectedMethodCount = @($manifest.modifiedMethods).Count
 $probe = @(& (Join-Path $env:WINDIR 'System32\WindowsPowerShell\v1.0\powershell.exe') -NoLogo -NoProfile -NonInteractive -File (Join-Path $PSScriptRoot 'Test-ClrLoad.ps1') -Bin (Join-Path $project 'dist') -MethodManifest $manifestPath 2>&1)
 if ($LASTEXITCODE -ne 0) { throw ('CLR/JIT regression failed: ' + ($probe -join [Environment]::NewLine)) }
 $clrResult = ($probe -join [Environment]::NewLine) | ConvertFrom-Json
-if (-not $clrResult.helperSignatureVerified -or @($clrResult.integrationMethodsResolved | Where-Object jitPrepared).Count -ne $expectedMethodCount -or $expectedMethodCount -lt 30) { throw 'CLR/JIT regression coverage mismatch.' }
+if (-not $clrResult.helperSignatureVerified -or @($clrResult.integrationMethodsResolved | Where-Object jitPrepared).Count -ne $expectedMethodCount -or $expectedMethodCount -lt 31) { throw 'CLR/JIT regression coverage mismatch.' }
 $probe | Set-Content -LiteralPath (Join-Path $project 'evidence\clr-jit-verification.json') -Encoding utf8
 Write-Output ("PASS helper strong-name signature and JIT preparation for all {0} native integration methods." -f $expectedMethodCount)
 $dependencyPaths = @(

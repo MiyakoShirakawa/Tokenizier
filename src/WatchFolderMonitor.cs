@@ -68,14 +68,24 @@ namespace Bridge.IstaManualAuth
 
             long total = 0;
             for (int i = 0; i < filePaths.Length && packed.Count < MaxZipEntries; i++) {
-                FileInfo info = ValidateReadableFile(filePaths[i]);
+                string candidatePath = filePaths[i];
+                string rawExt = Path.GetExtension(candidatePath ?? string.Empty);
+                FileInfo info;
+                if (IsCertExt(rawExt)) {
+                    if (!TryValidateReadableFile(candidatePath, out info)) continue;
+                } else {
+                    info = ValidateReadableFile(candidatePath);
+                }
                 if (!addedPaths.Add(info.FullName)) continue;
                 string ext = Path.GetExtension(info.FullName);
                 if (!IsFscBatchExtension(ext))
                     throw new InvalidOperationException(Strings.Get("StatusImportFailed"));
                 if (String.Equals(ext, ".fsc", StringComparison.OrdinalIgnoreCase)) hasStandaloneFsc = true;
+                byte[] bytes;
+                try { bytes = File.ReadAllBytes(info.FullName); }
+                catch (IOException) { if (IsCertExt(ext)) continue; throw; }
+                catch (UnauthorizedAccessException) { if (IsCertExt(ext)) continue; throw; }
                 if (IsCertExt(ext)) hasCertInList = true;
-                byte[] bytes = File.ReadAllBytes(info.FullName);
                 total += bytes.Length;
                 if (total > MaxPayloadBytes * 2L)
                     throw new InvalidOperationException(Strings.Get("ErrZipTooLarge"));
@@ -91,11 +101,13 @@ namespace Bridge.IstaManualAuth
                     for (int i = 0; i < dirFiles.Length && certAdded < 64 && packed.Count < MaxZipEntries; i++) {
                         string ce = Path.GetExtension(dirFiles[i]);
                         if (!IsCertExt(ce)) continue;
-                        FileInfo ci = new FileInfo(dirFiles[i]);
-                        if (!ci.Exists || ci.Length == 0 || ci.Length > MaxPayloadBytes || (ci.Attributes & FileAttributes.ReparsePoint) != 0)
-                            continue;
+                        FileInfo ci;
+                        if (!TryValidateReadableFile(dirFiles[i], out ci)) continue;
                         if (!addedPaths.Add(ci.FullName)) continue;
-                        byte[] cBytes = File.ReadAllBytes(ci.FullName);
+                        byte[] cBytes;
+                        try { cBytes = File.ReadAllBytes(ci.FullName); }
+                        catch (IOException) { continue; }
+                        catch (UnauthorizedAccessException) { continue; }
                         total += cBytes.Length;
                         if (total > MaxPayloadBytes * 2L) break;
                         packed.Add(new KeyValuePair<string, byte[]>(ci.Name, cBytes));
@@ -108,6 +120,17 @@ namespace Bridge.IstaManualAuth
                 throw new InvalidOperationException(Strings.Get("StatusImportFailed"));
 
             return new[] { BuildFileListBundle("fsc", packed) };
+        }
+
+        private static bool TryValidateReadableFile(string filePath, out FileInfo info)
+        {
+            info = null;
+            if (String.IsNullOrWhiteSpace(filePath)) return false;
+            FileInfo fi = new FileInfo(filePath);
+            if (!fi.Exists || fi.Length <= 0 || fi.Length > MaxPayloadBytes || (fi.Attributes & FileAttributes.ReparsePoint) != 0)
+                return false;
+            info = fi;
+            return true;
         }
 
         private static FileInfo ValidateReadableFile(string filePath)
@@ -191,15 +214,16 @@ namespace Bridge.IstaManualAuth
             List<string> results = new List<string>();
             using (ZipArchive archive = ZipFile.OpenRead(zipPath)) {
                 if (archive.Entries.Count > MaxZipEntries)
-                    throw new InvalidOperationException(Strings.Get("ErrZipTooLarge"));
+                    throw new InvalidOperationException(Strings.Get("ErrZipTooManyFiles"));
                 long totalCopied = 0;
                 foreach (ZipArchiveEntry entry in archive.Entries) {
                     if (String.IsNullOrEmpty(entry.Name)) continue;
                     if (!IsSafeZipEntryPath(entry.FullName)) continue;
                     if (!entry.Name.EndsWith(".json", StringComparison.OrdinalIgnoreCase)) continue;
+                    if (entry.Length == 0) continue;
                     if (results.Count >= MaxJsonCandidates)
-                        throw new InvalidOperationException(Strings.Get("ErrZipTooLarge"));
-                    if (entry.Length <= 0 || entry.Length > MaxPayloadBytes)
+                        throw new InvalidOperationException(Strings.Get("ErrZipTooManyFiles"));
+                    if (entry.Length < 0 || entry.Length > MaxPayloadBytes)
                         throw new InvalidOperationException(Strings.Get("ErrZipTooLarge"));
                     using (Stream stream = entry.Open())
                     using (MemoryStream ms = new MemoryStream()) {
@@ -213,8 +237,7 @@ namespace Bridge.IstaManualAuth
                                 throw new InvalidOperationException(Strings.Get("ErrZipTooLarge"));
                             ms.Write(buffer, 0, read);
                         }
-                        if (copied == 0)
-                            throw new InvalidOperationException(Strings.Get("ErrZipTooLarge"));
+                        if (copied == 0) continue;
                         results.Add(DecodeUtf8Strict(ms.ToArray()));
                     }
                 }
@@ -425,7 +448,9 @@ namespace Bridge.IstaManualAuth
                             if (exportedFiles.Contains(candidatePath)) continue;
                             string ce = Path.GetExtension(candidatePath);
                             if (IsFscCertExtension(ce)) {
-                                fscBatch.Add(candidatePath);
+                                FileInfo certInfo = new FileInfo(candidatePath);
+                                if (certInfo.Exists && certInfo.Length > 0 && certInfo.Length <= ReplyFileLoader.MaxPayloadBytes && (certInfo.Attributes & FileAttributes.ReparsePoint) == 0)
+                                    fscBatch.Add(candidatePath);
                                 continue;
                             }
                             if (IsFscPrimaryExtension(ce)) {

@@ -187,6 +187,7 @@ namespace Bridge.IstaManualAuth
             t["ErrPlanningRead"] = new Entry("无法读取编程会话。", "Cannot read programming session.", "プログラミングセッションを読み取れません。");
             t["ErrResultWindow"] = new Entry("无法显示认证结果。", "Cannot show authentication result.", "認証結果を表示できません。");
             t["ErrZipTooLarge"] = new Entry("压缩包或回复文件过大。", "Archive or reply file is too large.", "ファイルサイズが大きすぎます。");
+            t["ErrZipTooManyFiles"] = new Entry("压缩包内文件过多。", "Archive contains too many files.", "ZIP 内のファイルが多すぎます。");
             t["ErrZipNoJson"] = new Entry("压缩包中未找到 JSON 回复文件。", "No JSON reply found inside archive.", "ZIP内にJSONファイルが見つかりません。");
             t["ErrZipNoNcd"] = new Entry("压缩包中未找到 .ncd 文件。", "No .ncd files found inside archive.", "ZIP内に .ncd ファイルが見つかりません。");
             t["ErrZipNoFsc"] = new Entry("压缩包中未找到有效 FSC 文件。", "No valid FSC files found inside archive.", "ZIP内に有効な FSC ファイルが見つかりません。");

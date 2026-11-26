@@ -113,6 +113,7 @@ namespace Bridge.SfaPatch
                 case "ErrUnsupportedStructure": zh = "无法识别此版本的认证接入点，文件未修改。"; en = "Unsupported ISTA version structure; no files changed."; ja = "このバージョンの構成に対応していません（ファイル未変更）。"; break;
                 case "ErrBusy": zh = "另一项补丁操作正在进行，请稍后重试。"; en = "Another patch operation is running."; ja = "別のパッチ処理が実行中です。"; break;
                 case "ErrPowerShell": zh = "无法运行安装检查，请确认 Windows PowerShell 可用。"; en = "Cannot run installer check; verify Windows PowerShell."; ja = "確認スクリプトを実行できません。"; break;
+                case "ErrGeneric": zh = "操作未完成。"; en = "Operation did not complete."; ja = "操作を完了できませんでした。"; break;
                 default: return fallback ?? key;
             }
             if (currentLang == "en-US") return en;
@@ -459,7 +460,12 @@ namespace Bridge.SfaPatch
             worker.RunWorkerCompleted += delegate(object sender, RunWorkerCompletedEventArgs e) {
                 Busy = false;
                 langToggle.Enabled = headerClose.Enabled = browse.Enabled = true;
-                LastResult = e.Error == null ? (OperationResult)e.Result : OperationResult.Failure(e.Error.Message);
+                if (e.Error == null) {
+                    LastResult = (OperationResult)e.Result;
+                } else {
+                    LastResult = OperationResult.Failure(InstallerText.Get("ErrGeneric"), "ErrGeneric");
+                    LastResult.error = e.Error.Message;
+                }
                 RenderResult(LastResult);
                 if (LastResult != null) {
                     install.Enabled = LastResult.canInstall;
@@ -512,6 +518,7 @@ namespace Bridge.SfaPatch
         private void ShowNotices()
         {
             using (Font titleFont = new Font(Font.FontFamily, 10.5f, FontStyle.Bold))
+            using (Font closeFont = new Font(Font.FontFamily, 11.5f, FontStyle.Bold))
             using (Font boxFont = new Font("Consolas", 9.5f))
             using (Form noticeForm = new Form {
                 FormBorderStyle = FormBorderStyle.None,
@@ -545,7 +552,19 @@ namespace Bridge.SfaPatch
                 bar.MouseDown += dragNotice;
                 bar.Controls.Add(barTitle, 0, 0);
 
-                Button barClose = HeaderButton("×", true);
+                Button barClose = new Button {
+                    Text = "×",
+                    Dock = DockStyle.Fill,
+                    FlatStyle = FlatStyle.Flat,
+                    ForeColor = Color.White,
+                    BackColor = NavyHeader,
+                    Margin = Padding.Empty,
+                    Font = closeFont,
+                    TabStop = false
+                };
+                barClose.FlatAppearance.BorderSize = 0;
+                barClose.FlatAppearance.MouseOverBackColor = StatusRed;
+                barClose.FlatAppearance.MouseDownBackColor = CloseDown;
                 barClose.Click += delegate { noticeForm.Close(); };
                 bar.Controls.Add(barClose, 1, 0);
                 grid.Controls.Add(bar, 0, 0);

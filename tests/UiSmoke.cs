@@ -86,7 +86,6 @@ internal static class UiSmoke
                 Assert(reply.ActualWidth > 240 && reply.ActualHeight >= 200, "reply editor remains usable at dialog size");
                 Assert(!saveButton.IsEnabled, "blank reply cannot submit");
 
-                // Test runtime language cycling ZH -> EN -> JA -> ZH via single 文/A button with auto-save
                 Click(window, "文/A");
                 Assert(window.Title == "SFA Security Auth" && UserSettings.Load().Language == "en-US", "文/A click 1 switches dialog to English and saves");
                 Click(window, "文/A");
