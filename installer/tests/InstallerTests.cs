@@ -211,8 +211,8 @@ internal static class InstallerTests
                 }
             });
             string before=Snapshot(unsupported);OperationResult failed=Run(unsupported,"Apply");
-            Check(!failed.ok && Snapshot(unsupported)==before && !Directory.Exists(Path.Combine(unsupported,"_manual-auth-backup")),
-                (changedTransport?"missing native transport anchor":"missing native integration signature")+" is refused before installation writes");
+            Check(!failed.ok && failed.modules!=null && failed.modules.Any(m=>m.id=="Sec4DiagDiagnostic" && m.status=="Unsupported") && Snapshot(unsupported)==before && !Directory.Exists(Path.Combine(unsupported,"_manual-auth-backup")),
+                (changedTransport?"missing native transport anchor":"missing native integration signature")+" is refused before installation writes and returns module report");
         }
         string recovery=Fixture();Check(Run(recovery,"Apply").ok,"prepare recovery independence fixture");
         File.AppendAllText(Bin(recovery,"RheingoldCoreFramework.dll"),"synthetic external dependency change");

@@ -352,6 +352,11 @@ namespace Bridge.SfaPatch
                 pair.Value.Text = InstallerText.Get("Mod_" + pair.Key, pair.Key);
             }
 
+            if (LastResult == null && engine == null) {
+                status.ForeColor = TextMuted;
+                status.Text = InstallerText.Get("SelectFolderPrompt");
+            }
+
             RenderResult(LastResult);
         }
 
