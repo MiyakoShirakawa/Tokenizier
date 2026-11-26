@@ -1061,6 +1061,8 @@ internal static class PatchTool
             throw new InvalidDataException("Cannot identify handler/VIN locals in RegisterCallbackAndPassCertificatesToPsdz.");
 
         int ossBranchIdx = Array.IndexOf(o, oss) + 1;
+        if (ossBranchIdx <= 0 || ossBranchIdx >= o.Length || o[ossBranchIdx].OpCode.FlowControl != FlowControl.Cond_Branch)
+            throw new InvalidDataException("Unexpected OSS check branch in RegisterCallbackAndPassCertificatesToPsdz.");
         int removeStart = ossBranchIdx + 1;
         int removeEnd = Array.IndexOf(o, send.Next) + 1;
         Instruction consume = o[removeEnd];
@@ -1234,7 +1236,13 @@ internal static class PatchTool
                         if (!modules.TryGetValue("RheingoldProgramming.dll", out prog)) return "NotPresent";
                         TypeDefinition mgr = FindType(prog, "BMW.Rheingold.Programming.Controller.SecureECUMode.SecureECUModeManualManager");
                         TypeDefinition resMgr = FindType(prog, "BMW.Rheingold.Programming.Controller.SecureECUMode.SecureECUModeManager");
-                        if (mgr == null || resMgr == null) return "NotPresent";
+                        if (mgr == null && resMgr == null) return "NotPresent";
+                        if (mgr == null || resMgr == null) {
+                            bool hasMgr = mgr != null && mgr.Methods.Any(m => m.HasBody && (m.Name == "SaveRequestToFile" || m.Name == "StartFullManualProcedure" || m.Name == "ImportTokenResponseJson"));
+                            bool hasRes = resMgr != null && resMgr.Methods.Any(m => m.Name == "ImportTokenResponse" && m.Parameters.Count == 0 && m.HasBody);
+                            if (!hasMgr && !hasRes) return "NotPresent";
+                            throw new InvalidDataException("Incomplete SecureTokenManual types.");
+                        }
                         MethodDefinition[] saves = mgr.Methods.Where(m => m.Name == "SaveRequestToFile" && m.HasBody &&
                             m.Body.Instructions.Any(i => Calls(i, "ShowWindow")) &&
                             m.Body.Instructions.Any(i => Calls(i, "Copy") && ((MethodReference)i.Operand).DeclaringType.FullName == "System.IO.File")).ToArray();
@@ -1259,7 +1267,13 @@ internal static class PatchTool
                         if (!modules.TryGetValue("RheingoldProgramming.dll", out prog)) return "NotPresent";
                         TypeDefinition sfa = FindType(prog, "BMW.Rheingold.Programming.Common.SfaService");
                         TypeDefinition plan = FindType(prog, "BMW.Rheingold.Programming.ProgrammingEngine.States.RetrieveTargetSFADataState");
-                        if (sfa == null || plan == null) return "NotPresent";
+                        if (sfa == null && plan == null) return "NotPresent";
+                        if (sfa == null || plan == null) {
+                            bool hasSfa = sfa != null && sfa.Methods.Any(m => m.Name == "TryRetrieveSecureTokensFromServer" && m.HasBody);
+                            bool hasPlan = plan != null && plan.Methods.Any(m => m.Name == "Handle" && m.Parameters.Count == 1 && m.HasBody);
+                            if (!hasSfa && !hasPlan) return "NotPresent";
+                            throw new InvalidDataException("Incomplete SfaPackage types.");
+                        }
                         MethodDefinition retrieve = sfa.Methods.FirstOrDefault(m => m.Name == "TryRetrieveSecureTokensFromServer" && m.HasBody);
                         MethodDefinition handle = plan.Methods.FirstOrDefault(m => m.Name == "Handle" && m.Parameters.Count == 1 && m.HasBody);
                         if (retrieve == null && handle == null) return "NotPresent";
@@ -1297,11 +1311,18 @@ internal static class PatchTool
 
                     ApplyCapability(report, "Sec4DiagDiagnostic", modules, moduleDeltas, delegate(List<string> methods) {
                         ModuleDefinition vc, sc;
-                        if (!modules.TryGetValue("RheingoldVehicleCommunication.dll", out vc) ||
-                            !modules.TryGetValue("RheingoldSessionController.dll", out sc)) return "NotPresent";
-                        TypeDefinition ecu = FindType(vc, "BMW.Rheingold.VehicleCommunication.ECUKom");
-                        TypeDefinition logic = FindType(sc, "BMW.Rheingold.RheingoldSessionController.Logic");
-                        if (ecu == null || logic == null) return "NotPresent";
+                        modules.TryGetValue("RheingoldVehicleCommunication.dll", out vc);
+                        modules.TryGetValue("RheingoldSessionController.dll", out sc);
+                        TypeDefinition ecu = vc != null ? FindType(vc, "BMW.Rheingold.VehicleCommunication.ECUKom") : null;
+                        TypeDefinition logic = sc != null ? FindType(sc, "BMW.Rheingold.RheingoldSessionController.Logic") : null;
+                        if (ecu == null && logic == null) return "NotPresent";
+                        if (ecu == null || logic == null) {
+                            bool hasEcuSec4 = ecu != null && ecu.Methods.Any(m => m.HasBody && (m.Name == "RequestCaAndSubCACertificates" || m.Name == "RequestCertificate" || m.Name == "HandleS29Authentication"));
+                            bool hasLogicSec4 = logic != null && logic.Methods.Any(m => m.Name == "HandleVCI" && m.Parameters.Count == 3 && m.HasBody &&
+                                m.Body.Instructions.Any(i => Calls(i, "InitVCI") || Calls(i, "CheckAuthentificationState")));
+                            if (!hasEcuSec4 && !hasLogicSec4) return "NotPresent";
+                            throw new InvalidDataException("Incomplete Sec4DiagDiagnostic types.");
+                        }
                         MethodDefinition ca = ecu.Methods.FirstOrDefault(m => m.Name == "RequestCaAndSubCACertificates" && m.HasBody);
                         MethodDefinition s29 = ecu.Methods.FirstOrDefault(m => m.Name == "RequestCertificate" && m.HasBody);
                         MethodDefinition handleS29 = ecu.Methods.FirstOrDefault(m => m.Name == "HandleS29Authentication" && m.HasBody);
@@ -1332,7 +1353,12 @@ internal static class PatchTool
                         TypeDefinition conn = FindType(prog, "BMW.Rheingold.Programming.ConnectionManager");
                         if (conn == null) return "NotPresent";
                         MethodDefinition reg = conn.Methods.FirstOrDefault(m => m.Name == "RegisterCallbackAndPassCertificatesToPsdz" && m.HasBody);
-                        if (reg == null || !reg.Body.Instructions.Any(i => Calls(i, "BuildRequestModelForPSdZInAos"))) return "NotPresent";
+                        if (reg == null) return "NotPresent";
+                        if (!reg.Body.Instructions.Any(i => Calls(i, "BuildRequestModelForPSdZInAos"))) {
+                            if (reg.Body.Instructions.Any(i => Calls(i, "SendDataToBackend")))
+                                throw new InvalidDataException("Missing BuildRequestModelForPSdZInAos anchor while SendDataToBackend is present.");
+                            return "NotPresent";
+                        }
                         Delta d = PatchPsdzAosSec4Diag(prog, helper, reg);
                         moduleDeltas["RheingoldProgramming.dll"].Add(d);
                         methods.Add("RheingoldProgramming.dll::" + d.Method.FullName);

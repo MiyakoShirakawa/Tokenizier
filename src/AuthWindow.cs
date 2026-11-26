@@ -59,6 +59,7 @@ namespace Bridge.IstaManualAuth
         private CancellationTokenRegistration cancellationRegistration;
         private bool closed;
         private bool saving;
+        private bool suppressWatchEvent;
         private string lastStatusKey = "StatusWaiting";
         private string customStatusText;
         private bool statusError;
@@ -530,7 +531,7 @@ namespace Bridge.IstaManualAuth
 
         private void WatchSettingChanged(object sender, RoutedEventArgs e)
         {
-            if (closed) return;
+            if (closed || suppressWatchEvent) return;
             settings.WatchEnabled = watchCheckBox.IsChecked == true;
             settings.AutoExportToWatch = autoExportCheckBox.IsChecked == true;
             settings.Save();
@@ -547,7 +548,9 @@ namespace Bridge.IstaManualAuth
                     if (dialog.ShowDialog() != System.Windows.Forms.DialogResult.OK) return;
                     settings.WatchDirectory = dialog.SelectedPath;
                     settings.WatchEnabled = true;
-                    watchCheckBox.IsChecked = true;
+                    suppressWatchEvent = true;
+                    try { watchCheckBox.IsChecked = true; }
+                    finally { suppressWatchEvent = false; }
                     watchPathText.Text = settings.WatchDirectory;
                     settings.Save();
                     RefreshWatchMonitor();

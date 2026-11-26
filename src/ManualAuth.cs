@@ -364,6 +364,7 @@ namespace Bridge.IstaManualAuth
             succeeded = false;
             errorCode = String.Empty;
             errorMessage = String.Empty;
+            ConsumeDirectReplyAborted(session);
             try {
                 CancellationToken cancellation = SessionCancellation(session);
                 cancellation.ThrowIfCancellationRequested();

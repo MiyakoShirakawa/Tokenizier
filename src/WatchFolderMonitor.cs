@@ -10,6 +10,8 @@ namespace Bridge.IstaManualAuth
     internal static class ReplyFileLoader
     {
         internal const long MaxPayloadBytes = 16 * 1024 * 1024;
+        internal const int MaxZipEntries = 256;
+        internal const int MaxJsonCandidates = 32;
 
         internal static string[] LoadCandidateTexts(string filePath)
         {
@@ -32,15 +34,16 @@ namespace Bridge.IstaManualAuth
         {
             List<string> results = new List<string>();
             using (ZipArchive archive = ZipFile.OpenRead(zipPath)) {
-                long totalUncompressed = 0;
+                if (archive.Entries.Count > MaxZipEntries)
+                    throw new InvalidOperationException(Strings.Get("ErrZipTooLarge"));
+                long totalCopied = 0;
                 foreach (ZipArchiveEntry entry in archive.Entries) {
                     if (String.IsNullOrEmpty(entry.Name)) continue;
-                    if (entry.FullName.Contains("..")) continue;
+                    if (!IsSafeZipEntryPath(entry.FullName)) continue;
                     if (!entry.Name.EndsWith(".json", StringComparison.OrdinalIgnoreCase)) continue;
-                    if (entry.Length <= 0 || entry.Length > MaxPayloadBytes)
+                    if (results.Count >= MaxJsonCandidates)
                         throw new InvalidOperationException(Strings.Get("ErrZipTooLarge"));
-                    totalUncompressed += entry.Length;
-                    if (totalUncompressed > MaxPayloadBytes * 2)
+                    if (entry.Length <= 0 || entry.Length > MaxPayloadBytes)
                         throw new InvalidOperationException(Strings.Get("ErrZipTooLarge"));
                     using (Stream stream = entry.Open())
                     using (MemoryStream ms = new MemoryStream()) {
@@ -49,16 +52,34 @@ namespace Bridge.IstaManualAuth
                         long copied = 0;
                         while ((read = stream.Read(buffer, 0, buffer.Length)) > 0) {
                             copied += read;
-                            if (copied > MaxPayloadBytes)
+                            totalCopied += read;
+                            if (copied > MaxPayloadBytes || totalCopied > MaxPayloadBytes * 2)
                                 throw new InvalidOperationException(Strings.Get("ErrZipTooLarge"));
                             ms.Write(buffer, 0, read);
                         }
+                        if (copied == 0)
+                            throw new InvalidOperationException(Strings.Get("ErrZipTooLarge"));
                         results.Add(DecodeUtf8Strict(ms.ToArray()));
                     }
                 }
             }
             if (results.Count == 0) throw new InvalidOperationException(Strings.Get("ErrZipNoJson"));
             return results.ToArray();
+        }
+
+        private static bool IsSafeZipEntryPath(string fullName)
+        {
+            if (String.IsNullOrWhiteSpace(fullName)) return false;
+            if (fullName.StartsWith("/", StringComparison.Ordinal) || fullName.StartsWith("\\", StringComparison.Ordinal)) return false;
+            for (int i = 0; i < fullName.Length; i++) {
+                if (fullName[i] < 0x20 || fullName[i] == ':' || fullName[i] == '|' || fullName[i] == '<' || fullName[i] == '>' || fullName[i] == '"')
+                    return false;
+            }
+            string[] parts = fullName.Split('/', '\\');
+            for (int i = 0; i < parts.Length; i++) {
+                if (parts[i] == "..") return false;
+            }
+            return true;
         }
 
         private static string DecodeUtf8Strict(byte[] bytes)
@@ -88,6 +109,7 @@ namespace Bridge.IstaManualAuth
             this.onCandidates = onCandidates;
             if (!Directory.Exists(this.directory))
                 throw new DirectoryNotFoundException(this.directory);
+            EnsureNoReparseAncestors(this.directory);
 
             if (autoExport) {
                 string exportPath = Path.Combine(this.directory, request.DefaultFileName);
@@ -115,6 +137,22 @@ namespace Bridge.IstaManualAuth
             pollTimer = new Timer(delegate { ScanDirectory(); }, null, 500, 500);
         }
 
+        private static void EnsureNoReparseAncestors(string directoryPath)
+        {
+            string root = Path.GetPathRoot(directoryPath);
+            string current = directoryPath;
+            while (!String.IsNullOrEmpty(current) && !String.Equals(current, root, StringComparison.OrdinalIgnoreCase)) {
+                if (Directory.Exists(current)) {
+                    DirectoryInfo di = new DirectoryInfo(current);
+                    if ((di.Attributes & FileAttributes.ReparsePoint) != 0)
+                        throw new IOException("Reparse points are not allowed in watch folder path: " + current);
+                }
+                string parent = Path.GetDirectoryName(current);
+                if (String.Equals(parent, current, StringComparison.OrdinalIgnoreCase)) break;
+                current = parent;
+            }
+        }
+
         private void OnFsEvent(object sender, FileSystemEventArgs e) { ProcessPath(e.FullPath); }
         private void OnFsRenamed(object sender, RenamedEventArgs e) { ProcessPath(e.FullPath); }
 
@@ -126,9 +164,14 @@ namespace Bridge.IstaManualAuth
 
         private static string BuildStamp(string path)
         {
-            FileInfo info = new FileInfo(path);
-            if (!info.Exists) return null;
-            return info.FullName + "|" + info.Length + "|" + info.LastWriteTimeUtc.Ticks;
+            try {
+                FileInfo info = new FileInfo(path);
+                if (!info.Exists) return null;
+                return info.FullName + "|" + info.Length + "|" + info.LastWriteTimeUtc.Ticks;
+            }
+            catch (Exception) {
+                return null;
+            }
         }
 
         private void RecordStamp(string path)
@@ -151,35 +194,41 @@ namespace Bridge.IstaManualAuth
 
         private void ScanDirectory()
         {
-            foreach (string path in EnumerateFiles()) {
-                if (disposed) return;
-                ProcessPath(path);
+            try {
+                foreach (string path in EnumerateFiles()) {
+                    if (disposed) return;
+                    ProcessPath(path);
+                }
             }
+            catch (Exception) { }
         }
 
         private void ProcessPath(string path)
         {
-            if (disposed || String.IsNullOrEmpty(path) || !IsCandidateExtension(path)) return;
-            lock (gate) {
-                if (disposed) return;
-                if (exportedFiles.Contains(path)) return;
-                string stamp = BuildStamp(path);
-                if (stamp == null || ignoredStamps.Contains(stamp)) return;
+            try {
+                if (disposed || String.IsNullOrEmpty(path) || !IsCandidateExtension(path)) return;
+                lock (gate) {
+                    if (disposed) return;
+                    if (exportedFiles.Contains(path)) return;
+                    string stamp = BuildStamp(path);
+                    if (stamp == null || ignoredStamps.Contains(stamp)) return;
 
-                string[] candidates = TryLoadWithRetry(path);
-                if (candidates == null || candidates.Length == 0) return;
+                    string[] candidates = TryLoadWithRetry(path);
+                    if (candidates == null || candidates.Length == 0) return;
 
-                if (candidates.Length == 1) {
-                    byte[] bytes = Encoding.UTF8.GetBytes(candidates[0]);
-                    if (AuthRequest.Hash(bytes) == request.RequestSha256) {
-                        ignoredStamps.Add(stamp);
-                        return;
+                    if (candidates.Length == 1) {
+                        byte[] bytes = Encoding.UTF8.GetBytes(candidates[0]);
+                        if (AuthRequest.Hash(bytes) == request.RequestSha256) {
+                            ignoredStamps.Add(stamp);
+                            return;
+                        }
                     }
+                    ignoredStamps.Add(stamp);
+                    try { onCandidates(candidates); }
+                    catch (Exception) { }
                 }
-                ignoredStamps.Add(stamp);
-                try { onCandidates(candidates); }
-                catch (Exception) { }
             }
+            catch (Exception) { }
         }
 
         private static string[] TryLoadWithRetry(string path)
@@ -188,9 +237,13 @@ namespace Bridge.IstaManualAuth
                 try {
                     return ReplyFileLoader.LoadCandidateTexts(path);
                 }
+                catch (InvalidDataException) { return null; }
                 catch (IOException) { Thread.Sleep(80); }
                 catch (UnauthorizedAccessException) { Thread.Sleep(80); }
                 catch (InvalidOperationException) { return null; }
+                catch (DecoderFallbackException) { return null; }
+                catch (ArgumentException) { return null; }
+                catch (NotSupportedException) { return null; }
             }
             return null;
         }

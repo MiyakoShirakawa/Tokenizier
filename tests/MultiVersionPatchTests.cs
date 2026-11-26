@@ -274,6 +274,23 @@ internal static class MultiVersionPatchTests
                 "V6 reports SecureTokenAuto=Unsupported and writes zero patched native DLLs");
         }
 
+        // V6b: Negative fail-closed - RegisterCallbackAndPassCertificatesToPsdz keeps SendDataToBackend but loses BuildRequestModelForPSdZInAos -> Sec4DiagPsdzAos Unsupported
+        {
+            string v6b = PrepareFixture("mv-v6b", true);
+            string bin = Path.Combine(v6b, "bin"), outDir = Path.Combine(v6b, "out"), rep = Path.Combine(v6b, "report.json");
+            RewriteModule(Path.Combine(bin, "RheingoldProgramming.dll"), mod => {
+                var reg = mod.Types.Single(t => t.FullName == "BMW.Rheingold.Programming.ConnectionManager")
+                    .Methods.Single(m => m.Name == "RegisterCallbackAndPassCertificatesToPsdz");
+                var build = reg.Body.Instructions.Single(i => i.Operand is MethodReference && ((MethodReference)i.Operand).Name == "BuildRequestModelForPSdZInAos");
+                ((MethodReference)build.Operand).Name = "MovedBuildRequestModel";
+            });
+            Check(RunNativePatchTool(bin, outDir, rep) != 0, "V6b Sec4DiagPsdzAos missing BuildRequestModel while SendDataToBackend remains fails closed");
+            var r = new JavaScriptSerializer().Deserialize<VariantReport>(File.ReadAllText(rep));
+            Check(!r.ok && ModStatus(r, "Sec4DiagPsdzAos") == "Unsupported" &&
+                (r.patchedAssemblies == null || r.patchedAssemblies.Length == 0),
+                "V6b reports Sec4DiagPsdzAos=Unsupported and writes zero files");
+        }
+
         Console.WriteLine("Passed " + count + " multi-version compatibility checks.");
         return count;
     }
