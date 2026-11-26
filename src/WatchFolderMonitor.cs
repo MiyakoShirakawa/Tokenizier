@@ -114,9 +114,11 @@ namespace Bridge.IstaManualAuth
             if (autoExport) {
                 string exportPath = Path.Combine(this.directory, request.DefaultFileName);
                 try {
-                    exportedFiles.Add(exportPath);
-                    CaptureStore.ExportRequest(request, exportPath);
-                    RecordStamp(exportPath);
+                    if (!File.Exists(exportPath) || (File.GetAttributes(exportPath) & FileAttributes.ReparsePoint) == 0) {
+                        exportedFiles.Add(exportPath);
+                        CaptureStore.ExportRequest(request, exportPath);
+                        RecordStamp(exportPath);
+                    }
                 }
                 catch (Exception) { }
             }

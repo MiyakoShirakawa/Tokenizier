@@ -1317,9 +1317,14 @@ internal static class PatchTool
                         TypeDefinition logic = sc != null ? FindType(sc, "BMW.Rheingold.RheingoldSessionController.Logic") : null;
                         if (ecu == null && logic == null) return "NotPresent";
                         if (ecu == null || logic == null) {
-                            bool hasEcuSec4 = ecu != null && ecu.Methods.Any(m => m.HasBody && (m.Name == "RequestCaAndSubCACertificates" || m.Name == "RequestCertificate" || m.Name == "HandleS29Authentication"));
-                            bool hasLogicSec4 = logic != null && logic.Methods.Any(m => m.Name == "HandleVCI" && m.Parameters.Count == 3 && m.HasBody &&
-                                m.Body.Instructions.Any(i => Calls(i, "InitVCI") || Calls(i, "CheckAuthentificationState")));
+                            bool hasEcuSec4 = ecu != null && ecu.Methods.Any(m => m.HasBody &&
+                                (m.Name == "RequestCaAndSubCACertificates" || m.Name == "RequestCertificate" || m.Name == "HandleS29Authentication" ||
+                                 (m.Name == "CheckAuthentificationState" && m.Parameters.Count == 1 &&
+                                  m.Body.Instructions.Any(i => Calls(i, "get_Sec4DiagHandler") ||
+                                      (i.Operand is string && ((string)i.Operand).IndexOf("SEC4DIAG", StringComparison.OrdinalIgnoreCase) >= 0)))));
+                            bool hasLogicSec4 = logic != null &&
+                                logic.Methods.Any(m => m.Name == "HandleVCI" && m.Parameters.Count == 3 && m.HasBody) &&
+                                logic.Methods.Any(m => m.Name == "HandleVCIDevice" && m.HasBody && m.Body.Instructions.Any(i => Calls(i, "InitVCI")));
                             if (!hasEcuSec4 && !hasLogicSec4) return "NotPresent";
                             throw new InvalidDataException("Incomplete Sec4DiagDiagnostic types.");
                         }
@@ -1329,7 +1334,14 @@ internal static class PatchTool
                         MethodDefinition initVci = ecu.Methods.FirstOrDefault(m => m.Name == "InitVCI" && m.Parameters.Count == 3 && m.HasBody);
                         MethodDefinition checkAuth = ecu.Methods.FirstOrDefault(m => m.Name == "CheckAuthentificationState" && m.Parameters.Count == 1 && m.HasBody);
                         MethodDefinition handleVci = logic.Methods.FirstOrDefault(m => m.Name == "HandleVCI" && m.Parameters.Count == 3 && m.HasBody);
-                        if (ca == null && s29 == null && handleS29 == null) return "NotPresent";
+                        if (ca == null && s29 == null && handleS29 == null) {
+                            bool hasSec4Proof = checkAuth != null && checkAuth.Body.Instructions.Any(i =>
+                                Calls(i, "get_Sec4DiagHandler") ||
+                                (i.Operand is string && ((string)i.Operand).IndexOf("SEC4DIAG", StringComparison.OrdinalIgnoreCase) >= 0));
+                            if (hasSec4Proof)
+                                throw new InvalidDataException("Incomplete Sec4DiagDiagnostic methods: CheckAuthentificationState references Sec4Diag without certificate request methods.");
+                            return "NotPresent";
+                        }
                         if (ca == null || s29 == null || handleS29 == null || initVci == null || checkAuth == null || handleVci == null)
                             throw new InvalidDataException("Incomplete Sec4DiagDiagnostic methods.");
                         var vcDeltas = new[] {

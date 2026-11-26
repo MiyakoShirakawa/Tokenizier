@@ -200,7 +200,19 @@ namespace Bridge.IstaManualAuth
         internal static void ExportRequest(AuthRequest request, string path)
         {
             request.Verify();
-            using (FileStream stream = new FileStream(path, FileMode.Create, FileAccess.Write, FileShare.None))
+            string full = Path.GetFullPath(path);
+            string root = Path.GetPathRoot(full);
+            string dir = Path.GetDirectoryName(full);
+            while (!String.IsNullOrEmpty(dir) && !String.Equals(dir, root, StringComparison.OrdinalIgnoreCase)) {
+                if (Directory.Exists(dir) && (new DirectoryInfo(dir).Attributes & FileAttributes.ReparsePoint) != 0)
+                    throw new IOException("Reparse point rejected in export path: " + dir);
+                string parent = Path.GetDirectoryName(dir);
+                if (String.Equals(parent, dir, StringComparison.OrdinalIgnoreCase)) break;
+                dir = parent;
+            }
+            if (File.Exists(full) && (File.GetAttributes(full) & FileAttributes.ReparsePoint) != 0)
+                throw new IOException("Reparse point rejected in export target: " + full);
+            using (FileStream stream = new FileStream(full, FileMode.Create, FileAccess.Write, FileShare.None))
                 stream.Write(request.PayloadBytes, 0, request.PayloadBytes.Length);
         }
 

@@ -119,6 +119,7 @@ internal static class CoreTests
             System.Diagnostics.ProcessStartInfo jpsi = new System.Diagnostics.ProcessStartInfo("cmd.exe", "/c mklink /J \"" + junctionPath + "\" \"" + junctionTarget + "\"") { CreateNoWindow = true, UseShellExecute = false };
             using (System.Diagnostics.Process jp = System.Diagnostics.Process.Start(jpsi)) { jp.WaitForExit(); }
             Throws<IOException>(delegate { using (new WatchFolderMonitor(junctionPath, request, false, delegate { })) { } }, "WatchFolderMonitor rejects directory reparse points");
+            Throws<IOException>(delegate { CaptureStore.ExportRequest(request, Path.Combine(junctionPath, "exported.json")); }, "CaptureStore.ExportRequest rejects reparse point ancestor directories");
 
             Console.WriteLine("Passed " + count + " core checks. Synthetic sessions: " + root);
             return 0;

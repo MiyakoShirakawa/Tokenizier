@@ -212,7 +212,7 @@ internal static class MultiVersionPatchTests
             File.Delete(Path.Combine(bin, "BouncyCastle.Cryptography.dll"));
             RewriteModule(Path.Combine(bin, "RheingoldVehicleCommunication.dll"), mod => {
                 var ecu = mod.Types.Single(t => t.FullName == "BMW.Rheingold.VehicleCommunication.ECUKom");
-                foreach (var m in ecu.Methods.Where(x => x.Name == "RequestCaAndSubCACertificates" || x.Name == "RequestCertificate" || x.Name == "HandleS29Authentication").ToArray())
+                foreach (var m in ecu.Methods.Where(x => x.Name == "RequestCaAndSubCACertificates" || x.Name == "RequestCertificate" || x.Name == "HandleS29Authentication" || x.Name == "CheckAuthentificationState").ToArray())
                     m.Name = "Removed_" + m.Name;
             });
             RewriteModule(Path.Combine(bin, "RheingoldCoreContracts.dll"), mod => {
@@ -289,6 +289,34 @@ internal static class MultiVersionPatchTests
             Check(!r.ok && ModStatus(r, "Sec4DiagPsdzAos") == "Unsupported" &&
                 (r.patchedAssemblies == null || r.patchedAssemblies.Length == 0),
                 "V6b reports Sec4DiagPsdzAos=Unsupported and writes zero files");
+        }
+
+        // V5b: Negative fail-closed - request methods removed while CheckAuthentificationState retains Sec4Diag references -> Sec4DiagDiagnostic Unsupported
+        {
+            string v5b = PrepareFixture("mv-v5b", true);
+            string bin = Path.Combine(v5b, "bin"), outDir = Path.Combine(v5b, "out"), rep = Path.Combine(v5b, "report.json");
+            RewriteModule(Path.Combine(bin, "RheingoldVehicleCommunication.dll"), mod => {
+                var ecu = mod.Types.Single(t => t.FullName == "BMW.Rheingold.VehicleCommunication.ECUKom");
+                foreach (var m in ecu.Methods.Where(x => x.Name == "RequestCaAndSubCACertificates" || x.Name == "RequestCertificate" || x.Name == "HandleS29Authentication").ToArray())
+                    m.Name = "Removed_" + m.Name;
+            });
+            Check(RunNativePatchTool(bin, outDir, rep) != 0, "V5b partial Sec4Diag with CheckAuthentificationState remaining fails closed");
+            var r = new JavaScriptSerializer().Deserialize<VariantReport>(File.ReadAllText(rep));
+            Check(!r.ok && ModStatus(r, "Sec4DiagDiagnostic") == "Unsupported" &&
+                (r.patchedAssemblies == null || r.patchedAssemblies.Length == 0),
+                "V5b reports Sec4DiagDiagnostic=Unsupported and writes zero files");
+        }
+
+        // V5c: Negative fail-closed - RheingoldVehicleCommunication.dll missing while RheingoldSessionController Logic::HandleVCIDevice calls InitVCI -> Sec4DiagDiagnostic Unsupported
+        {
+            string v5c = PrepareFixture("mv-v5c", true);
+            string bin = Path.Combine(v5c, "bin"), outDir = Path.Combine(v5c, "out"), rep = Path.Combine(v5c, "report.json");
+            File.Delete(Path.Combine(bin, "RheingoldVehicleCommunication.dll"));
+            Check(RunNativePatchTool(bin, outDir, rep) != 0, "V5c missing VehicleCommunication with Logic::HandleVCIDevice->InitVCI fails closed");
+            var r = new JavaScriptSerializer().Deserialize<VariantReport>(File.ReadAllText(rep));
+            Check(!r.ok && ModStatus(r, "Sec4DiagDiagnostic") == "Unsupported" &&
+                (r.patchedAssemblies == null || r.patchedAssemblies.Length == 0),
+                "V5c reports Sec4DiagDiagnostic=Unsupported and writes zero files");
         }
 
         Console.WriteLine("Passed " + count + " multi-version compatibility checks.");
