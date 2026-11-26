@@ -178,7 +178,7 @@ namespace Bridge.IstaManualAuth
                 return FinalizeReport(report, expectedVin);
             }
 
-            string trimmed = text.Trim().TrimStart('\ufeff');
+            string trimmed = text.Trim().TrimStart('\ufeff').Trim();
             if (trimmed.StartsWith("{", StringComparison.Ordinal)) {
                 InspectJsonText(trimmed, report, utcNow);
                 return FinalizeReport(report, expectedVin);
@@ -305,7 +305,7 @@ namespace Bridge.IstaManualAuth
             }
 
             // ECU validation response
-            if (HasAnyKeyIgnoreCase(root, "certificates", "ecuCertificates", "certificateBindings", "ecuBindings", "validationResults", "ecuValidation", "bindings", "certList", "ecuValidationResponse")) {
+            if (HasAnyKeyIgnoreCase(root, "certificates", "ecuCertificates", "certificateBindings", "ecuBindings", "validationResults", "ecuValidation", "bindings", "certList", "keypacks", "ecuValidationResponse")) {
                 if (report.Kind == InspectedPackageKind.Unknown) report.Kind = InspectedPackageKind.EcuValidation;
                 InspectEcuValidationObject(root, report, utcNow);
                 return;
@@ -418,6 +418,7 @@ namespace Bridge.IstaManualAuth
         private static void InspectEcuValidationObject(JsonObject root, InspectedPackageReport report, DateTime utcNow)
         {
             JsonObject nested = GetValueIgnoreCase(root, "ecuValidationResponse") as JsonObject;
+            if (nested == null) nested = GetValueIgnoreCase(root, "ecuValidation") as JsonObject;
             JsonObject target = nested ?? root;
             if (nested != null) {
                 string innerVin = ExtractFirstVin(nested);
@@ -428,11 +429,11 @@ namespace Bridge.IstaManualAuth
                 }
             }
 
-            string errCode = GetStringIgnoreCase(root, "errorCode");
-            string errMsg = GetStringIgnoreCase(root, "errorMessage");
-            if (String.IsNullOrEmpty(errCode) && nested != null) errCode = GetStringIgnoreCase(nested, "errorCode");
-            if (String.IsNullOrEmpty(errMsg) && nested != null) errMsg = GetStringIgnoreCase(nested, "errorMessage");
-            if (!String.IsNullOrEmpty(errCode) && !String.Equals(errCode, "0", StringComparison.OrdinalIgnoreCase)) {
+            string errCode = ReadScalarString(GetValueIgnoreCase(root, "errorCode"));
+            string errMsg = ReadScalarString(GetValueIgnoreCase(root, "errorMessage"));
+            if (String.IsNullOrEmpty(errCode) && nested != null) errCode = ReadScalarString(GetValueIgnoreCase(nested, "errorCode"));
+            if (String.IsNullOrEmpty(errMsg) && nested != null) errMsg = ReadScalarString(GetValueIgnoreCase(nested, "errorMessage"));
+            if (!String.IsNullOrEmpty(errCode) && !String.Equals(errCode.Trim(), "0", StringComparison.OrdinalIgnoreCase)) {
                 report.Errors.Add("ECU validation returned errorCode=" + errCode + (String.IsNullOrEmpty(errMsg) ? string.Empty : (" (" + errMsg + ")")));
             }
             InspectStatusField(root, report, false);
@@ -465,7 +466,7 @@ namespace Bridge.IstaManualAuth
 
         private static JsonArray FindFirstEcuValidationArray(JsonObject obj)
         {
-            string[] keys = { "certificates", "ecuCertificates", "certificateBindings", "ecuBindings", "validationResults", "bindings", "certList" };
+            string[] keys = { "certificates", "ecuCertificates", "certificateBindings", "ecuBindings", "validationResults", "ecuValidation", "bindings", "certList", "keypacks" };
             for (int i = 0; i < keys.Length; i++) {
                 JsonArray arr = GetValueIgnoreCase(obj, keys[i]) as JsonArray;
                 if (arr != null) return arr;
@@ -481,8 +482,8 @@ namespace Bridge.IstaManualAuth
 
             JsonObject statusObj = statusNode as JsonObject;
             if (statusObj != null) {
-                string code = GetStringIgnoreCase(statusObj, "code");
-                string errMsg = GetStringIgnoreCase(statusObj, "errorMessage");
+                string code = ReadScalarString(GetValueIgnoreCase(statusObj, "code"));
+                string errMsg = ReadScalarString(GetValueIgnoreCase(statusObj, "errorMessage"));
                 if (!String.IsNullOrWhiteSpace(code)) {
                     string trimmed = code.Trim();
                     report.OverallStatus = trimmed;
@@ -501,8 +502,7 @@ namespace Bridge.IstaManualAuth
             }
 
             if (!(statusNode is JsonArray)) {
-                string s = null;
-                try { s = statusNode.AsString(); } catch (Exception) { }
+                string s = ReadScalarString(statusNode);
                 if (!String.IsNullOrWhiteSpace(s)) {
                     string trimmed = s.Trim();
                     report.OverallStatus = trimmed;
@@ -512,6 +512,7 @@ namespace Bridge.IstaManualAuth
                            || String.Equals(trimmed, "SUCCESS", StringComparison.OrdinalIgnoreCase))
                         : (String.Equals(trimmed, "OK", StringComparison.OrdinalIgnoreCase)
                            || String.Equals(trimmed, "SUCCESS", StringComparison.OrdinalIgnoreCase)
+                           || String.Equals(trimmed, "TRUE", StringComparison.OrdinalIgnoreCase)
                            || String.Equals(trimmed, "200", StringComparison.OrdinalIgnoreCase)
                            || String.Equals(trimmed, "0200", StringComparison.OrdinalIgnoreCase)
                            || String.Equals(trimmed, "0", StringComparison.OrdinalIgnoreCase));
@@ -536,11 +537,22 @@ namespace Bridge.IstaManualAuth
             JsonObject statusObj = GetValueIgnoreCase(root, "Status") as JsonObject;
             if (statusObj != null) {
                 JsonNode overallNode = GetValueIgnoreCase(statusObj, "Overall");
+                long parsedOverall = 0;
+                bool hasOverall = false;
                 if (overallNode != null && overallNode.AsInt64().HasValue) {
-                    long overall = overallNode.AsInt64().Value;
-                    report.OverallStatus = "Overall=" + overall.ToString(CultureInfo.InvariantCulture);
-                    if (overall != 0) {
-                        report.Warnings.Add("Nonzero status Overall=" + overall.ToString(CultureInfo.InvariantCulture));
+                    parsedOverall = overallNode.AsInt64().Value;
+                    hasOverall = true;
+                } else if (overallNode != null) {
+                    string overallStr = ReadScalarString(overallNode);
+                    if (!String.IsNullOrWhiteSpace(overallStr) &&
+                        Int64.TryParse(overallStr.Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out parsedOverall)) {
+                        hasOverall = true;
+                    }
+                }
+                if (hasOverall) {
+                    report.OverallStatus = "Overall=" + parsedOverall.ToString(CultureInfo.InvariantCulture);
+                    if (parsedOverall != 0) {
+                        report.Warnings.Add("Nonzero status Overall=" + parsedOverall.ToString(CultureInfo.InvariantCulture));
                     }
                 }
             }
@@ -754,8 +766,8 @@ namespace Bridge.IstaManualAuth
             XmlReaderSettings settings = CreateSafeXmlSettings();
             string appNo = null;
             string upgIdx = null;
-            string vinFull = null;
-            string vinShort = null;
+            string lastAppNo = null;
+            string lastUpgIdx = null;
             int foundFscNodes = 0;
             List<string> xmlTargets = new List<string>();
 
@@ -780,21 +792,40 @@ namespace Bridge.IstaManualAuth
                                     String.Equals(elemName, "appNo", StringComparison.OrdinalIgnoreCase)) {
                                     CollectXmlFscTarget(ref appNo, ref upgIdx, xmlTargets);
                                     appNo = val;
+                                    lastAppNo = val;
+                                    lastUpgIdx = null;
                                 } else if (String.Equals(elemName, "upgradeIndex", StringComparison.OrdinalIgnoreCase)) {
                                     upgIdx = val;
+                                    lastUpgIdx = val;
                                     CollectXmlFscTarget(ref appNo, ref upgIdx, xmlTargets);
                                 } else if (String.Equals(elemName, "vin", StringComparison.OrdinalIgnoreCase) ||
                                            String.Equals(elemName, "vin17", StringComparison.OrdinalIgnoreCase) ||
-                                           String.Equals(elemName, "vinLong", StringComparison.OrdinalIgnoreCase)) {
-                                    if (!String.IsNullOrEmpty(val)) vinFull = val;
-                                } else if (String.Equals(elemName, "vinShort", StringComparison.OrdinalIgnoreCase) ||
+                                           String.Equals(elemName, "vinLong", StringComparison.OrdinalIgnoreCase) ||
+                                           String.Equals(elemName, "vinShort", StringComparison.OrdinalIgnoreCase) ||
                                            String.Equals(elemName, "vin7", StringComparison.OrdinalIgnoreCase)) {
-                                    if (!String.IsNullOrEmpty(val)) vinShort = val;
+                                    RecordXmlVin(val, report);
                                 } else if (String.Equals(elemName, "fsc", StringComparison.OrdinalIgnoreCase)) {
                                     byte[] fscBytes;
                                     if (TryDecodeBase64(val, out fscBytes) && fscBytes.Length > 0) {
                                         foundFscNodes++;
-                                        InspectBinaryFsc(fscBytes, report);
+                                        int binAppNo, binUpgIdx;
+                                        InspectBinaryFsc(fscBytes, report, out binAppNo, out binUpgIdx);
+                                        if (binAppNo >= 0 && !String.IsNullOrEmpty(lastAppNo)) {
+                                            int xmlApp;
+                                            if (TryParseHexInt(lastAppNo, out xmlApp) && xmlApp != binAppNo) {
+                                                report.Errors.Add(String.Format(CultureInfo.InvariantCulture,
+                                                    "XML applicationNo ({0}) does not match binary <fsc> AppNo (0x{1:X4}).", lastAppNo, binAppNo));
+                                            }
+                                        }
+                                        if (binUpgIdx >= 0 && !String.IsNullOrEmpty(lastUpgIdx)) {
+                                            int xmlUpg;
+                                            if (TryParseHexInt(lastUpgIdx, out xmlUpg) && xmlUpg != binUpgIdx) {
+                                                report.Errors.Add(String.Format(CultureInfo.InvariantCulture,
+                                                    "XML upgradeIndex ({0}) does not match binary <fsc> UpgradeIndex (0x{1:X4}).", lastUpgIdx, binUpgIdx));
+                                            }
+                                        }
+                                        lastAppNo = null;
+                                        lastUpgIdx = null;
                                     } else {
                                         report.Errors.Add("Invalid or empty Base64 in <fsc> element.");
                                     }
@@ -825,14 +856,6 @@ namespace Bridge.IstaManualAuth
                 return;
             }
 
-            string xmlVin = !String.IsNullOrEmpty(vinFull) ? vinFull : vinShort;
-            if (!String.IsNullOrEmpty(xmlVin)) {
-                if (String.IsNullOrEmpty(report.Vin)) report.Vin = xmlVin;
-                else if (!VinMatches(report.Vin, xmlVin)) {
-                    report.Errors.Add("Conflicting VIN in XML: " + report.Vin + " vs " + xmlVin);
-                }
-            }
-
             CollectXmlFscTarget(ref appNo, ref upgIdx, xmlTargets);
             for (int i = 0; i < xmlTargets.Count; i++) {
                 if (!report.TargetIds.Contains(xmlTargets[i])) report.TargetIds.Add(xmlTargets[i]);
@@ -842,6 +865,28 @@ namespace Bridge.IstaManualAuth
             if (report.ItemCount == 0 && foundFscNodes == 0 && report.Errors.Count == 0) {
                 report.Errors.Add("XML does not contain recognized FSC/SWT elements (applicationNo or fsc).");
             }
+        }
+
+        private static void RecordXmlVin(string rawVal, InspectedPackageReport report)
+        {
+            if (String.IsNullOrWhiteSpace(rawVal)) return;
+            string clean = rawVal.Trim().ToUpperInvariant();
+            if (String.IsNullOrEmpty(report.Vin)) {
+                report.Vin = clean;
+            } else if (!VinMatches(report.Vin, clean)) {
+                report.Errors.Add("Conflicting VIN in XML: " + report.Vin + " vs " + clean);
+            } else if (clean.Length > report.Vin.Length) {
+                report.Vin = clean;
+            }
+        }
+
+        private static bool TryParseHexInt(string raw, out int value)
+        {
+            value = 0;
+            if (String.IsNullOrWhiteSpace(raw)) return false;
+            string s = raw.Trim();
+            if (s.StartsWith("0x", StringComparison.OrdinalIgnoreCase)) s = s.Substring(2);
+            return Int32.TryParse(s, NumberStyles.HexNumber, CultureInfo.InvariantCulture, out value);
         }
 
         private static void CollectXmlFscTarget(ref string appNo, ref string upgIdx, List<string> xmlTargets)
@@ -855,6 +900,15 @@ namespace Bridge.IstaManualAuth
 
         private static void InspectBinaryFsc(byte[] data, InspectedPackageReport report)
         {
+            int ignoredAppNo;
+            int ignoredUpgIdx;
+            InspectBinaryFsc(data, report, out ignoredAppNo, out ignoredUpgIdx);
+        }
+
+        private static void InspectBinaryFsc(byte[] data, InspectedPackageReport report, out int parsedAppNo, out int parsedUpgIdx)
+        {
+            parsedAppNo = -1;
+            parsedUpgIdx = -1;
             if (report.Kind == InspectedPackageKind.Unknown) report.Kind = InspectedPackageKind.FscSwt;
             const int MinimalSize = 179;
             const int SignatureSize = 128;
@@ -866,6 +920,8 @@ namespace Bridge.IstaManualAuth
 
             int appNo = (data[2] << 8) | data[3];
             int upgIdx = (data[4] << 8) | data[5];
+            parsedAppNo = appNo;
+            parsedUpgIdx = upgIdx;
             int pos = 14;
             byte reqIdType = data[pos];
             int reqIdLen;
@@ -1348,6 +1404,22 @@ namespace Bridge.IstaManualAuth
         {
             JsonNode node = GetValueIgnoreCase(obj, key);
             return node != null ? node.AsString() : null;
+        }
+
+        private static string ReadScalarString(JsonNode node)
+        {
+            if (node == null || node.Kind == JsonKind.Null) return null;
+            if (node.Kind == JsonKind.String) return node.AsString();
+            if (node.Kind == JsonKind.Integer) {
+                long? v = node.AsInt64();
+                return v.HasValue ? v.Value.ToString(CultureInfo.InvariantCulture) : null;
+            }
+            if (node.Kind == JsonKind.Boolean) {
+                bool? b = node.AsBoolean();
+                return b.HasValue ? (b.Value ? "true" : "false") : null;
+            }
+            if (node.Kind == JsonKind.Double) return node.ToString();
+            return null;
         }
 
         private static string GetFirstNonEmptyString(JsonObject obj, params string[] keys)

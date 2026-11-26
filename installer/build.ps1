@@ -11,7 +11,7 @@ $releasePath=Join-Path $stagePath 'release'
 [void][IO.Directory]::CreateDirectory($releasePath)
 $approved=Get-Content -LiteralPath (Join-Path $stagePath 'evidence\authentication-acceptance.json') -Raw | ConvertFrom-Json
 $package=Get-Content -LiteralPath (Join-Path $stagePath 'dist\package.json') -Raw | ConvertFrom-Json
-if ($approved.nativeModifiedMethods -lt 39 -or $approved.tests.totalIndividualChecks -lt 833 -or -not $approved.tests.uiVerified) {throw 'Unexpected authentication staging verification.'}
+if ($approved.nativeModifiedMethods -lt 41 -or $approved.tests.totalIndividualChecks -lt 833 -or -not $approved.tests.uiVerified) {throw 'Unexpected authentication staging verification.'}
 if (($package.files | ConvertTo-Json -Depth 5 -Compress) -cne ($approved.files | ConvertTo-Json -Depth 5 -Compress)) {throw 'Package differs from verified authentication payload.'}
 foreach($source in $approved.source) {
     if((Get-FileHash -LiteralPath (Join-Path $stagePath $source.path)).Hash -ine $source.sha256) {throw ('Source changed since authentication checks: '+$source.path)}

@@ -194,6 +194,32 @@ internal static class PackageInspectorTests
         InspectedPackageReport rWrapErr = PackageInspector.InspectText(ecuWrappedErr, TestVin, "ev-wrap-err.json", FixedNow);
         Check(!rWrapErr.IsValid && rWrapErr.Kind == InspectedPackageKind.EcuValidation && rWrapErr.Errors.Any(e => e.Contains("500")),
             "EcuValidation rejects failure status.code inside ecuValidationResponse + certList");
+
+        // PR #5 Round 2 regressions: keypacks/nested ecuValidation, boolean/numeric status, string Overall, BOM+whitespace
+        string bomSpaceJson = "\ufeff   {\"VIN17\":\"" + TestVin + "\",\"ecuValidation\":{\"keypacks\":[{\"diagAddress\":\"0x29\"}]}}";
+        InspectedPackageReport rBomSpace = PackageInspector.InspectText(bomSpaceJson, TestVin, "keypacks.json", FixedNow);
+        Check(rBomSpace.IsValid && rBomSpace.Kind == InspectedPackageKind.EcuValidation && rBomSpace.TargetIds.Contains("0x29"),
+            "PackageInspector strips BOM+leading whitespace and handles nested ecuValidation + keypacks");
+
+        string leadSpaceBomJson = "  \ufeff{\"VIN17\":\"" + TestVin + "\",\"status\":\"OK\",\"signedNcd\":[{\"CAFD-SGBM-ID\":\"c1\",\"ncd\":\"AQID\"}]}";
+        InspectedPackageReport rLeadSpaceBom = PackageInspector.InspectText(leadSpaceBomJson, TestVin, "scb-bom.json", FixedNow);
+        Check(rLeadSpaceBom.IsValid && rLeadSpaceBom.Kind == InspectedPackageKind.SecureCodingJson,
+            "PackageInspector handles leading whitespace before UTF-8 BOM");
+
+        string boolFail = "{\"vin17\":\"" + TestVin + "\",\"status\":false,\"bindings\":[{\"ecu\":\"IPB\"}]}";
+        InspectedPackageReport rBoolFail = PackageInspector.InspectText(boolFail, TestVin, "bool-fail.json", FixedNow);
+        Check(!rBoolFail.IsValid && rBoolFail.Errors.Any(e => e.Contains("false")),
+            "PackageInspector rejects boolean status=false");
+
+        string numFail = "{\"vin17\":\"" + TestVin + "\",\"status\":{\"code\":500},\"bindings\":[{\"ecu\":\"IPB\"}]}";
+        InspectedPackageReport rNumFail = PackageInspector.InspectText(numFail, TestVin, "num-fail.json", FixedNow);
+        Check(!rNumFail.IsValid && rNumFail.Errors.Any(e => e.Contains("500")),
+            "PackageInspector rejects numeric status.code=500");
+
+        string strOverall = "{\"VIN17\":\"" + TestVin + "\",\"MessageFormatVersion\":2,\"Status\":{\"Overall\":\"1\",\"Detailed\":[]},\"TokenPackage\":[{\"Feature\":\"0x001A\",\"DiagnosisAddress\":\"0x12\",\"TokenId\":\"1\",\"TokenRaw\":\"0xAA\",\"SigningCert\":\"0xBB\"}]}";
+        InspectedPackageReport rStrOverall = PackageInspector.InspectText(strOverall, TestVin, "str-overall.json", FixedNow);
+        Check(rStrOverall.IsValid && rStrOverall.OverallStatus == "Overall=1" && rStrOverall.Warnings.Any(w => w.Contains("Overall=1")),
+            "PackageInspector parses string Status.Overall via Int64.TryParse");
     }
 
     private static void RunFscAndXmlTests(string tempRoot)
@@ -207,18 +233,28 @@ internal static class PackageInspectorTests
         Check(binFsc.IsValid && binFsc.Kind == InspectedPackageKind.FscSwt && binFsc.VinMatched == true && binFsc.TargetIds.Contains("0x001B/0x0001"),
             "Binary FSC parses AppNo/UpgradeIndex, VIN7, and 128-byte signature");
 
-        string xmlFsc = "<fscContainer><vinShort>8901234</vinShort><applicationNo>009C</applicationNo><upgradeIndex>0001</upgradeIndex><fsc>" + Convert.ToBase64String(fscBytes) + "</fsc></fscContainer>";
+        string xmlFsc = "<fscContainer><vinShort>8901234</vinShort><applicationNo>001B</applicationNo><upgradeIndex>0001</upgradeIndex><fsc>" + Convert.ToBase64String(fscBytes) + "</fsc></fscContainer>";
         InspectedPackageReport xmlReport = PackageInspector.InspectText(xmlFsc, TestVin, "nav.xml", FixedNow);
-        Check(xmlReport.IsValid && xmlReport.Kind == InspectedPackageKind.FscSwt && xmlReport.ItemCount == 1 && xmlReport.TargetIds.Contains("AppNo=009C/UI=0001"),
+        Check(xmlReport.IsValid && xmlReport.Kind == InspectedPackageKind.FscSwt && xmlReport.ItemCount == 1 && xmlReport.TargetIds.Contains("AppNo=001B/UI=0001"),
             "XML FSC parses vinShort and ApplicationNo/UpgradeIndex without double counting");
 
-        string badFscB64Xml = "<fscContainer><vinShort>8901234</vinShort><applicationNo>009C</applicationNo><upgradeIndex>0001</upgradeIndex><fsc>!!!not-base64!!!</fsc></fscContainer>";
+        string badFscB64Xml = "<fscContainer><vinShort>8901234</vinShort><applicationNo>001B</applicationNo><upgradeIndex>0001</upgradeIndex><fsc>!!!not-base64!!!</fsc></fscContainer>";
         InspectedPackageReport badFscXml = PackageInspector.InspectText(badFscB64Xml, TestVin, "badfsc.xml", FixedNow);
         Check(!badFscXml.IsValid && badFscXml.Errors.Count > 0, "XML FSC rejects invalid Base64 in <fsc>");
 
-        string badCertB64Xml = "<fscContainer><vinShort>8901234</vinShort><applicationNo>009C</applicationNo><upgradeIndex>0001</upgradeIndex><fsc>" + Convert.ToBase64String(fscBytes) + "</fsc><certificate>***bad***</certificate></fscContainer>";
+        string badCertB64Xml = "<fscContainer><vinShort>8901234</vinShort><applicationNo>001B</applicationNo><upgradeIndex>0001</upgradeIndex><fsc>" + Convert.ToBase64String(fscBytes) + "</fsc><certificate>***bad***</certificate></fscContainer>";
         InspectedPackageReport badCertXml = PackageInspector.InspectText(badCertB64Xml, TestVin, "badcert.xml", FixedNow);
         Check(!badCertXml.IsValid && badCertXml.CertValidity == CertValidityState.Invalid, "XML FSC rejects invalid Base64 in <certificate>");
+
+        string conflictVinXml = "<fscContainer><vin>" + TestVin + "</vin><vinShort>9999999</vinShort><applicationNo>001B</applicationNo><upgradeIndex>0001</upgradeIndex></fscContainer>";
+        InspectedPackageReport rConflictVin = PackageInspector.InspectText(conflictVinXml, TestVin, "conflict-vin.xml", FixedNow);
+        Check(!rConflictVin.IsValid && rConflictVin.Errors.Any(e => e.Contains("Conflicting VIN")),
+            "XML FSC rejects conflicting <vin> and <vinShort> tags");
+
+        string mismatchAppXml = "<fscContainer><vinShort>8901234</vinShort><applicationNo>009C</applicationNo><upgradeIndex>0001</upgradeIndex><fsc>" + Convert.ToBase64String(fscBytes) + "</fsc></fscContainer>";
+        InspectedPackageReport rMismatchApp = PackageInspector.InspectText(mismatchAppXml, TestVin, "mismatch-app.xml", FixedNow);
+        Check(!rMismatchApp.IsValid && rMismatchApp.Errors.Any(e => e.Contains("does not match binary <fsc> AppNo")),
+            "XML FSC rejects applicationNo mismatch against embedded binary <fsc>");
 
         string multiXml = "<fscList><vin>" + TestVin + "</vin><entry><applicationNo>001B</applicationNo><upgradeIndex>0001</upgradeIndex></entry><entry><applicationNo>009C</applicationNo><upgradeIndex>0002</upgradeIndex></entry></fscList>";
         InspectedPackageReport multiReport = PackageInspector.InspectText(multiXml, TestVin, "multi.xml", FixedNow);

@@ -113,12 +113,23 @@ internal static class CoreTests
             }
             Check(true, "WatchFolderMonitor absorbs corrupt zip and invalid UTF-8 without escaping thread exceptions");
 
+            string stressWatchDir = Path.Combine(root, "watch-stress");
+            Directory.CreateDirectory(stressWatchDir);
+            for (int s = 0; s < 25; s++) {
+                using (WatchFolderMonitor mon = new WatchFolderMonitor(stressWatchDir, request, false, delegate { })) {
+                    File.WriteAllBytes(Path.Combine(stressWatchDir, "item_" + s + ".zip"), new byte[] { 0x50, 0x4B, 0x03, 0x04, 0xFF });
+                    mon.ScanNow();
+                }
+            }
+            Check(true, "WatchFolderMonitor.Dispose does not deadlock under concurrent FileSystemWatcher events");
+
             string junctionTarget = Path.Combine(root, "junc-target");
             string junctionPath = Path.Combine(root, "junc-link");
             Directory.CreateDirectory(junctionTarget);
             System.Diagnostics.ProcessStartInfo jpsi = new System.Diagnostics.ProcessStartInfo("cmd.exe", "/c mklink /J \"" + junctionPath + "\" \"" + junctionTarget + "\"") { CreateNoWindow = true, UseShellExecute = false };
             using (System.Diagnostics.Process jp = System.Diagnostics.Process.Start(jpsi)) { jp.WaitForExit(); }
             Throws<IOException>(delegate { using (new WatchFolderMonitor(junctionPath, request, false, delegate { })) { } }, "WatchFolderMonitor rejects directory reparse points");
+            Throws<IOException>(delegate { CaptureStore.ExportRequest(request, Path.Combine(junctionPath, "exported.json")); }, "CaptureStore.ExportRequest rejects reparse point ancestor directories");
 
             // PR #6 review regression: KdsOffline ignores self-exported KdsRequest.json before LoadCandidatesForKind wrapping
             string kdsReqJson = "{\"vin17\":\"TEST0000000000000\",\"flow\":\"KdsOffline\"}";

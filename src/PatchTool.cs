@@ -1235,7 +1235,10 @@ internal static class PatchTool
         List<Delta> deltas = new List<Delta>();
         deltas.Add(PatchCheckEcuValidationServer(module, checkServer));
         deltas.Add(PatchRetrieveEcuValidationCertificates(module, helper, retrieve));
-        if (executeIpb != null) deltas.Add(PatchExecuteIpbEcuValidation(module, helper, executeIpb));
+        if (executeIpb != null) {
+            Delta ipbDelta = PatchExecuteIpbEcuValidation(module, helper, executeIpb);
+            if (ipbDelta != null) deltas.Add(ipbDelta);
+        }
         return deltas;
     }
 
@@ -1250,6 +1253,11 @@ internal static class PatchTool
                 if (callIdx >= 0) throw new InvalidOperationException("Multiple ExecuteEcuValidationViaBusinessServiceProgrammes calls.");
                 callIdx = i;
             }
+        }
+        if (callIdx < 0) {
+            if (o.Any(i => Calls(i, "AutomaticRenewValidation") || Calls(i, "CheckECUValidationStatus")))
+                throw new InvalidOperationException("ExecuteIPBEcuValidation missing ExecuteEcuValidationViaBusinessServiceProgrammes fallback.");
+            return null;
         }
         if (callIdx < 2 || callIdx + 1 >= o.Length ||
             o[callIdx - 2].OpCode != OpCodes.Ldarg_0 ||
@@ -1340,7 +1348,8 @@ internal static class PatchTool
 
     private static List<Delta> PatchFscImport(ModuleDefinition module, TypeDefinition helper,
         MethodDefinition dlRep, MethodDefinition dlNew, MethodDefinition checkState, MethodDefinition startMgr,
-        MethodDefinition getByAppNoFromAll, MethodDefinition refreshRefurbish, MethodDefinition retrieveActualHandle)
+        MethodDefinition getByAppNoFromAll, MethodDefinition refreshRefurbish, MethodDefinition retrieveActualHandle,
+        MethodDefinition huShowAfterStart, MethodDefinition huRefreshRef)
     {
         MethodReference getSwtRep = dlRep.Body.Instructions.Select(i => i.Operand as MethodReference)
             .FirstOrDefault(mr => mr != null && mr.Name == "GetSWTCodes");
@@ -1360,7 +1369,88 @@ internal static class PatchTool
             deltas.Add(PatchRefreshRefurbishFscCodesInCache(module, helper, refreshRefurbish, listIfscType, ifscTypeRef));
         if (retrieveActualHandle != null)
             deltas.Add(PatchRetrieveActualSwtEnablingCodesHandle(module, helper, retrieveActualHandle, listIfscType, ifscTypeRef));
+        if (huShowAfterStart != null)
+            deltas.Add(PatchActivateHeadUnitShowPageAfterStart(module, helper, huShowAfterStart));
+        if (huRefreshRef != null)
+            deltas.Add(PatchActivateHeadUnitRefreshRefurbishCache(module, helper, huRefreshRef));
         return deltas;
+    }
+
+    private static Delta PatchActivateHeadUnitShowPageAfterStart(ModuleDefinition module, TypeDefinition helper, MethodDefinition m)
+    {
+        FieldDefinition sessField = FindFieldInHierarchy(m.DeclaringType, new[] { "programmingSession", "session" }, "ProgrammingSession");
+        if (sessField == null) throw new InvalidOperationException("ActivateHeadUnitManager.programmingSession missing.");
+
+        ExpandBranches(m);
+        Delta delta = new Delta(m);
+        Instruction[] o = delta.Original;
+        int manualIdx = -1;
+        for (int i = 0; i < o.Length; i++) {
+            if (Calls(o[i], "ShowChooseDirectoryPageManual")) {
+                if (manualIdx >= 0) throw new InvalidOperationException("Multiple ShowChooseDirectoryPageManual calls.");
+                manualIdx = i;
+            }
+        }
+        if (manualIdx < 1 || manualIdx + 1 >= o.Length ||
+            o[manualIdx - 1].OpCode != OpCodes.Ldarg_0 ||
+            o[manualIdx + 1].OpCode != OpCodes.Ret)
+            throw new InvalidOperationException("Unexpected ActivateHeadUnitManager.ShowPageAfterStart layout.");
+
+        Instruction callStart = o[manualIdx - 1];
+        Instruction retInstr = o[manualIdx + 1];
+        MethodReference hook = Hook(module, helper, "ConsumeFscAborted");
+        ILProcessor il = m.Body.GetILProcessor();
+        Instruction firstNew = il.Create(OpCodes.Ldarg_0);
+        InsertBefore(m, callStart, new[] {
+            firstNew,
+            il.Create(OpCodes.Ldfld, module.ImportReference(sessField)),
+            il.Create(OpCodes.Call, hook),
+            il.Create(OpCodes.Brtrue, retInstr)
+        });
+        RedirectBranches(delta, callStart, firstNew);
+        FinalizeDelta(delta);
+        return delta;
+    }
+
+    private static Delta PatchActivateHeadUnitRefreshRefurbishCache(ModuleDefinition module, TypeDefinition helper, MethodDefinition m)
+    {
+        FieldDefinition sessField = FindFieldInHierarchy(m.DeclaringType, new[] { "programmingSession", "session" }, "ProgrammingSession");
+        if (sessField == null) throw new InvalidOperationException("ActivateHeadUnitManager.programmingSession missing.");
+
+        ExpandBranches(m);
+        Delta delta = new Delta(m);
+        Instruction[] o = delta.Original;
+        int showIdx = -1;
+        for (int i = 0; i < o.Length; i++) {
+            if (Calls(o[i], "ShowStartChooseDirectoryPage")) {
+                if (showIdx >= 0) throw new InvalidOperationException("Multiple ShowStartChooseDirectoryPage calls.");
+                showIdx = i;
+            }
+        }
+        int brtrueIdx = -1;
+        for (int i = showIdx - 1; i >= 1; i--) {
+            if ((o[i].OpCode == OpCodes.Brtrue || o[i].OpCode == OpCodes.Brtrue_S) && Calls(o[i - 1], "IsNullOrEmpty")) {
+                brtrueIdx = i;
+                break;
+            }
+        }
+        if (showIdx < 0 || brtrueIdx < 1 || brtrueIdx + 1 >= showIdx)
+            throw new InvalidOperationException("Unexpected ActivateHeadUnitManager.RefreshRefurbishFscCache layout.");
+        Instruction tryStart = o[brtrueIdx + 1];
+        if (!delta.Handlers.Any(h => h.HandlerType == ExceptionHandlerType.Catch && h.TryStart == tryStart))
+            throw new InvalidOperationException("Unexpected exception handler boundary in RefreshRefurbishFscCache.");
+
+        Instruction skipTarget = (Instruction)o[brtrueIdx].Operand;
+        MethodReference hook = Hook(module, helper, "ConsumeFscAborted");
+        ILProcessor il = m.Body.GetILProcessor();
+        InsertAfter(m, o[brtrueIdx], new[] {
+            il.Create(OpCodes.Ldarg_0),
+            il.Create(OpCodes.Ldfld, module.ImportReference(sessField)),
+            il.Create(OpCodes.Call, hook),
+            il.Create(OpCodes.Brtrue, skipTarget)
+        });
+        FinalizeDelta(delta);
+        return delta;
     }
 
     private static Delta PatchGetFscCodeByAppNoFromAll(ModuleDefinition module, TypeDefinition helper, MethodDefinition m,
@@ -2207,9 +2297,14 @@ internal static class PatchTool
                         TypeDefinition logic = sc != null ? FindType(sc, "BMW.Rheingold.RheingoldSessionController.Logic") : null;
                         if (ecu == null && logic == null) return "NotPresent";
                         if (ecu == null || logic == null) {
-                            bool hasEcuSec4 = ecu != null && ecu.Methods.Any(m => m.HasBody && (m.Name == "RequestCaAndSubCACertificates" || m.Name == "RequestCertificate" || m.Name == "HandleS29Authentication"));
-                            bool hasLogicSec4 = logic != null && logic.Methods.Any(m => m.Name == "HandleVCI" && m.Parameters.Count == 3 && m.HasBody &&
-                                m.Body.Instructions.Any(i => Calls(i, "InitVCI") || Calls(i, "CheckAuthentificationState")));
+                            bool hasEcuSec4 = ecu != null && ecu.Methods.Any(m => m.HasBody &&
+                                (m.Name == "RequestCaAndSubCACertificates" || m.Name == "RequestCertificate" || m.Name == "HandleS29Authentication" ||
+                                 (m.Name == "CheckAuthentificationState" && m.Parameters.Count == 1 &&
+                                  m.Body.Instructions.Any(i => Calls(i, "get_Sec4DiagHandler") ||
+                                      (i.Operand is string && ((string)i.Operand).IndexOf("SEC4DIAG", StringComparison.OrdinalIgnoreCase) >= 0)))));
+                            bool hasLogicSec4 = logic != null &&
+                                logic.Methods.Any(m => m.Name == "HandleVCI" && m.Parameters.Count == 3 && m.HasBody) &&
+                                logic.Methods.Any(m => m.Name == "HandleVCIDevice" && m.HasBody && m.Body.Instructions.Any(i => Calls(i, "InitVCI")));
                             if (!hasEcuSec4 && !hasLogicSec4) return "NotPresent";
                             throw new InvalidDataException("Incomplete Sec4DiagDiagnostic types.");
                         }
@@ -2219,7 +2314,14 @@ internal static class PatchTool
                         MethodDefinition initVci = ecu.Methods.FirstOrDefault(m => m.Name == "InitVCI" && m.Parameters.Count == 3 && m.HasBody);
                         MethodDefinition checkAuth = ecu.Methods.FirstOrDefault(m => m.Name == "CheckAuthentificationState" && m.Parameters.Count == 1 && m.HasBody);
                         MethodDefinition handleVci = logic.Methods.FirstOrDefault(m => m.Name == "HandleVCI" && m.Parameters.Count == 3 && m.HasBody);
-                        if (ca == null && s29 == null && handleS29 == null) return "NotPresent";
+                        if (ca == null && s29 == null && handleS29 == null) {
+                            bool hasSec4Proof = checkAuth != null && checkAuth.Body.Instructions.Any(i =>
+                                Calls(i, "get_Sec4DiagHandler") ||
+                                (i.Operand is string && ((string)i.Operand).IndexOf("SEC4DIAG", StringComparison.OrdinalIgnoreCase) >= 0));
+                            if (hasSec4Proof)
+                                throw new InvalidDataException("Incomplete Sec4DiagDiagnostic methods: CheckAuthentificationState references Sec4Diag without certificate request methods.");
+                            return "NotPresent";
+                        }
                         if (ca == null || s29 == null || handleS29 == null || initVci == null || checkAuth == null || handleVci == null)
                             throw new InvalidDataException("Incomplete Sec4DiagDiagnostic methods.");
                         var vcDeltas = new[] {
@@ -2259,8 +2361,13 @@ internal static class PatchTool
                         ModuleDefinition prog;
                         if (!modules.TryGetValue("RheingoldProgramming.dll", out prog)) return "NotPresent";
                         TypeDefinition logic = FindType(prog, "BMW.Rheingold.Programming.Controller.SecureCoding.SecureCodingLogic");
-                        MethodDefinition calc = logic == null ? null : logic.Methods.FirstOrDefault(m => m.Name == "CalculateAndSignNcd" && m.Parameters.Count == 1 && m.Parameters[0].ParameterType.FullName == "System.String" && m.HasBody);
-                        if (logic == null || calc == null) return "NotPresent";
+                        if (logic == null) return "NotPresent";
+                        MethodDefinition calc = logic.Methods.FirstOrDefault(m => m.Name == "CalculateAndSignNcd" && m.Parameters.Count == 1 && m.Parameters[0].ParameterType.FullName == "System.String" && m.HasBody);
+                        if (calc == null) {
+                            if (logic.Methods.Any(m => m.Name == "CalculateAndSignNcd" && m.HasBody))
+                                throw new InvalidOperationException("Unsupported SecureCodingLogic.CalculateAndSignNcd signature.");
+                            return "NotPresent";
+                        }
                         TypeDefinition stateType = FindType(prog, "BMW.Rheingold.Programming.ProgrammingEngine.States.CalculateNCDState");
                         MethodDefinition stateHandle = stateType == null ? null : stateType.Methods.FirstOrDefault(m => m.Name == "Handle" && m.Parameters.Count == 1 && m.HasBody);
                         TypeDefinition actionType = FindType(prog, "BMW.Rheingold.Programming.Controller.SecureCoding.Actions.RequestOnlineNcdCalculationAction");
@@ -2280,12 +2387,15 @@ internal static class PatchTool
                         if (evs == null) return "NotPresent";
                         MethodDefinition checkServer = evs.Methods.FirstOrDefault(m => m.Name == "CheckECUValidationServer" && m.Parameters.Count == 0 && m.HasBody);
                         MethodDefinition retrieve = evs.Methods.FirstOrDefault(m => m.Name == "RetrieveCertificatesFromServer" && m.Parameters.Count == 1 && m.Parameters[0].ParameterType.FullName == "System.String" && m.HasBody);
-                        if (checkServer == null && retrieve == null) return "NotPresent";
+                        if (checkServer == null && retrieve == null) {
+                            if (evs.Methods.Any(m => m.HasBody && (m.Name == "CheckECUValidationServer" || m.Name == "RetrieveCertificatesFromServer")))
+                                throw new InvalidOperationException("Unsupported ECUValidationService method signatures.");
+                            return "NotPresent";
+                        }
                         if (checkServer == null || retrieve == null)
                             throw new InvalidOperationException("ECUValidationService methods incomplete.");
                         TypeDefinition progSvc = FindType(prog, "BMW.Rheingold.Programming.ProgrammingService");
-                        MethodDefinition ipb = progSvc == null ? null : progSvc.Methods.FirstOrDefault(m => m.Name == "ExecuteIPBEcuValidation" && m.HasBody &&
-                            m.Body.Instructions.Any(i => Calls(i, "ExecuteEcuValidationViaBusinessServiceProgrammes")));
+                        MethodDefinition ipb = progSvc == null ? null : progSvc.Methods.FirstOrDefault(m => m.Name == "ExecuteIPBEcuValidation" && m.HasBody);
                         List<Delta> deltas = PatchEcuValidation(prog, helper, checkServer, retrieve, ipb);
                         moduleDeltas["RheingoldProgramming.dll"].AddRange(deltas);
                         foreach (Delta d in deltas) methods.Add("RheingoldProgramming.dll::" + d.Method.FullName);
@@ -2297,10 +2407,20 @@ internal static class PatchTool
                         if (!modules.TryGetValue("RheingoldProgramming.dll", out prog)) return "NotPresent";
                         TypeDefinition fscSvc = FindType(prog, "BMW.Rheingold.Programming.Common.FscImportService");
                         TypeDefinition fscMgr = FindType(prog, "BMW.Rheingold.Programming.Controller.FscImportManager");
-                        if (fscSvc == null || fscMgr == null) return "NotPresent";
+                        if (fscSvc == null && fscMgr == null) return "NotPresent";
+                        if (fscSvc == null || fscMgr == null) {
+                            bool hasSvc = fscSvc != null && fscSvc.Methods.Any(m => m.HasBody && (m.Name == "DownloadRepFsc" || m.Name == "DownloadNewFsc"));
+                            bool hasMgr = fscMgr != null && fscMgr.Methods.Any(m => m.HasBody && m.Name == "CheckFscImportState");
+                            if (!hasSvc && !hasMgr) return "NotPresent";
+                            throw new InvalidOperationException("Incomplete FscImport types.");
+                        }
                         MethodDefinition dlRep = fscSvc.Methods.FirstOrDefault(m => m.Name == "DownloadRepFsc" && m.Parameters.Count == 0 && m.HasBody);
                         MethodDefinition dlNew = fscSvc.Methods.FirstOrDefault(m => m.Name == "DownloadNewFsc" && m.Parameters.Count == 0 && m.HasBody);
-                        if (dlRep == null && dlNew == null) return "NotPresent";
+                        if (dlRep == null && dlNew == null) {
+                            if (fscSvc.Methods.Any(m => m.HasBody && (m.Name == "DownloadRepFsc" || m.Name == "DownloadNewFsc")))
+                                throw new InvalidOperationException("Unsupported FscImportService method signatures.");
+                            return "NotPresent";
+                        }
                         MethodDefinition checkState = fscMgr.Methods.FirstOrDefault(m => m.Name == "CheckFscImportState" && m.Parameters.Count == 0 && m.HasBody);
                         MethodDefinition startMgr = fscMgr.Methods.FirstOrDefault(m => m.Name == "Start" && m.Parameters.Count == 3 && m.HasBody);
                         if (dlRep == null || dlNew == null || checkState == null || startMgr == null)
@@ -2309,7 +2429,10 @@ internal static class PatchTool
                         MethodDefinition refreshRef = fscSvc.Methods.FirstOrDefault(m => m.Name == "RefreshRefurbishFscCodesInCache" && m.HasBody);
                         TypeDefinition retActualState = FindType(prog, "BMW.Rheingold.Programming.ProgrammingEngine.States.RetrieveActualSwtEnablingCodesState");
                         MethodDefinition retActualHandle = retActualState == null ? null : retActualState.Methods.FirstOrDefault(m => m.Name == "Handle" && m.HasBody);
-                        List<Delta> deltas = PatchFscImport(prog, helper, dlRep, dlNew, checkState, startMgr, getByAppNo, refreshRef, retActualHandle);
+                        TypeDefinition activateHu = FindType(prog, "BMW.Rheingold.Programming.Controller.ActivateHeadUnitManager");
+                        MethodDefinition huShowAfterStart = activateHu == null ? null : activateHu.Methods.FirstOrDefault(m => m.Name == "ShowPageAfterStart" && m.Parameters.Count == 0 && m.HasBody);
+                        MethodDefinition huRefreshRef = activateHu == null ? null : activateHu.Methods.FirstOrDefault(m => m.Name == "RefreshRefurbishFscCache" && m.Parameters.Count == 2 && m.HasBody);
+                        List<Delta> deltas = PatchFscImport(prog, helper, dlRep, dlNew, checkState, startMgr, getByAppNo, refreshRef, retActualHandle, huShowAfterStart, huRefreshRef);
                         moduleDeltas["RheingoldProgramming.dll"].AddRange(deltas);
                         foreach (Delta d in deltas) methods.Add("RheingoldProgramming.dll::" + d.Method.FullName);
                         return "Applied";

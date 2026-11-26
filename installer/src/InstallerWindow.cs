@@ -150,6 +150,7 @@ namespace Bridge.SfaPatch
                 case "ErrReparse": zh = "安装路径包含不受支持的链接，请使用 ISTA 的实际目录。"; en = "Unsupported link in path; use actual ISTA folder."; ja = "パスにリンクが含まれています。実際のフォルダを指定してください。"; break;
                 case "ErrAccessDenied": zh = "无法写入目标位置，请以管理员身份运行并检查权限。"; en = "Access denied; check permissions."; ja = "書き込み権限がありません。管理者権限を確認してください。"; break;
                 case "ErrNotIstaDir": zh = "请选择包含 TesterGUI 文件夹的 ISTA 根目录。"; en = "Please select an ISTA root folder containing TesterGUI."; ja = "TesterGUI を含む ISTA ルートを選択してください。"; break;
+                case "ErrNetworkDrive": zh = "不支持网络路径或映射盘，请选择本地磁盘上的 ISTA 目录。"; en = "Network paths are not supported. Select a local ISTA directory."; ja = "ネットワークパスは非対応です。ローカルディスクの ISTA フォルダを選択してください。"; break;
                 case "ErrUnsupportedStructure": zh = "无法识别此版本的认证接入点，文件未修改。"; en = "Unsupported ISTA version structure; no files changed."; ja = "このバージョンの構成に対応していません（ファイル未変更）。"; break;
                 case "ErrBusy": zh = "另一项补丁操作正在进行，请稍后重试。"; en = "Another patch operation is running."; ja = "別のパッチ処理が実行中です。"; break;
                 case "ErrPowerShell": zh = "无法运行安装检查，请确认 Windows PowerShell 可用。"; en = "Cannot run installer check; verify Windows PowerShell."; ja = "確認スクリプトを実行できません。"; break;
@@ -207,6 +208,7 @@ namespace Bridge.SfaPatch
         private readonly TableLayoutPanel moduleGrid;
         private readonly Dictionary<string, Label> moduleNameLabels = new Dictionary<string, Label>();
         private readonly Dictionary<string, Label> moduleStatusLabels = new Dictionary<string, Label>();
+        private readonly List<Font> ownedFonts = new List<Font>();
         private string selectedRoot;
 
         // Tab 2: Optimize
@@ -238,6 +240,27 @@ namespace Bridge.SfaPatch
         internal OperationResult LastResult { get; private set; }
         internal int ActiveTabIndex { get { return activeTabIndex; } }
 
+        private Font MakeFont(string familyName, float size, FontStyle style)
+        {
+            Font f = new Font(familyName, size, style);
+            ownedFonts.Add(f);
+            return f;
+        }
+
+        private Font MakeFont(Font prototype, FontStyle style)
+        {
+            Font f = new Font(prototype, style);
+            ownedFonts.Add(f);
+            return f;
+        }
+
+        private Font MakeFont(FontFamily family, float size, FontStyle style)
+        {
+            Font f = new Font(family, size, style);
+            ownedFonts.Add(f);
+            return f;
+        }
+
         internal InstallerWindow(string root)
             : this(root, null)
         {
@@ -259,7 +282,7 @@ namespace Bridge.SfaPatch
             ClientSize = new Size(600, 560);
             MinimumSize = new Size(600, 560);
             MaximumSize = new Size(600, 560);
-            Font = new Font("Microsoft YaHei UI", 9.5f);
+            Font = MakeFont("Microsoft YaHei UI", 9.5f, FontStyle.Regular);
             AutoScaleMode = AutoScaleMode.Dpi;
             BackColor = CanvasGray;
             ForeColor = TextPrimary;
@@ -284,7 +307,7 @@ namespace Bridge.SfaPatch
 
             headerTitle = new Label {
                 Dock = DockStyle.Fill,
-                Font = new Font(Font.FontFamily, 11.5f, FontStyle.Bold),
+                Font = MakeFont(Font.FontFamily, 11.5f, FontStyle.Bold),
                 ForeColor = Color.White,
                 Padding = new Padding(20, 0, 0, 0),
                 TextAlign = ContentAlignment.MiddleLeft
@@ -327,7 +350,7 @@ namespace Bridge.SfaPatch
                     FlatStyle = FlatStyle.Flat,
                     BackColor = Color.White,
                     ForeColor = TextMuted,
-                    Font = new Font(Font, FontStyle.Bold),
+                    Font = MakeFont(Font, FontStyle.Bold),
                     Margin = Padding.Empty,
                     TabStop = true
                 };
@@ -364,7 +387,7 @@ namespace Bridge.SfaPatch
             dirHeader.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
             dirHeader.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 45));
             dirHeader.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 55));
-            dirTitleLabel = new Label { Dock = DockStyle.Fill, Font = new Font(Font, FontStyle.Bold), TextAlign = ContentAlignment.MiddleLeft };
+            dirTitleLabel = new Label { Dock = DockStyle.Fill, Font = MakeFont(Font, FontStyle.Bold), TextAlign = ContentAlignment.MiddleLeft };
             versionLabel = new Label { Dock = DockStyle.Fill, ForeColor = TextMuted, TextAlign = ContentAlignment.MiddleRight };
             dirHeader.Controls.Add(dirTitleLabel, 0, 0);
             dirHeader.Controls.Add(versionLabel, 1, 0);
@@ -376,7 +399,7 @@ namespace Bridge.SfaPatch
             pathRow.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 80));
 
             Panel pathPanel = new Panel { Dock = DockStyle.Fill, BackColor = Color.White, BorderStyle = BorderStyle.None, Margin = new Padding(0, 2, 8, 2), Padding = new Padding(10, 7, 10, 5) };
-            pathBox = new TextBox { Dock = DockStyle.Fill, BorderStyle = BorderStyle.None, ReadOnly = true, TabStop = false, BackColor = Color.White, ForeColor = ForeColor, Font = new Font("Consolas", 9.5f) };
+            pathBox = new TextBox { Dock = DockStyle.Fill, BorderStyle = BorderStyle.None, ReadOnly = true, TabStop = false, BackColor = Color.White, ForeColor = ForeColor, Font = MakeFont("Consolas", 9.5f, FontStyle.Regular) };
             pathPanel.Controls.Add(pathBox);
 
             browse = FlatButton("", false);
@@ -394,7 +417,7 @@ namespace Bridge.SfaPatch
             for (int i = 0; i < modIds.Length; i++) {
                 moduleGrid.RowStyles.Add(new RowStyle(SizeType.Percent, 100f / modIds.Length));
                 Label nameLbl = new Label { Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleLeft };
-                Label statLbl = new Label { Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleRight, Font = new Font(Font, FontStyle.Bold), ForeColor = TextMuted };
+                Label statLbl = new Label { Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleRight, Font = MakeFont(Font, FontStyle.Bold), ForeColor = TextMuted };
                 moduleNameLabels[modIds[i]] = nameLbl;
                 moduleStatusLabels[modIds[i]] = statLbl;
                 moduleGrid.Controls.Add(nameLbl, 0, i);
@@ -403,7 +426,7 @@ namespace Bridge.SfaPatch
             moduleBox.Controls.Add(moduleGrid);
             patchContent.Controls.Add(moduleBox, 0, 2);
 
-            status = new Label { Dock = DockStyle.Fill, Font = new Font(Font, FontStyle.Bold), TextAlign = ContentAlignment.MiddleLeft, Margin = new Padding(0, 4, 0, 0) };
+            status = new Label { Dock = DockStyle.Fill, Font = MakeFont(Font, FontStyle.Bold), TextAlign = ContentAlignment.MiddleLeft, Margin = new Padding(0, 4, 0, 0) };
             patchContent.Controls.Add(status, 0, 3);
             patchLayout.Controls.Add(patchContent, 0, 0);
 
@@ -455,11 +478,11 @@ namespace Bridge.SfaPatch
                     Dock = DockStyle.Fill,
                     Checked = true,
                     ForeColor = TextPrimary,
-                    Font = new Font(Font, FontStyle.Bold),
+                    Font = MakeFont(Font, FontStyle.Bold),
                     TextAlign = ContentAlignment.MiddleLeft
                 };
                 Label countLbl = new Label { Dock = DockStyle.Fill, ForeColor = TextMuted, TextAlign = ContentAlignment.MiddleRight };
-                Label stateLbl = new Label { Dock = DockStyle.Fill, Font = new Font(Font, FontStyle.Bold), TextAlign = ContentAlignment.MiddleRight };
+                Label stateLbl = new Label { Dock = DockStyle.Fill, Font = MakeFont(Font, FontStyle.Bold), TextAlign = ContentAlignment.MiddleRight };
                 optChecks[gid] = cb;
                 optCounts[gid] = countLbl;
                 optStates[gid] = stateLbl;
@@ -471,7 +494,7 @@ namespace Bridge.SfaPatch
             optOuter.Controls.Add(optCard, 0, 0);
             optOuter.Controls.Add(new Panel { Dock = DockStyle.Fill, BackColor = CanvasGray }, 0, 1);
 
-            optStatus = new Label { Dock = DockStyle.Fill, Font = new Font(Font, FontStyle.Bold), ForeColor = TextMuted, TextAlign = ContentAlignment.MiddleLeft };
+            optStatus = new Label { Dock = DockStyle.Fill, Font = MakeFont(Font, FontStyle.Bold), ForeColor = TextMuted, TextAlign = ContentAlignment.MiddleLeft };
             optOuter.Controls.Add(optStatus, 0, 2);
 
             TableLayoutPanel optFooter = new TableLayoutPanel { Dock = DockStyle.Fill, Margin = Padding.Empty, ColumnCount = 3, RowCount = 1 };
@@ -509,7 +532,7 @@ namespace Bridge.SfaPatch
             settingsGrid.RowStyles.Add(new RowStyle(SizeType.Absolute, 20));
             settingsGrid.RowStyles.Add(new RowStyle(SizeType.Absolute, 24));
 
-            chkWatchEnabled = new CheckBox { Dock = DockStyle.Fill, Font = new Font(Font, FontStyle.Bold), ForeColor = TextPrimary };
+            chkWatchEnabled = new CheckBox { Dock = DockStyle.Fill, Font = MakeFont(Font, FontStyle.Bold), ForeColor = TextPrimary };
             settingsGrid.Controls.Add(chkWatchEnabled, 0, 0);
 
             TableLayoutPanel watchRow = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 3, RowCount = 1, Margin = Padding.Empty };
@@ -518,7 +541,7 @@ namespace Bridge.SfaPatch
             watchRow.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 76));
             watchRow.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 72));
             Panel watchBoxWrap = new Panel { Dock = DockStyle.Fill, BackColor = CanvasGray, Margin = new Padding(0, 2, 6, 2), Padding = new Padding(8, 6, 8, 4) };
-            watchDirBox = new TextBox { Dock = DockStyle.Fill, BorderStyle = BorderStyle.None, BackColor = CanvasGray, ForeColor = TextPrimary, Font = new Font("Consolas", 9f) };
+            watchDirBox = new TextBox { Dock = DockStyle.Fill, BorderStyle = BorderStyle.None, BackColor = CanvasGray, ForeColor = TextPrimary, Font = MakeFont("Consolas", 9f, FontStyle.Regular) };
             watchBoxWrap.Controls.Add(watchDirBox);
             watchBrowseBtn = FlatButton("", false);
             watchBrowseBtn.Margin = new Padding(0, 2, 6, 2);
@@ -551,8 +574,8 @@ namespace Bridge.SfaPatch
             timeoutRow.Controls.Add(settingsSaveBtn, 3, 0);
             settingsGrid.Controls.Add(timeoutRow, 0, 3);
 
-            settingsPathLabel = new Label { Dock = DockStyle.Fill, ForeColor = TextMuted, Font = new Font(Font.FontFamily, 7.8f), TextAlign = ContentAlignment.MiddleLeft, AutoEllipsis = true };
-            settingsStatusLabel = new Label { Dock = DockStyle.Fill, Font = new Font(Font, FontStyle.Bold), TextAlign = ContentAlignment.MiddleLeft, AutoEllipsis = true };
+            settingsPathLabel = new Label { Dock = DockStyle.Fill, ForeColor = TextMuted, Font = MakeFont(Font.FontFamily, 7.8f, FontStyle.Regular), TextAlign = ContentAlignment.MiddleLeft, AutoEllipsis = true };
+            settingsStatusLabel = new Label { Dock = DockStyle.Fill, Font = MakeFont(Font, FontStyle.Bold), TextAlign = ContentAlignment.MiddleLeft, AutoEllipsis = true };
             settingsGrid.Controls.Add(settingsPathLabel, 0, 4);
             settingsGrid.Controls.Add(settingsStatusLabel, 0, 5);
             settingsCard.Controls.Add(settingsGrid);
@@ -571,22 +594,22 @@ namespace Bridge.SfaPatch
             verifyHeader.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
             verifyHeader.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 60));
             verifyHeader.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 40));
-            verifyTitleLabel = new Label { Dock = DockStyle.Fill, Font = new Font(Font, FontStyle.Bold), TextAlign = ContentAlignment.MiddleLeft };
-            verifyBadgeLabel = new Label { Dock = DockStyle.Fill, Font = new Font(Font, FontStyle.Bold), TextAlign = ContentAlignment.MiddleRight, ForeColor = TextMuted };
+            verifyTitleLabel = new Label { Dock = DockStyle.Fill, Font = MakeFont(Font, FontStyle.Bold), TextAlign = ContentAlignment.MiddleLeft };
+            verifyBadgeLabel = new Label { Dock = DockStyle.Fill, Font = MakeFont(Font, FontStyle.Bold), TextAlign = ContentAlignment.MiddleRight, ForeColor = TextMuted };
             verifyHeader.Controls.Add(verifyTitleLabel, 0, 0);
             verifyHeader.Controls.Add(verifyBadgeLabel, 1, 0);
             verifyGrid.Controls.Add(verifyHeader, 0, 0);
 
             TableLayoutPanel verifyBar = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 5, RowCount = 1, Margin = Padding.Empty };
             verifyBar.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
-            verifyBar.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 58));
-            verifyBar.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 168));
+            verifyBar.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 52));
+            verifyBar.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 164));
             verifyBar.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-            verifyBar.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 96));
-            verifyBar.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 96));
+            verifyBar.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 116));
+            verifyBar.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 118));
             verifyVinLabel = new Label { Dock = DockStyle.Fill, Text = "VIN17", Margin = Padding.Empty, ForeColor = TextMuted, TextAlign = ContentAlignment.MiddleLeft };
             Panel vinBoxWrap = new Panel { Dock = DockStyle.Fill, BackColor = CanvasGray, Margin = new Padding(0, 2, 0, 2), Padding = new Padding(8, 6, 8, 4) };
-            verifyVinBox = new TextBox { Dock = DockStyle.Fill, BorderStyle = BorderStyle.None, BackColor = CanvasGray, ForeColor = TextPrimary, MaxLength = 17, CharacterCasing = CharacterCasing.Upper, Font = new Font("Consolas", 9f) };
+            verifyVinBox = new TextBox { Dock = DockStyle.Fill, BorderStyle = BorderStyle.None, BackColor = CanvasGray, ForeColor = TextPrimary, MaxLength = 17, CharacterCasing = CharacterCasing.Upper, Font = MakeFont("Consolas", 9f, FontStyle.Regular) };
             vinBoxWrap.Controls.Add(verifyVinBox);
             verifyOpenBtn = FlatButton("", false);
             verifyOpenBtn.Margin = new Padding(0, 2, 6, 2);
@@ -602,12 +625,12 @@ namespace Bridge.SfaPatch
             verifyGrid.Controls.Add(verifyBar, 0, 1);
 
             Panel inputWrap = new Panel { Dock = DockStyle.Fill, BackColor = CanvasGray, Margin = new Padding(0, 4, 0, 4), Padding = new Padding(8, 5, 8, 5) };
-            verifyInputBox = new TextBox { Dock = DockStyle.Fill, Multiline = true, MaxLength = 0, BorderStyle = BorderStyle.None, BackColor = CanvasGray, ForeColor = TextPrimary, ScrollBars = ScrollBars.Vertical, Font = new Font("Consolas", 8.5f), AllowDrop = true };
+            verifyInputBox = new TextBox { Dock = DockStyle.Fill, Multiline = true, MaxLength = 0, BorderStyle = BorderStyle.None, BackColor = CanvasGray, ForeColor = TextPrimary, ScrollBars = ScrollBars.Vertical, Font = MakeFont("Consolas", 8.5f, FontStyle.Regular), AllowDrop = true };
             inputWrap.Controls.Add(verifyInputBox);
             verifyGrid.Controls.Add(inputWrap, 0, 2);
 
             Panel resultWrap = new Panel { Dock = DockStyle.Fill, BackColor = CanvasGray, Margin = Padding.Empty, Padding = new Padding(8, 5, 8, 5) };
-            verifyResultBox = new TextBox { Dock = DockStyle.Fill, Multiline = true, ReadOnly = true, TabStop = false, BorderStyle = BorderStyle.None, BackColor = CanvasGray, ForeColor = TextPrimary, ScrollBars = ScrollBars.Vertical, Font = new Font("Consolas", 8.5f), AllowDrop = true };
+            verifyResultBox = new TextBox { Dock = DockStyle.Fill, Multiline = true, ReadOnly = true, TabStop = false, BorderStyle = BorderStyle.None, BackColor = CanvasGray, ForeColor = TextPrimary, ScrollBars = ScrollBars.Vertical, Font = MakeFont("Consolas", 8.5f, FontStyle.Regular), AllowDrop = true };
             resultWrap.Controls.Add(verifyResultBox);
             verifyGrid.Controls.Add(resultWrap, 0, 3);
             verifyCard.Controls.Add(verifyGrid);
@@ -698,7 +721,7 @@ namespace Bridge.SfaPatch
                 ForeColor = Color.White,
                 BackColor = NavyHeader,
                 Margin = Padding.Empty,
-                Font = new Font(Font.FontFamily, isClose ? 11.5f : 9f, FontStyle.Bold),
+                Font = MakeFont(Font.FontFamily, isClose ? 11.5f : 9f, FontStyle.Bold),
                 TabStop = false
             };
             btn.FlatAppearance.BorderSize = 0;
@@ -782,7 +805,10 @@ namespace Bridge.SfaPatch
                 }
                 catch (Exception ex) {
                     status.ForeColor = StatusRed;
-                    status.Text = ex is InvalidDataException ? InstallerText.Get("ErrNotIstaDir") : ex.Message;
+                    string errKey = ex.Data != null ? (ex.Data["ErrorKey"] as string) : null;
+                    status.Text = !String.IsNullOrEmpty(errKey)
+                        ? InstallerText.Get(errKey, ex.Message)
+                        : (ex is InvalidDataException ? InstallerText.Get("ErrNotIstaDir") : ex.Message);
                 }
             }
         }
@@ -817,13 +843,15 @@ namespace Bridge.SfaPatch
         {
             if (Busy) return;
             string errKey = null;
-            string dir = watchDirBox.Text == null ? "" : watchDirBox.Text.Trim();
-            if (String.IsNullOrEmpty(dir) || !InstallerSettings.ValidateWatchDirectory(dir, true, out errKey)) {
-                lastSettingsStatusKey = String.IsNullOrEmpty(dir) ? "ErrWatchDirRequired" : errKey;
+            string rawDir = watchDirBox.Text == null ? "" : watchDirBox.Text.Trim();
+            if (String.IsNullOrEmpty(rawDir) || !InstallerSettings.ValidateWatchDirectory(rawDir, true, out errKey)) {
+                lastSettingsStatusKey = String.IsNullOrEmpty(rawDir) ? "ErrWatchDirRequired" : errKey;
                 lastSettingsError = true;
                 RenderSettingsFeedback();
                 return;
             }
+            string dir = InstallerSettings.NormalizeWatchDirectory(rawDir);
+            watchDirBox.Text = dir;
             if (!Directory.Exists(dir)) {
                 lastSettingsStatusKey = "ErrWatchDirInvalid";
                 lastSettingsError = true;
@@ -839,13 +867,15 @@ namespace Bridge.SfaPatch
         private void SaveToolSettings()
         {
             string errKey;
-            string dir = watchDirBox.Text == null ? "" : watchDirBox.Text.Trim();
-            if (!InstallerSettings.ValidateWatchDirectory(dir, chkWatchEnabled.Checked, out errKey)) {
+            string rawDir = watchDirBox.Text == null ? "" : watchDirBox.Text.Trim();
+            if (!InstallerSettings.ValidateWatchDirectory(rawDir, chkWatchEnabled.Checked, out errKey)) {
                 lastSettingsStatusKey = errKey;
                 lastSettingsError = true;
                 RenderSettingsFeedback();
                 return;
             }
+            string dir = InstallerSettings.NormalizeWatchDirectory(rawDir);
+            watchDirBox.Text = dir;
             InstallerSettings next = new InstallerSettings {
                 Language = InstallerText.CurrentLanguage,
                 LastIstaPath = selectedRoot ?? InstallerSettings.Load().LastIstaPath,
@@ -1048,7 +1078,7 @@ namespace Bridge.SfaPatch
                 Dock = DockStyle.Fill,
                 Margin = Padding.Empty,
                 FlatStyle = FlatStyle.Flat,
-                Font = new Font(Font, FontStyle.Bold)
+                Font = MakeFont(Font, FontStyle.Bold)
             };
             button.FlatAppearance.BorderSize = 0;
             button.FlatAppearance.MouseOverBackColor = primary ? PrimaryHover : SecondaryHover;
@@ -1067,6 +1097,10 @@ namespace Bridge.SfaPatch
             if (disposing) {
                 if (engine != null) engine.Dispose();
                 toolTip.Dispose();
+                for (int i = 0; i < ownedFonts.Count; i++) {
+                    if (ownedFonts[i] != null) ownedFonts[i].Dispose();
+                }
+                ownedFonts.Clear();
             }
             base.Dispose(disposing);
         }
@@ -1157,6 +1191,8 @@ namespace Bridge.SfaPatch
 
         private void ShowNotices()
         {
+            using (Font titleFont = new Font(Font.FontFamily, 10.5f, FontStyle.Bold))
+            using (Font boxFont = new Font("Consolas", 9.5f))
             using (Form noticeForm = new Form {
                 FormBorderStyle = FormBorderStyle.None,
                 Text = InstallerText.Get("Notices"),
@@ -1177,7 +1213,7 @@ namespace Bridge.SfaPatch
                 bar.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 42));
                 Label barTitle = new Label {
                     Dock = DockStyle.Fill, Text = InstallerText.Get("Notices"),
-                    Font = new Font(Font.FontFamily, 10.5f, FontStyle.Bold),
+                    Font = titleFont,
                     ForeColor = Color.White, Padding = new Padding(16, 0, 0, 0), TextAlign = ContentAlignment.MiddleLeft
                 };
                 MouseEventHandler dragNotice = delegate(object s, MouseEventArgs e) {
@@ -1200,7 +1236,7 @@ namespace Bridge.SfaPatch
                     Multiline = true, ReadOnly = true, BorderStyle = BorderStyle.None, TabStop = false,
                     BackColor = Color.White, ForeColor = TextPrimary,
                     ScrollBars = ScrollBars.Vertical, Dock = DockStyle.Fill,
-                    Font = new Font("Consolas", 9.5f), Text = Encoding.UTF8.GetString(PackageWorkspace.Resource(file))
+                    Font = boxFont, Text = Encoding.UTF8.GetString(PackageWorkspace.Resource(file))
                 };
                 textWrap.Controls.Add(box);
                 grid.Controls.Add(textWrap, 0, 1);

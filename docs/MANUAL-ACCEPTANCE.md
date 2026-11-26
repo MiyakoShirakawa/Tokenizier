@@ -1,12 +1,12 @@
 # ISTA 离线工作台与人工接入验收
 
-## 已验证范围（2026-11-26）
+## 已验证范围（2026-11-27）
 
-- **11 模块全链路离线原生调用链**：在完全无 AOS 账号及无外网环境下，通过真实 `AuthWindow` + 本地监听文件夹（支持 `.json` / `.zip` / `.xml` / `.fsc` / `.der` / `.cer`）配合真实修补后的 ISTA 4.60 程序集，离线跑通：
+- **11 模块全链路离线原生调用链**：在完全无 AOS 账号及无外网环境下，通过真实 `AuthWindow` + 本地监听文件夹（支持 `.json` / `.zip` / `.xml` / `.fsc` / `.der` / `.cer`）配合真实修补后的 ISTA 4.60 程序集（41 个原生接入方法），离线跑通：
   - 模块 1–6：ECU 自动/手动 SFA 令牌、SFA 整车包、编程保护令牌（SEM）、Sec4Diag 诊断认证、PSdZ AOS S29 证书；
   - 模块 7–9：安全设码 2.0（`SecureCoding` SCB JSON 与离线 `.ncd` `.zip`）、模块证书校验（`EcuValidation` / IPB 自动续期）、SWT / FSC 导入与缓存边缘钩子；
   - 模块 10–11：`KdsOffline` 部件防盗保护离线导入与释放锁清理、`HddNavFsc` 本地卡/监听目录导航 FSC 注入。
-- **3 标签页离线工作台与跨版本验证**：通过 V1–V14 构造版本变异矩阵、`PackageInspector`（21 项）、`IstaOptimizer`（26 项，4 组 41 项 ISTA 4.60 实效键可逆备份还原）、3 标签页无边框 UI 及本机 `E:\ISTA`（4.60.30.33676）38/38 CLR/JIT、`ISTAGUI.exe` 离线冒烟与 HKLM 无损还原全项实测。
+- **3 标签页离线工作台与跨版本验证**：通过 V1–V14 构造版本变异矩阵（52 项）、`PackageInspector`（42 项）、`IstaOptimizer`（26 项，4 组 41 项 ISTA 4.60 实效键单事务可逆备份还原）、3 标签页无边框 UI（297 项，含 Tab 3 ZH/EN/JA 无裁切检查）；最终合并后将在本机 `E:\ISTA`（4.60.30.33676）执行 41/41 CLR/JIT、`ISTAGUI.exe` 离线冒烟与 HKLM 无损还原全项实测。
 
 ## 实车验收与日常工作流步骤
 

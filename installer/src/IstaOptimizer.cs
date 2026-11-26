@@ -254,23 +254,25 @@ namespace Bridge.SfaPatch
             }
             if (toApply.Count == 0) return 0;
 
-            EnsureBackupDirectorySafe();
+            using (PathGuard guard = new PathGuard()) {
+                EnsureBackupDirectorySafe(guard);
 
-            Dictionary<string, BackupRecord> backup = LoadBackupStrict();
-            bool backupModified = false;
+                Dictionary<string, BackupRecord> backup = LoadBackupStrict(guard);
+                bool backupModified = false;
 
-            for (int i = 0; i < toApply.Count; i++) {
-                OptimizationEntry entry = toApply[i];
-                if (!backup.ContainsKey(entry.KeyName)) {
-                    RegistryValueSnapshot current;
-                    store.TryGetValue(entry.KeyName, out current);
-                    backup[entry.KeyName] = BackupRecord.FromSnapshot(entry.KeyName, current);
-                    backupModified = true;
+                for (int i = 0; i < toApply.Count; i++) {
+                    OptimizationEntry entry = toApply[i];
+                    if (!backup.ContainsKey(entry.KeyName)) {
+                        RegistryValueSnapshot current;
+                        store.TryGetValue(entry.KeyName, out current);
+                        backup[entry.KeyName] = BackupRecord.FromSnapshot(entry.KeyName, current);
+                        backupModified = true;
+                    }
                 }
-            }
 
-            if (backupModified) {
-                SaveBackupAtomic(backup);
+                if (backupModified) {
+                    SaveBackupAtomic(guard, backup);
+                }
             }
 
             int written = 0;
@@ -290,31 +292,33 @@ namespace Bridge.SfaPatch
             HashSet<OptimizationGroupId> groupSet = new HashSet<OptimizationGroupId>(groups);
             if (groupSet.Count == 0 || !File.Exists(backupPath)) return 0;
 
-            EnsureBackupDirectorySafe();
+            using (PathGuard guard = new PathGuard()) {
+                EnsureBackupDirectorySafe(guard);
 
-            Dictionary<string, BackupRecord> backup = LoadBackupStrict();
-            if (backup.Count == 0) return 0;
+                Dictionary<string, BackupRecord> backup = LoadBackupStrict(guard);
+                if (backup.Count == 0) return 0;
 
-            int restored = 0;
-            for (int i = 0; i < Entries.Length; i++) {
-                OptimizationEntry entry = Entries[i];
-                if (!groupSet.Contains(entry.GroupId)) continue;
-                BackupRecord record;
-                if (backup.TryGetValue(entry.KeyName, out record)) {
-                    store.RestoreValue(entry.KeyName, record.ToSnapshot());
-                    backup.Remove(entry.KeyName);
-                    restored++;
+                int restored = 0;
+                for (int i = 0; i < Entries.Length; i++) {
+                    OptimizationEntry entry = Entries[i];
+                    if (!groupSet.Contains(entry.GroupId)) continue;
+                    BackupRecord record;
+                    if (backup.TryGetValue(entry.KeyName, out record)) {
+                        store.RestoreValue(entry.KeyName, record.ToSnapshot());
+                        backup.Remove(entry.KeyName);
+                        restored++;
+                    }
                 }
-            }
 
-            if (restored > 0) {
-                if (backup.Count == 0) {
-                    DeleteBackupFile();
-                } else {
-                    SaveBackupAtomic(backup);
+                if (restored > 0) {
+                    if (backup.Count == 0) {
+                        DeleteBackupFile(guard);
+                    } else {
+                        SaveBackupAtomic(guard, backup);
+                    }
                 }
+                return restored;
             }
-            return restored;
         }
 
         public int RestoreAll()
@@ -322,23 +326,25 @@ namespace Bridge.SfaPatch
             EnsureIstaNotRunning();
             if (!File.Exists(backupPath)) return 0;
 
-            EnsureBackupDirectorySafe();
+            using (PathGuard guard = new PathGuard()) {
+                EnsureBackupDirectorySafe(guard);
 
-            Dictionary<string, BackupRecord> backup = LoadBackupStrict();
-            if (backup.Count == 0) return 0;
+                Dictionary<string, BackupRecord> backup = LoadBackupStrict(guard);
+                if (backup.Count == 0) return 0;
 
-            int restored = 0;
-            List<string> keys = new List<string>(backup.Keys);
-            for (int i = 0; i < keys.Count; i++) {
-                string keyName = keys[i];
-                if (!AllowedKeySet.Contains(keyName)) continue;
-                BackupRecord record = backup[keyName];
-                store.RestoreValue(keyName, record.ToSnapshot());
-                restored++;
+                int restored = 0;
+                List<string> keys = new List<string>(backup.Keys);
+                for (int i = 0; i < keys.Count; i++) {
+                    string keyName = keys[i];
+                    if (!AllowedKeySet.Contains(keyName)) continue;
+                    BackupRecord record = backup[keyName];
+                    store.RestoreValue(keyName, record.ToSnapshot());
+                    restored++;
+                }
+
+                DeleteBackupFile(guard);
+                return restored;
             }
-
-            DeleteBackupFile();
-            return restored;
         }
 
         private void EnsureIstaNotRunning()
@@ -376,18 +382,16 @@ namespace Bridge.SfaPatch
             return str != null && String.Equals(str, targetValue, StringComparison.OrdinalIgnoreCase);
         }
 
-        private void EnsureBackupDirectorySafe()
+        private void EnsureBackupDirectorySafe(PathGuard guard)
         {
             string dir = Path.GetDirectoryName(backupPath);
-            using (PathGuard guard = new PathGuard()) {
-                EnsureAncestorDirectories(guard, dir);
-                if (!Directory.Exists(dir)) {
-                    if (enforcePrivateTree) guard.CreatePrivateTree(dir);
-                    else guard.CreateDirectory(dir);
-                } else {
-                    if (enforcePrivateTree) guard.VerifyPrivateTree(dir);
-                    else guard.Pin(dir);
-                }
+            EnsureAncestorDirectories(guard, dir);
+            if (!Directory.Exists(dir)) {
+                if (enforcePrivateTree) guard.CreatePrivateTree(dir);
+                else guard.CreateDirectory(dir);
+            } else {
+                if (enforcePrivateTree) guard.VerifyPrivateTree(dir);
+                else guard.Pin(dir);
             }
         }
 
@@ -414,22 +418,21 @@ namespace Bridge.SfaPatch
                 if (!File.Exists(backupPath)) {
                     return new Dictionary<string, BackupRecord>(StringComparer.OrdinalIgnoreCase);
                 }
-                return LoadBackupStrict();
+                using (PathGuard guard = new PathGuard()) {
+                    return LoadBackupStrict(guard);
+                }
             }
             catch (Exception) {
                 return new Dictionary<string, BackupRecord>(StringComparer.OrdinalIgnoreCase);
             }
         }
 
-        private Dictionary<string, BackupRecord> LoadBackupStrict()
+        private Dictionary<string, BackupRecord> LoadBackupStrict(PathGuard guard)
         {
             Dictionary<string, BackupRecord> map = new Dictionary<string, BackupRecord>(StringComparer.OrdinalIgnoreCase);
             if (!File.Exists(backupPath)) return map;
 
-            string json;
-            using (PathGuard guard = new PathGuard()) {
-                json = guard.ReadText(backupPath);
-            }
+            string json = guard.ReadText(backupPath);
             if (String.IsNullOrWhiteSpace(json)) return map;
 
             JavaScriptSerializer ser = new JavaScriptSerializer();
@@ -452,7 +455,7 @@ namespace Bridge.SfaPatch
             return map;
         }
 
-        private void SaveBackupAtomic(Dictionary<string, BackupRecord> map)
+        private void SaveBackupAtomic(PathGuard guard, Dictionary<string, BackupRecord> map)
         {
             string dir = Path.GetDirectoryName(backupPath);
             string tempPath = Path.Combine(dir, "registry-optimization-backup." + Guid.NewGuid().ToString("N") + ".tmp");
@@ -471,21 +474,17 @@ namespace Bridge.SfaPatch
             string payload = ser.Serialize(root);
             byte[] utf8 = new UTF8Encoding(false).GetBytes(payload);
 
-            using (PathGuard guard = new PathGuard()) {
-                using (FileStream fs = guard.WriteNew(tempPath)) {
-                    fs.Write(utf8, 0, utf8.Length);
-                    fs.Flush(true);
-                }
-                guard.Replace(tempPath, backupPath);
+            using (FileStream fs = guard.WriteNew(tempPath)) {
+                fs.Write(utf8, 0, utf8.Length);
+                fs.Flush(true);
             }
+            guard.Replace(tempPath, backupPath);
         }
 
-        private void DeleteBackupFile()
+        private void DeleteBackupFile(PathGuard guard)
         {
             if (!File.Exists(backupPath)) return;
-            using (PathGuard guard = new PathGuard()) {
-                guard.Delete(backupPath);
-            }
+            guard.Delete(backupPath);
         }
 
         public static bool IsCurrentProcessElevated()

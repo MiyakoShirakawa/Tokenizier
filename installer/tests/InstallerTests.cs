@@ -149,12 +149,22 @@ internal static class InstallerTests
         }
         string unsupported=Path.Combine(root,"not-an-installation");Directory.CreateDirectory(unsupported);
         try {new InstallerEngine(unsupported);throw new Exception("missing root accepted");}
-        catch(InvalidDataException) {Check(true,"missing ISTA directory is rejected");}
+        catch(InvalidDataException ex) {Check(Equals(ex.Data["ErrorKey"],"ErrNotIstaDir"),"missing ISTA directory classifies as ErrNotIstaDir");}
         try {new InstallerEngine(@"\\server\share\ISTA");throw new Exception("network root accepted");}
-        catch(InvalidDataException) {Check(true,"network path is rejected before filesystem probing");}
+        catch(InvalidDataException ex) {Check(Equals(ex.Data["ErrorKey"],"ErrNetworkDrive"),"network path classifies as ErrNetworkDrive before filesystem probing");}
+        string juncTarget=Fixture(),juncIsta=Path.Combine(root,"ista-junction");
+        ProcessStartInfo jpsi=new ProcessStartInfo("cmd.exe","/c mklink /J \""+juncIsta+"\" \""+juncTarget+"\"") {CreateNoWindow=true,UseShellExecute=false};
+        using(Process jp=Process.Start(jpsi)) {jp.WaitForExit();}
+        try {new InstallerEngine(juncIsta);throw new Exception("junction ISTA root accepted");}
+        catch(InvalidDataException ex) {Check(Equals(ex.Data["ErrorKey"],"ErrReparse"),"junction ISTA directory classifies as ErrReparse");}
         string drift=Fixture();Check(Run(drift,"Apply").ok,"prepare drift fixture");
         File.WriteAllText(Bin(drift,"Bridge.IstaManualAuth.dll"),"later external change");string snapshot=Snapshot(drift);
         Check(!Run(drift,"Revert").ok && Snapshot(drift)==snapshot,"restore refuses external changes before overwriting files");
+
+        string watchErr;
+        Check(!InstallerSettings.ValidateWatchDirectory("watchdir",true,out watchErr) && watchErr=="ErrWatchDirInvalid","ValidateWatchDirectory rejects relative paths");
+        Check(!InstallerSettings.ValidateWatchDirectory("C:watchdir",true,out watchErr) && watchErr=="ErrWatchDirInvalid","ValidateWatchDirectory rejects drive-relative paths");
+        Check(InstallerSettings.NormalizeWatchDirectory(@"E:\Watch\")==@"E:\Watch" && InstallerSettings.NormalizeWatchDirectory(@"E:\")==@"E:\","NormalizeWatchDirectory strips trailing separator while preserving drive root");
     }
 
     private static void RewriteVehicle(string path,Action<ModuleDefinition> edit)
@@ -414,6 +424,18 @@ internal static class InstallerTests
                     Check(statusLbl!=null && statusLbl.Width>=400,"Tab 3 settingsStatusLabel has full card width without clipping");
                     window.TriggerSaveSettingsForTest();
                     SaveWindowBitmap(window,"installer-tab-tools.png");
+                    SaveWindowBitmap(window,"installer-tab-tools-zh.png");
+                    foreach(string code in new[] {"en-US","ja-JP","zh-CN"}) {
+                        langBtn.PerformClick();
+                        Button openFileBtn=Controls(window).OfType<Button>().FirstOrDefault(b=>b.Text==InstallerText.Get("ToolOpenFile"));
+                        Button inspectPasteBtn=Controls(window).OfType<Button>().FirstOrDefault(b=>b.Text==InstallerText.Get("ToolInspectPaste"));
+                        Check(openFileBtn!=null && inspectPasteBtn!=null &&
+                            TextRenderer.MeasureText(openFileBtn.Text,openFileBtn.Font).Width<=openFileBtn.ClientSize.Width &&
+                            TextRenderer.MeasureText(inspectPasteBtn.Text,inspectPasteBtn.Font).Width<=inspectPasteBtn.ClientSize.Width,
+                            "Tab 3 Verify File/Text buttons fit without clipping in "+code);
+                        if(code=="en-US") SaveWindowBitmap(window,"installer-tab-tools-en.png");
+                        else if(code=="ja-JP") SaveWindowBitmap(window,"installer-tab-tools-ja.png");
+                    }
 
                     window.SelectTab(0);
                     Check(window.LastResult.canInstall && !window.LastResult.canRestore,"UI enables installation only after inspection");
