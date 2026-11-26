@@ -35,15 +35,16 @@ namespace Bridge.IstaManualAuth
             List<string> results = new List<string>();
             using (ZipArchive archive = ZipFile.OpenRead(zipPath)) {
                 if (archive.Entries.Count > MaxZipEntries)
-                    throw new InvalidOperationException(Strings.Get("ErrZipTooLarge"));
+                    throw new InvalidOperationException(Strings.Get("ErrZipTooManyFiles"));
                 long totalCopied = 0;
                 foreach (ZipArchiveEntry entry in archive.Entries) {
                     if (String.IsNullOrEmpty(entry.Name)) continue;
                     if (!IsSafeZipEntryPath(entry.FullName)) continue;
                     if (!entry.Name.EndsWith(".json", StringComparison.OrdinalIgnoreCase)) continue;
+                    if (entry.Length == 0) continue;
                     if (results.Count >= MaxJsonCandidates)
-                        throw new InvalidOperationException(Strings.Get("ErrZipTooLarge"));
-                    if (entry.Length <= 0 || entry.Length > MaxPayloadBytes)
+                        throw new InvalidOperationException(Strings.Get("ErrZipTooManyFiles"));
+                    if (entry.Length < 0 || entry.Length > MaxPayloadBytes)
                         throw new InvalidOperationException(Strings.Get("ErrZipTooLarge"));
                     using (Stream stream = entry.Open())
                     using (MemoryStream ms = new MemoryStream()) {
@@ -57,8 +58,7 @@ namespace Bridge.IstaManualAuth
                                 throw new InvalidOperationException(Strings.Get("ErrZipTooLarge"));
                             ms.Write(buffer, 0, read);
                         }
-                        if (copied == 0)
-                            throw new InvalidOperationException(Strings.Get("ErrZipTooLarge"));
+                        if (copied == 0) continue;
                         results.Add(DecodeUtf8Strict(ms.ToArray()));
                     }
                 }

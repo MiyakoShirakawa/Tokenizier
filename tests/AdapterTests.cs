@@ -100,7 +100,6 @@ internal static class AdapterTests
         Reject(delegate {ReplyAdapter.ParseToken(request,"{\"VIN17\":\""+Vin+"\",\"MessageFormatVersion\":2,\"Status\":{\"Overall\":1,\"Detailed\":[]}}");},"status-only reply cannot manufacture a response");
         Reject(delegate {ReplyAdapter.ReadObject(TokenReply+" {}");},"trailing JSON is rejected");
 
-        // Expanded vehicle-level SecureToken, NewFeature, KDS, and >1MB payload checks
         string vinTokenReq = "{\"VIN17\":\"" + Vin + "\",\"MessageFormatVersion\":2,\"TokenRequests\":[{\"Type\":\"vin\",\"Features\":[{\"Feature\":\"0x100\"}]}]}";
         string vinTokenRep = "{\"VIN17\":\"" + Vin + "\",\"MessageFormatVersion\":2,\"Status\":{\"Overall\":0,\"Detailed\":[]},\"TokenPackage\":[{\"Feature\":\"0x100\",\"DiagnosisAddress\":\"\",\"TokenId\":\"1\",\"TokenRaw\":\"0xAA\",\"SigningCert\":\"0xBB\"}]}";
         AuthRequest vinTok = AuthRequest.Create("SecureToken", vinTokenReq, Encoding.UTF8.GetBytes(vinTokenReq), Vin, "vin-req.json");

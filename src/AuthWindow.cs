@@ -547,6 +547,7 @@ namespace Bridge.IstaManualAuth
                         dialog.SelectedPath = settings.WatchDirectory;
                     if (dialog.ShowDialog() != System.Windows.Forms.DialogResult.OK) return;
                     string prevDir = settings.WatchDirectory;
+                    bool prevEnabled = settings.WatchEnabled;
                     settings.WatchDirectory = dialog.SelectedPath;
                     settings.WatchEnabled = true;
                     suppressWatchEvent = true;
@@ -556,8 +557,16 @@ namespace Bridge.IstaManualAuth
                     settings.Save();
                     if (!RefreshWatchMonitor()) {
                         settings.WatchDirectory = prevDir ?? String.Empty;
+                        settings.WatchEnabled = prevEnabled;
+                        suppressWatchEvent = true;
+                        try { watchCheckBox.IsChecked = prevEnabled; }
+                        finally { suppressWatchEvent = false; }
                         watchPathText.Text = String.IsNullOrWhiteSpace(settings.WatchDirectory) ? Strings.Get("WatchNotSet") : settings.WatchDirectory;
                         settings.Save();
+                        if (prevEnabled && !String.IsNullOrWhiteSpace(prevDir)) {
+                            RefreshWatchMonitor();
+                            SetStatusKey("StatusWatchFailed", true);
+                        }
                     }
                 }
             }
@@ -952,7 +961,7 @@ namespace Bridge.IstaManualAuth
                 try { Marshal.Copy(chars, 0, locked, chars.Length); }
                 finally { GlobalUnlock(hGlobal); }
                 if (SetClipboardData(CfUnicodeText, hGlobal) == IntPtr.Zero) return false;
-                hGlobal = IntPtr.Zero; // Owned by Windows after SetClipboardData succeeds.
+                hGlobal = IntPtr.Zero;
                 return true;
             }
             finally {

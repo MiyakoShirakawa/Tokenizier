@@ -5,8 +5,8 @@
 ## 本地验证结果
 
 - **辅助程序集依赖隔离与 CLR/JIT**：`Bridge.IstaManualAuth.dll` 仅保留唯一外部非框架引用 `QRCoder.dll`（零 ISTA / WebView2 / BouncyCastle / Newtonsoft.Json 引用），强名称验签有效，全部 21 个原生接入方法（6 大模块）通过隔离 CLR 加载与 JIT 编译准备。
-- **主测试套件（`.\tests\run.ps1 -Ui`）**：总共 703 项独立检查通过，包括：
-  - 43 项核心存储、DPAPI 加密绑定、监视目录并发释放无死锁及重解析点导出拦截检查通过；
+- **主测试套件（`.\tests\run.ps1 -Ui`）**：总共 704 项独立检查通过，包括：
+  - 44 项核心存储、DPAPI 加密绑定、监视目录并发释放无死锁、空 `.json` 跳过及重解析点导出拦截检查通过；
   - 393 项适配器检查通过（涵盖 Sec4Diag S29 / CA-SubCA、`SecureToken` v1/v2 与空地址 `vin` 范围、`SfaNewFeature`、`KdsToken`、`SfaPackage`、`ProgrammingProtection`、>1 MB 大载荷、严格 JSON 重复键拒绝、ZH/EN/JA 运行期词条、`RealProxy` 透明代理 VIN 读取）；
   - 145 项静态 IL 路由与结果观察门禁检查通过；
   - 10 组目录句柄锁定、联接防护与安装回滚测试通过；
@@ -22,7 +22,7 @@
     9. `SecureECUModeManualManager.StartFullManualProcedure`（跳过二次询问弹窗、`ImportTokenResponseJson` 导入并回收明文租约）。
   - UI 冒烟检查通过：无边框扁平弹窗样式（`WindowStyle.None`）、原生 WPF 二维码渲染（无 WebView2）、Win32 `ClipboardHelper` 复制、标题栏单按钮 `文/A` 循环切换 ZH/EN/JA 并自动保存、监听文件夹 `.zip` 自动导入、600 秒倒计时超时与取消不落盘、原生结果弹窗呈现。
 - **安装器与跨版本兼容套件（`.\installer\tests\run.ps1` + `StartupTests.ps1`）**：
-  - 222 项安装器测试通过（含权限/联接安全测试、`ErrReparse`/`ErrNetworkDrive` 错误分类测试、`9.8.7.6` 依赖版本解耦测试、`RequestCertificate` IL 移位容忍测试、无边框窗口与 `文/A` 单按钮循环切换及持久化验证）；
+  - 225 项安装器测试通过（含权限/联接安全测试、旧版 `.Bridge-SfaSettings-*` 拦截测试、`ErrReparse`/`ErrNetworkDrive` 错误分类测试、`9.8.7.6` 依赖版本解耦测试、`RequestCertificate` IL 移位容忍测试、无边框窗口与 `文/A` 单按钮循环切换及持久化验证）；
   - 26 项 `MultiVersionPatchTests`（V1–V6 + V5b/V5c/V6b Mono.Cecil 变异矩阵）通过：
     - `V1`（4.60 基线）：6/6 模块 `Applied`，21 方法 JIT 通过；
     - `V2`（模拟未来 4.6x+，插入额外 `Nop`/局部变量及升级依赖版本号）：6/6 模块 `Applied`，21 方法 JIT 通过；
@@ -37,7 +37,7 @@
 2. 通过 `manage.ps1 -Action Revert -IstaPath 'E:\ISTA'` 卸载旧补丁并还原原版，`RheingoldVehicleCommunication.dll`、`RheingoldProgramming.dll` 与 `RheingoldSessionController.dll` SHA-256 与基线原件完全一致。
 3. 使用新打包的 `release\SFA安全认证补丁.exe` 执行 `Inspect`（`Ready`，版本 `4.60.30.33676`，6 个模块全部 `Applied`）与 `Apply`（`Applied`）。
 4. 对 `E:\ISTA\TesterGUI\bin\Release` 执行独立 `Test-ClrLoad.ps1`：辅助程序集强名称验签有效，21/21 方法 `jitPrepared=True`。
-5. 当前 `release\SFA安全认证补丁.exe` SHA-256：`e1bd806e38e414f639da49ee3fbc69bb554b63dba1b5127a96bd284b706a75c6`。
+5. 当前 `release\SFA安全认证补丁.exe` SHA-256：`209ba7239a8b6636fcc9130ee4ba98016d20cb4b6263ba9949c5ab8ab4b90c97`。
 6. 离线启动 `E:\ISTA\TesterGUI\bin\Release\ISTAGUI.exe` 冒烟 15 秒：`ISTAGUI` 进程存活、响应正常、成功创建 `'ISTA'` 主窗口，应用程序事件日志无 `.NET Runtime` 或 `Application Error` 崩溃记录，随后正常关闭。
 
 ## 仍需实车环境最终验收的边界

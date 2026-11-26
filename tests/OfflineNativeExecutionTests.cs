@@ -427,7 +427,6 @@ internal static class OfflineNativeExecutionTests
             object ecu = FormatterServices.GetUninitializedObject(ecuType);
             SetField(ecu, "sec4DiagHandler", secHandler);
 
-            // Tests 1 & 2: HandleS29Authentication + RequestCertificate (offline, no IstaLoginServiceClient)
             string secReply = "{\"vin17\":\"" + Vin + "\",\"certificate\":\"" + b64Cert + "\",\"certificateChain\":[\"" + b64Cert + "\",\"" + b64Cert + "\"]}";
             using (StartWatchResponder(watchDir, req => secReply)) {
                 BoolResultObject s29Handle = (BoolResultObject)Invoke(ecu, "HandleS29Authentication", vci);
@@ -442,7 +441,6 @@ internal static class OfflineNativeExecutionTests
                     "ECUKom.RequestCertificate succeeds offline and builds AOS S29 certificates");
             }
 
-            // Test 3: ConnectionManager.RegisterCallbackAndPassCertificatesToPsdz (AOS mode)
             Assembly progAsm = Assembly.LoadFrom(Path.Combine(distDir, "RheingoldProgramming.dll"));
             byte[] registeredChain = null;
             byte[] registeredKey = null;
@@ -469,7 +467,6 @@ internal static class OfflineNativeExecutionTests
                     (registeredChain == null ? 0 : registeredChain.Length) + ", calls=" + String.Join(",", callLog.ToArray()) + ")");
             }
 
-            // Prepare ProgrammingSession & Services for Tests 4..9
             var cts = new CancellationTokenSource();
             object progSession = CreateSession(progAsm, cts);
             IVehicle veh = (IVehicle)GetProp(progSession, "Vehicle");
@@ -514,7 +511,6 @@ internal static class OfflineNativeExecutionTests
                 return null;
             }).Proxy;
 
-            // Test 4a: RetrieveSfaResponseFromServer SfaTokenDirect via .zip in watch folder
             string directReqPath = Path.Combine(root, "direct-req.json");
             File.WriteAllText(directReqPath, ecuTokenReqJson, new UTF8Encoding(false));
             using (StartWatchResponder(watchDir, req => "__ZIP__:" + ecuTokenRepJson)) {
@@ -523,7 +519,6 @@ internal static class OfflineNativeExecutionTests
                     "SecureECUModeTokenGenerator.RetrieveSfaResponseFromServer(SfaTokenDirect) auto-ingests .zip reply offline");
             }
 
-            // Test 4b: SfaNewFeatureForVehicle (23)
             string nfReqPath = Path.Combine(root, "nf-req.json");
             File.WriteAllText(nfReqPath, newFeatReqJson, new UTF8Encoding(false));
             using (StartWatchResponder(watchDir, req => newFeatRepJson)) {
@@ -532,13 +527,11 @@ internal static class OfflineNativeExecutionTests
                     "SecureECUModeTokenGenerator.RetrieveSfaResponseFromServer(SfaNewFeatureForVehicle) succeeds with ReturnToken=false");
             }
 
-            // Test 4c: KdsToken StatusCode 70 mapping
             using (StartWatchResponder(watchDir, req => kdsErrRepJson)) {
                 var resKds = (BoolResultObject<string>)Invoke(tokGen, "RetrieveSfaResponseFromServer", directReqPath, true, BackendServiceType.SfaTokenDirect);
                 Check(!resKds.Result, "SecureECUModeTokenGenerator.RetrieveSfaResponseFromServer(isKdsToken=true) reaches native KDS StatusCode mapping cleanly");
             }
 
-            // Test 4d & 5: Cancellation -> ConsumeDirectReplyAborted skips StartFullManualProcedure in GetSecureTokensForEcu
             var cancelCts = new CancellationTokenSource();
             SetField(progSession, "cts", cancelCts);
             using (StartWatchResponder(watchDir, req => { cancelCts.Cancel(); return null; })) {
@@ -548,7 +541,6 @@ internal static class OfflineNativeExecutionTests
             }
             SetField(progSession, "cts", cts);
 
-            // Test 5b: GetSecureTokensForEcu auto success (verifies null IList<string> fix)
             using (StartWatchResponder(watchDir, req => ecuTokenRepJson)) {
                 var autoRes = (BoolResultObject<IList<IPsdzSecureTokenEto>>)Invoke(tokGen, "GetSecureTokensForEcu", ecuId, new List<long> { 1L }, false);
                 Check(autoRes.Result && autoRes.ResultObject != null && autoRes.ResultObject.Count == 1,
@@ -556,7 +548,6 @@ internal static class OfflineNativeExecutionTests
                     autoRes.Result + ", err=" + autoRes.ErrorCode + ":" + autoRes.ErrorMessage + ")");
             }
 
-            // Test 6 & 7: SfaService.IsSecureFeatureActivationServerOnline & TryRetrieveSecureTokensFromServer
             Type sfaSvcType = progAsm.GetType("BMW.Rheingold.Programming.Common.SfaService", true);
             object sfaSvc = FormatterServices.GetUninitializedObject(sfaSvcType);
             SetField(sfaSvc, "session", progSession);
@@ -571,7 +562,6 @@ internal static class OfflineNativeExecutionTests
                     "SfaService.TryRetrieveSecureTokensFromServer writes validated response JSON offline");
             }
 
-            // Test 8: SecureEcuModeService.PostEcuProgrammingProtectionTokenRequest
             Type protSvcType = progAsm.GetType("BMW.Rheingold.Programming.Common.SecureEcuModeService", true);
             object protSvc = FormatterServices.GetUninitializedObject(protSvcType);
             SetField(protSvc, "_session", progSession);
@@ -584,7 +574,6 @@ internal static class OfflineNativeExecutionTests
                     "SecureEcuModeService.PostEcuProgrammingProtectionTokenRequest saves protection response JSON offline");
             }
 
-            // Test 9: SecureECUModeManualManager.SaveRequestToFile + StartFullManualProcedure + ImportTokenResponseJson
             Type manualMgrType = progAsm.GetType("BMW.Rheingold.Programming.Controller.SecureECUMode.SecureECUModeManualManager", true);
             object manualMgr = FormatterServices.GetUninitializedObject(manualMgrType);
             var manualInteraction = new InterfaceProxy<IInteractionService>(delegate(string m, object[] ia, object[] a) {
@@ -620,7 +609,6 @@ internal static class OfflineNativeExecutionTests
                 Check(!File.Exists(paths[0]), "Token lease file removed cleanly after release");
             }
 
-            // Suppress unused warning on GetField helper check
             Check(GetField(sfaSvc, "session") == progSession, "native session context remained consistent across all calls");
 
             Console.WriteLine("Passed " + count + " offline native execution checks.");

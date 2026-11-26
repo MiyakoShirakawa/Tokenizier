@@ -20,7 +20,7 @@ function Get-SfaErrorInfo([string]$Message) {
     if ($Message -match 'UnauthorizedAccess|Access.*denied|拒绝访问|アクセス.*拒否') { return @{ key='ErrAccessDenied'; text='无法写入 ISTA 目录，请检查目录权限。' } }
     if ($Message -match 'Release directory is missing') { return @{ key='ErrNotIstaDir'; text='请选择包含 TesterGUI 文件夹的 ISTA 根目录。' } }
     if ($Message -match 'Cannot identify required SFA integration points') { return @{ key='ErrUnsupportedStructure'; text='无法识别此版本的认证接入点，文件未修改。' } }
-    return @{ key='ErrGeneric'; text=('操作未完成。' + $Message) }
+    return @{ key='ErrGeneric'; text='操作未完成。' }
 }
 
 function New-SfaPackage([string]$Workspace,[string]$InstallRoot,[ref]$OutModules,[ref]$OutVersion) {
@@ -43,6 +43,8 @@ function New-SfaPackageContent([string]$Workspace,[string]$InstallRoot,[ref]$Out
     foreach($name in @('Bridge.IstaManualAuth.dll','QRCoder.dll')) {
         if(Test-Path -LiteralPath (Join-Path $bin $name)) {throw 'A different package is installed. Revert it before applying this package.'}
     }
+    $legacyDirs=@(Get-ChildItem -LiteralPath $bin -Directory -Force -Filter '.Bridge-SfaSettings-*' -ErrorAction SilentlyContinue)
+    if($legacyDirs.Count -gt 0) {throw 'A different package is installed. Revert it before applying this package.'}
     Assert-BmaInstallNotInUse
     $generated=Join-BmaPath $Workspace 'generated'
     [void][IO.Directory]::CreateDirectory($generated)
