@@ -615,7 +615,7 @@ namespace Bridge.IstaManualAuth
                 OpenFileDialog dialog = new OpenFileDialog {
                     Title = Strings.Get("StatusImportTitle"),
                     Filter = request.Kind == "FscActivate" ? Strings.Get("FilterFscReply") : Strings.Get("FilterReply"),
-                    Multiselect = request.Kind == "FscActivate",
+                    Multiselect = request.Kind == "FscActivate" || request.Kind == "KdsOffline",
                     CheckFileExists = true
                 };
                 if (dialog.ShowDialog(this) != true) return;

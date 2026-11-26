@@ -418,6 +418,65 @@ internal static class PatchRoutesTests
         Check(fscMgr.Methods.Any(m => m.Name == "ShowIbacStartPage") && fscMgr.Methods.Any(m => m.Name == "ShowIbacInputPage"),
             "15-char manual IBAC pages remain preserved intact");
 
+        var getSingleFsc = fscSvc.Methods.Single(m => m.Name == "GetFscCodeByAppNoFromAll" && m.Parameters.Count == 2);
+        Check(getSingleFsc.Body.Instructions.Any(i => Hook(i, "ReceiveSingleFsc")) &&
+            getSingleFsc.Body.Instructions.Any(i => Call(i, "EvaluateFscCode")) &&
+            !getSingleFsc.Body.Instructions.Any(i => Call(i, "GetSWTCodes")),
+            "GetFscCodeByAppNoFromAll routes through EntryPoints.ReceiveSingleFsc into EvaluateFscCode without GetSWTCodes");
+        var refreshRefFsc = fscSvc.Methods.Single(m => m.Name == "RefreshRefurbishFscCodesInCache" && m.Parameters.Count == 3);
+        Check(refreshRefFsc.Body.Instructions.Any(i => Hook(i, "RefreshRefurbishFsc")) &&
+            refreshRefFsc.Body.Instructions.Any(i => Call(i, "WriteSWTCache")) &&
+            !refreshRefFsc.Body.Instructions.Any(i => Call(i, "GetRefurbishFscCode")),
+            "RefreshRefurbishFscCodesInCache routes through EntryPoints.RefreshRefurbishFsc with conditional WriteSWTCache");
+        var retActual = Types(module.Types).Single(t => t.FullName == "BMW.Rheingold.Programming.ProgrammingEngine.States.RetrieveActualSwtEnablingCodesState")
+            .Methods.Single(m => m.Name == "Handle" && m.Parameters.Count == 1);
+        Check(retActual.Body.Instructions.Any(i => Hook(i, "TryCollectRepFscFromWatch")) &&
+            retActual.Body.Instructions.Any(i => Call(i, "set_RepEnablingCodes")) &&
+            !retActual.Body.Instructions.Any(i => Call(i, "GetSWTCodes")) &&
+            retActual.Body.ExceptionHandlers.Count == 3 &&
+            retActual.Body.ExceptionHandlers[0].HandlerType == ExceptionHandlerType.Catch &&
+            retActual.Body.ExceptionHandlers[0].TryStart.OpCode == OpCodes.Ldloc_2,
+            "RetrieveActualSwtEnablingCodesState.Handle uses TryCollectRepFscFromWatch and keeps ldloc.2 inner catch TryStart");
+
+        // KdsOffline (Module 10)
+        var kdsUi = Types(module.Types).Single(t => t.FullName == "BMW.Rheingold.Programming.Controller.KDS.ComponentTheftProtectionInteraction");
+        var kdsLegacy = kdsUi.Methods.Single(m => m.Name == "ShowWindowAndRunKdsOffline" && m.Parameters.Count == 1);
+        var kdsModern = kdsUi.Methods.Single(m => m.Name == "ShowWindowAndRunNewAndImprovedKdsOffline" && m.Parameters.Count == 3);
+        foreach (var km in new[] { kdsLegacy, kdsModern }) {
+            var fin = km.Body.ExceptionHandlers.Single(h => h.HandlerType == ExceptionHandlerType.Finally);
+            Check(km.Body.Instructions.Any(i => Hook(i, "ReceiveKdsOfflineReplyPath")) &&
+                km.Body.Instructions.Any(i => Hook(i, "ReleaseOwnedKdsReplyFile")) &&
+                !km.Body.Instructions.Any(i => Call(i, "Start") && ((MethodReference)i.Operand).DeclaringType.Name == "InteractionWizardController") &&
+                km.Body.Instructions.Any(i => i.OpCode == OpCodes.Throw && i.Previous.OpCode == OpCodes.Newobj && ((MethodReference)i.Previous.Operand).DeclaringType.Name == "UserCanceledException") &&
+                km.Body.Instructions.IndexOf(km.Body.Instructions.Single(i => Hook(i, "ReleaseOwnedKdsReplyFile"))) >= km.Body.Instructions.IndexOf(fin.HandlerStart),
+                km.Name + " captures KDS reply offline, throws UserCanceledException on cancel, and releases zip in finally");
+        }
+        Check(kdsLegacy.Body.Instructions.Any(i => Call(i, "ComponentTheftProtectionOfflineProcessor")) &&
+            kdsLegacy.Body.Instructions.Any(i => Call(i, "ShowRegisteredMessage")) &&
+            kdsModern.Body.Instructions.Any(i => Call(i, "ComponentTheftProtectionOfflineNewAndImprovedProcessor")),
+            "KdsOffline legacy and new-and-improved methods retain native offline processors");
+
+        // HddNavFsc (Module 11)
+        var hdd = Types(module.Types).Single(t => t.FullName == "BMW.Rheingold.Programming.Controller.Hdd.HddFscHandler");
+        var hddDl = hdd.Methods.Single(m => m.Name == "DownloadFsc" && m.Parameters.Count == 2);
+        Check(hddDl.Body.Instructions.Any(i => Hook(i, "ReceiveHddCardFsc")) &&
+            !hddDl.Body.Instructions.Any(i => Call(i, "GetFSCList") || Call(i, "ConvertToIFSCProvided")) &&
+            hddDl.Body.ExceptionHandlers.Count == 0,
+            "HddFscHandler.DownloadFsc routes via EntryPoints.ReceiveHddCardFsc cleanly without EH leaks");
+        var hddLoadLocal = hdd.Methods.Single(m => m.Name == "LoadLocalFsc" && m.Parameters.Count == 2);
+        Check(hddLoadLocal.Body.Instructions.Any(i => Call(i, "DeserializeSWTCodeFromFile")),
+            "HddFscHandler.LoadLocalFsc local loader remains untouched");
+        var hddMaps = hdd.Methods.Single(m => m.Name == "GetNavigationMapsForExistingFSCs" && m.Parameters.Count == 2);
+        var hddFscs = hdd.Methods.Single(m => m.Name == "GetNavigationFCSs" && m.Parameters.Count == 2);
+        Check(hddMaps.Body.Instructions.Any(i => Hook(i, "CollectHddNavFscFromWatch")) &&
+            !hddMaps.Body.Instructions.Any(i => Call(i, "GetIFscProvidedList")) &&
+            hddMaps.Body.ExceptionHandlers.Count == 1 && hddMaps.Body.ExceptionHandlers[0].HandlerType == ExceptionHandlerType.Finally &&
+            hddMaps.Body.ExceptionHandlers[0].TryStart.Offset > hddMaps.Body.Instructions.Single(i => Hook(i, "CollectHddNavFscFromWatch")).Offset,
+            "HddFscHandler.GetNavigationMapsForExistingFSCs reads WatchFolder offline before intact Finally block");
+        Check(hddFscs.Body.Instructions.Any(i => Hook(i, "CollectHddNavFscFromWatch")) &&
+            !hddFscs.Body.Instructions.Any(i => Call(i, "GetIFscProvidedList")),
+            "HddFscHandler.GetNavigationFCSs reads WatchFolder offline without contacting backend");
+
         // Sec4CN SP21 path covered via WriteSfaNewFeatureForVehicleAutomatic
         var progSvc = Types(module.Types).Single(t => t.FullName == "BMW.Rheingold.Programming.ProgrammingService");
         var sp21 = progSvc.Methods.Single(m => m.Name == "ImportSecureTokenForSec4CnSp21");
@@ -427,5 +486,7 @@ internal static class PatchRoutesTests
         Dump(dump, calcNcd); Dump(dump, scState); Dump(dump, scAction);
         Dump(dump, checkSrv); Dump(dump, retrieveCerts);
         Dump(dump, dlRep); Dump(dump, dlNew); Dump(dump, checkState); Dump(dump, fscStart);
+        Dump(dump, getSingleFsc); Dump(dump, refreshRefFsc); Dump(dump, retActual);
+        Dump(dump, kdsLegacy); Dump(dump, kdsModern); Dump(dump, hddDl); Dump(dump, hddMaps); Dump(dump, hddFscs);
     }
 }

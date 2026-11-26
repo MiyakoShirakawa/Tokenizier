@@ -113,6 +113,15 @@ namespace Bridge.IstaManualAuth
             return Create("FscActivate", requestJsonText, bytes, vin, fileName);
         }
 
+        internal static AuthRequest FromKdsOffline(string requestJsonText, string vin17, string nativeFileName = null)
+        {
+            if (string.IsNullOrEmpty(requestJsonText)) return null;
+            byte[] bytes = Encoding.UTF8.GetBytes(requestJsonText);
+            string fileName = string.IsNullOrEmpty(nativeFileName) ? "KdsRequest.json" : Path.GetFileName(nativeFileName);
+            string vin = string.IsNullOrEmpty(vin17) ? string.Empty : vin17.Trim().ToUpperInvariant();
+            return Create("KdsOffline", requestJsonText, bytes, vin, fileName);
+        }
+
         private static AuthRequest FromFile(string path, string nativeFileName, string kind)
         {
             FileInfo file = new FileInfo(path);
@@ -633,6 +642,10 @@ namespace Bridge.IstaManualAuth
             }
         }
 
+        private static readonly object kdsStageGate = new object();
+        private static readonly System.Collections.Generic.Dictionary<string, string> kdsStagedFiles =
+            new System.Collections.Generic.Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+
         public static object TryCollectRepFscFromWatch(object fscImportService, object session, Type ifscProvidedType)
         {
             UserSettings settings = UserSettings.Load();
@@ -643,12 +656,27 @@ namespace Bridge.IstaManualAuth
         internal static object CollectRepFscFromDirectory(object fscImportService, object session, Type ifscProvidedType, string watchDirectory)
         {
             System.Collections.IList resultList = CreateTypedFscList(ifscProvidedType);
-            if (fscImportService == null || String.IsNullOrWhiteSpace(watchDirectory) || !Directory.Exists(watchDirectory))
+            if (String.IsNullOrWhiteSpace(watchDirectory) || !Directory.Exists(watchDirectory))
                 return resultList;
 
-            DirectoryInfo di = new DirectoryInfo(watchDirectory);
-            if ((di.Attributes & FileAttributes.ReparsePoint) != 0)
+            try {
+                EnsureNoReparseAncestors(watchDirectory);
+                DirectoryInfo di = new DirectoryInfo(watchDirectory);
+                if ((di.Attributes & FileAttributes.ReparsePoint) != 0)
+                    return resultList;
+            }
+            catch (Exception) {
                 return resultList;
+            }
+
+            if (fscImportService == null) {
+                string sessionVin;
+                try { sessionVin = SessionVin(session); }
+                catch (Exception) { return resultList; }
+                FscImportReplyItem[] items = CollectAllMatchingFscsFromDirectory(watchDirectory, sessionVin);
+                AppendHydratedFscItems(resultList, items, ifscProvidedType);
+                return resultList;
+            }
 
             string requestJson;
             string vin17;
@@ -663,6 +691,477 @@ namespace Bridge.IstaManualAuth
             System.Collections.Generic.List<FscImportReplyItem> collected = new System.Collections.Generic.List<FscImportReplyItem>();
             System.Collections.Generic.HashSet<string> matchedKeys = new System.Collections.Generic.HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
+            FscImportReplyItem[] raw = CollectFscsMatchingRequestFromDirectory(watchDirectory, request);
+            for (int k = 0; k < raw.Length; k++) {
+                string id = raw[k].ApplicationNoHex + raw[k].UpgradeIndexHex;
+                if (!neededDiagByKey.ContainsKey(id) || !matchedKeys.Add(id)) continue;
+                ApplyNeededDiagAddress(raw[k], neededDiagByKey[id]);
+                collected.Add(raw[k]);
+            }
+
+            AppendHydratedFscItems(resultList, collected.ToArray(), ifscProvidedType);
+            return resultList;
+        }
+
+        public static object ReceiveSingleFsc(object fscImportService, object session, string applicationNo, string upgradeIndex, Type ifscProvidedType)
+        {
+            UserSettings settings = UserSettings.Load();
+            string watchDir = settings != null && settings.WatchEnabled ? settings.WatchDirectory : null;
+            return ExecuteSingleFsc(fscImportService, session, applicationNo, upgradeIndex, ifscProvidedType,
+                watchDir, new CaptureStore(CaptureStore.DefaultRoot),
+                delegate(AuthRequest value, CaptureStore store, Func<string, PreparedReply> prepare) {
+                    return Show(value, store, prepare, SessionCancellation(session));
+                });
+        }
+
+        internal static object ExecuteSingleFsc(object fscImportService, object session, string applicationNo, string upgradeIndex, Type ifscProvidedType,
+            string watchDirectory, CaptureStore store, CaptureHandler capture)
+        {
+            System.Collections.IList resultList = CreateTypedFscList(ifscProvidedType);
+            try {
+                CancellationToken cancellation = SessionCancellation(session);
+                cancellation.ThrowIfCancellationRequested();
+
+                FscImportReplyItem matched = ObtainSingleFscItem(session, applicationNo, upgradeIndex, "ActivateHeadUnit",
+                    watchDirectory, store, capture, cancellation);
+                if (matched == null)
+                    return resultList;
+
+                FscImportReplyItem hydratedItem = AlignApplicationNoForNative(matched, applicationNo);
+                AppendHydratedFscItems(resultList, new[] { hydratedItem }, ifscProvidedType);
+                return resultList;
+            }
+            catch (OperationCanceledException) {
+                return resultList;
+            }
+            catch (TimeoutException) {
+                return resultList;
+            }
+            catch (Exception) {
+                return resultList;
+            }
+        }
+
+        public static string RefreshRefurbishFsc(object fscImportService, object session, string appId, string upgradeIdx, string type, Type ifscProvidedType, out object listObj)
+        {
+            UserSettings settings = UserSettings.Load();
+            string watchDir = settings != null && settings.WatchEnabled ? settings.WatchDirectory : null;
+            return ExecuteRefreshRefurbishFsc(fscImportService, session, appId, upgradeIdx, type, ifscProvidedType, out listObj,
+                watchDir, new CaptureStore(CaptureStore.DefaultRoot),
+                delegate(AuthRequest value, CaptureStore store, Func<string, PreparedReply> prepare) {
+                    return Show(value, store, prepare, SessionCancellation(session));
+                });
+        }
+
+        internal static string ExecuteRefreshRefurbishFsc(object fscImportService, object session, string appId, string upgradeIdx, string type, Type ifscProvidedType,
+            out object listObj, string watchDirectory, CaptureStore store, CaptureHandler capture)
+        {
+            System.Collections.IList resultList = CreateTypedFscList(ifscProvidedType);
+            listObj = resultList;
+            try {
+                CancellationToken cancellation = SessionCancellation(session);
+                cancellation.ThrowIfCancellationRequested();
+
+                string vin17 = SessionVin(session);
+                AuthRequest request = BuildSingleFscRequest(vin17, appId, upgradeIdx, "ActivateHeadUnit");
+                if (request == null) return "CANCELLED";
+
+                FscImportReplyItem watchMatch = TryCollectSingleFscFromDirectory(watchDirectory, request, appId, upgradeIdx);
+                if (watchMatch != null) {
+                    AppendHydratedFscItems(resultList, new[] { AlignApplicationNoForNative(watchMatch, appId) }, ifscProvidedType);
+                    listObj = resultList;
+                    return null;
+                }
+
+                if (String.Equals(type, "REF", StringComparison.OrdinalIgnoreCase))
+                    return "NOT_IN_WATCH";
+
+                Action verify = delegate {
+                    cancellation.ThrowIfCancellationRequested();
+                    request.Verify();
+                    if (!String.Equals(request.Vin, SessionVin(session), StringComparison.OrdinalIgnoreCase))
+                        throw new InvalidOperationException(Strings.Get("ErrReqVehicleMismatch"));
+                };
+                verify();
+
+                CaptureOutcome outcome = Collect(request, store, delegate(string text) {
+                    verify();
+                    return new PreparedReply { FscItems = ReplyAdapter.ParseFscImport(request, text) };
+                }, capture);
+
+                try {
+                    verify();
+                    FscImportReplyItem best = SelectHighestUpgradeCandidate(outcome.Reply != null ? outcome.Reply.FscItems : null, appId, upgradeIdx);
+                    if (best == null) throw new InvalidOperationException(Strings.Get("ErrFscMismatch"));
+                    AppendHydratedFscItems(resultList, new[] { AlignApplicationNoForNative(best, appId) }, ifscProvidedType);
+                    listObj = resultList;
+                    return null;
+                }
+                catch {
+                    store.Discard(request, outcome.SessionDirectory);
+                    throw;
+                }
+            }
+            catch (OperationCanceledException) {
+                listObj = CreateTypedFscList(ifscProvidedType);
+                return "CANCELLED";
+            }
+            catch (TimeoutException) {
+                listObj = CreateTypedFscList(ifscProvidedType);
+                return "CANCELLED";
+            }
+            catch (Exception) {
+                listObj = CreateTypedFscList(ifscProvidedType);
+                return "CANCELLED";
+            }
+        }
+
+        public static string ReceiveKdsOfflineReplyPath(object session)
+        {
+            UserSettings settings = UserSettings.Load();
+            string watchDir = settings != null && settings.WatchEnabled ? settings.WatchDirectory : null;
+            return ExecuteKdsOfflineReplyPath(session, watchDir,
+                new CaptureStore(CaptureStore.DefaultRoot),
+                delegate(AuthRequest value, CaptureStore store, Func<string, PreparedReply> prepare) {
+                    return Show(value, store, prepare, SessionCancellation(session));
+                },
+                CaptureStore.DefaultRoot);
+        }
+
+        internal static string ExecuteKdsOfflineReplyPath(object session, string watchDirectory, CaptureStore store, CaptureHandler capture, string stagingRoot)
+        {
+            try {
+                CancellationToken cancellation = SessionCancellation(session);
+                cancellation.ThrowIfCancellationRequested();
+                string vin17 = SessionVin(session);
+                string requestJson = "{\"vin17\":\"" + EscapeJsonText(vin17) + "\",\"flow\":\"KdsOffline\"}";
+                AuthRequest request = AuthRequest.FromKdsOffline(requestJson, vin17);
+                if (request == null) throw new InvalidOperationException(Strings.Get("ErrInvalidRequest"));
+
+                byte[] watchZip = TryCollectKdsOfflineFromDirectory(watchDirectory, request);
+                if (watchZip != null)
+                    return StageKdsReplyZip(stagingRoot, vin17, watchZip);
+
+                Action verify = delegate {
+                    cancellation.ThrowIfCancellationRequested();
+                    request.Verify();
+                    if (!String.Equals(request.Vin, SessionVin(session), StringComparison.OrdinalIgnoreCase))
+                        throw new InvalidOperationException(Strings.Get("ErrReqVehicleMismatch"));
+                };
+                verify();
+
+                CaptureOutcome outcome = Collect(request, store, delegate(string text) {
+                    verify();
+                    return new PreparedReply { KdsOfflineZipBytes = ReplyAdapter.ParseKdsOfflineArchive(request, text) };
+                }, capture);
+
+                try {
+                    verify();
+                    if (outcome.Reply == null || outcome.Reply.KdsOfflineZipBytes == null || outcome.Reply.KdsOfflineZipBytes.Length == 0)
+                        throw new InvalidOperationException(Strings.Get("ErrReplyIncomplete"));
+                    string staged = StageKdsReplyZip(stagingRoot, vin17, outcome.Reply.KdsOfflineZipBytes);
+                    try {
+                        if (outcome.SessionDirectory != null) store.Discard(request, outcome.SessionDirectory);
+                    }
+                    catch (Exception) { }
+                    return staged;
+                }
+                catch {
+                    store.Discard(request, outcome.SessionDirectory);
+                    throw;
+                }
+            }
+            catch (OperationCanceledException) {
+                return null;
+            }
+            catch (TimeoutException) {
+                return null;
+            }
+        }
+
+        public static void ReleaseOwnedKdsReplyFile(string zipPath)
+        {
+            if (String.IsNullOrWhiteSpace(zipPath)) return;
+            try {
+                string fullZip = Path.GetFullPath(zipPath);
+                string ownedDir = null;
+                lock (kdsStageGate) {
+                    kdsStagedFiles.TryGetValue(fullZip, out ownedDir);
+                    kdsStagedFiles.Remove(fullZip);
+                }
+                if (String.IsNullOrEmpty(ownedDir)) return;
+                EnsureNoReparseAncestors(ownedDir);
+                OwnedFiles.CheckPath(ownedDir, fullZip);
+                if (File.Exists(fullZip)) {
+                    try {
+                        File.Delete(fullZip);
+                    }
+                    catch (IOException) {
+                        // Native ComponentTheftProtectionHelper.ValidateResponseFile opens ZipFile.OpenRead(path).Entries
+                        // without disposing the ZipArchive, keeping the file handle open until finalization.
+                        GC.Collect();
+                        GC.WaitForPendingFinalizers();
+                        GC.Collect();
+                        if (File.Exists(fullZip)) File.Delete(fullZip);
+                    }
+                }
+                if (Directory.Exists(ownedDir) && Directory.GetFileSystemEntries(ownedDir).Length == 0)
+                    Directory.Delete(ownedDir, false);
+            }
+            catch (Exception) { }
+        }
+
+        public static void ReceiveHddCardFsc(object logic, int resourceType, object selectedCard)
+        {
+            UserSettings settings = UserSettings.Load();
+            string watchDir = settings != null && settings.WatchEnabled ? settings.WatchDirectory : null;
+            ExecuteHddCardFsc(logic, resourceType, selectedCard, watchDir, new CaptureStore(CaptureStore.DefaultRoot),
+                delegate(AuthRequest value, CaptureStore store, Func<string, PreparedReply> prepare) {
+                    return Show(value, store, prepare, CancellationToken.None);
+                });
+        }
+
+        internal static void ExecuteHddCardFsc(object logic, int resourceType, object selectedCard,
+            string watchDirectory, CaptureStore store, CaptureHandler capture)
+        {
+            if (selectedCard == null) return;
+            try {
+                string vin = ReadVinFromLogic(logic);
+                if (String.IsNullOrWhiteSpace(vin)) return;
+                string appNr = (ReadMemberValue(selectedCard, "AppNr") as string ?? string.Empty).Trim();
+                string uiNew = (ReadMemberValue(selectedCard, "UiNew") as string ?? string.Empty).Trim();
+                if (String.IsNullOrWhiteSpace(appNr)) return;
+
+                AuthRequest request = BuildSingleFscRequest(vin, appNr, uiNew, "HddDownloadFsc");
+                if (request == null) return;
+
+                FscImportReplyItem matched = TryCollectSingleFscFromDirectory(watchDirectory, request, appNr, uiNew);
+                if (matched == null) {
+                    Action verify = delegate {
+                        request.Verify();
+                        string currentVin = ReadVinFromLogic(logic);
+                        if (!String.Equals(request.Vin, currentVin, StringComparison.OrdinalIgnoreCase))
+                            throw new InvalidOperationException(Strings.Get("ErrReqVehicleMismatch"));
+                    };
+                    verify();
+                    CaptureOutcome outcome = Collect(request, store, delegate(string text) {
+                        verify();
+                        return new PreparedReply { FscItems = ReplyAdapter.ParseFscImport(request, text) };
+                    }, capture);
+                    try {
+                        verify();
+                        matched = SelectHighestUpgradeCandidate(outcome.Reply != null ? outcome.Reply.FscItems : null, appNr, uiNew);
+                        if (matched == null) throw new InvalidOperationException(Strings.Get("ErrFscMismatch"));
+                    }
+                    catch {
+                        store.Discard(request, outcome.SessionDirectory);
+                        throw;
+                    }
+                }
+
+                if (resourceType == 0)
+                    WriteMemberValue(selectedCard, "UiOfFreeOnlineFsc", matched.UpgradeIndexHex);
+                else
+                    WriteMemberValue(selectedCard, "UiOfPayOnlineFsc", matched.UpgradeIndexHex);
+                if (matched.FscBytes != null && matched.FscBytes.Length > 0)
+                    WriteMemberValue(selectedCard, "Fsc", matched.FscBytes);
+                if (matched.CertBytes != null && matched.CertBytes.Length > 0)
+                    WriteMemberValue(selectedCard, "FscCert", matched.CertBytes);
+            }
+            catch (OperationCanceledException) { }
+            catch (TimeoutException) { }
+            catch (Exception) { }
+        }
+
+        public static object CollectHddNavFscFromWatch(object logic, string svin, Type ifscProvidedType)
+        {
+            UserSettings settings = UserSettings.Load();
+            string watchDir = settings != null && settings.WatchEnabled ? settings.WatchDirectory : null;
+            return ExecuteCollectHddNavFscFromWatch(logic, svin, ifscProvidedType, watchDir);
+        }
+
+        internal static object ExecuteCollectHddNavFscFromWatch(object logic, string svin, Type ifscProvidedType, string watchDirectory)
+        {
+            System.Collections.IList resultList = CreateTypedFscList(ifscProvidedType);
+            if (String.IsNullOrWhiteSpace(watchDirectory) || !Directory.Exists(watchDirectory))
+                return resultList;
+
+            try {
+                EnsureNoReparseAncestors(watchDirectory);
+                DirectoryInfo di = new DirectoryInfo(watchDirectory);
+                if ((di.Attributes & FileAttributes.ReparsePoint) != 0)
+                    return resultList;
+            }
+            catch (Exception) {
+                return resultList;
+            }
+
+            string effectiveVin = !String.IsNullOrWhiteSpace(svin) ? svin.Trim() : ReadVinFromLogic(logic);
+            if (String.IsNullOrWhiteSpace(effectiveVin))
+                return resultList;
+
+            FscImportReplyItem[] items = CollectAllMatchingFscsFromDirectory(watchDirectory, effectiveVin);
+            AppendHydratedFscItems(resultList, items, ifscProvidedType);
+            return resultList;
+        }
+
+        private static string ReadVinFromLogic(object logic)
+        {
+            if (logic == null) return string.Empty;
+            object vec = ReadMemberValue(logic, "VecInfo");
+            if (vec == null) return string.Empty;
+            string vin17 = ReadMemberValue(vec, "VIN17") as string;
+            if (!String.IsNullOrWhiteSpace(vin17)) return vin17.Trim().ToUpperInvariant();
+            string vin7 = ReadMemberValue(vec, "VIN7") as string;
+            return !String.IsNullOrWhiteSpace(vin7) ? vin7.Trim().ToUpperInvariant() : string.Empty;
+        }
+
+        private static AuthRequest BuildSingleFscRequest(string vin, string appNo, string upgradeIndex, string flow)
+        {
+            StringBuilder sb = new StringBuilder();
+            sb.Append("{\"vin\":\"").Append(EscapeJsonText(vin ?? string.Empty)).Append('"');
+            if (!String.IsNullOrEmpty(flow))
+                sb.Append(",\"flow\":\"").Append(EscapeJsonText(flow)).Append('"');
+            sb.Append(",\"needed\":[");
+            if (!String.IsNullOrWhiteSpace(appNo)) {
+                string cleanApp = NormalizeHexInput(appNo);
+                string cleanUpg = String.IsNullOrWhiteSpace(upgradeIndex) ? string.Empty : NormalizeHexInput(upgradeIndex);
+                sb.Append("{\"appNo\":\"").Append(EscapeJsonText(cleanApp)).Append("\",\"upgradeIndex\":\"").Append(EscapeJsonText(cleanUpg)).Append("\"}");
+            }
+            sb.Append("]}");
+            return AuthRequest.FromFscRequest(sb.ToString(), vin);
+        }
+
+        private static string NormalizeHexInput(string raw)
+        {
+            string s = (raw ?? string.Empty).Trim();
+            if (s.StartsWith("0x", StringComparison.OrdinalIgnoreCase)) s = s.Substring(2);
+            int val;
+            if (int.TryParse(s, NumberStyles.HexNumber, CultureInfo.InvariantCulture, out val) && val >= 0 && val <= 0xFFFF)
+                return val.ToString("X4", CultureInfo.InvariantCulture);
+            return s;
+        }
+
+        private static FscImportReplyItem ObtainSingleFscItem(object session, string applicationNo, string upgradeIndex, string flow,
+            string watchDirectory, CaptureStore store, CaptureHandler capture, CancellationToken cancellation)
+        {
+            string vin17 = SessionVin(session);
+            AuthRequest request = BuildSingleFscRequest(vin17, applicationNo, upgradeIndex, flow);
+            if (request == null) return null;
+
+            FscImportReplyItem watchMatch = TryCollectSingleFscFromDirectory(watchDirectory, request, applicationNo, upgradeIndex);
+            if (watchMatch != null) return watchMatch;
+
+            Action verify = delegate {
+                cancellation.ThrowIfCancellationRequested();
+                request.Verify();
+                if (!String.Equals(request.Vin, SessionVin(session), StringComparison.OrdinalIgnoreCase))
+                    throw new InvalidOperationException(Strings.Get("ErrReqVehicleMismatch"));
+            };
+            verify();
+
+            CaptureOutcome outcome = Collect(request, store, delegate(string text) {
+                verify();
+                return new PreparedReply { FscItems = ReplyAdapter.ParseFscImport(request, text) };
+            }, capture);
+
+            try {
+                verify();
+                FscImportReplyItem best = SelectHighestUpgradeCandidate(outcome.Reply != null ? outcome.Reply.FscItems : null, applicationNo, upgradeIndex);
+                if (best == null) throw new InvalidOperationException(Strings.Get("ErrFscMismatch"));
+                return best;
+            }
+            catch {
+                store.Discard(request, outcome.SessionDirectory);
+                throw;
+            }
+        }
+
+        private static FscImportReplyItem TryCollectSingleFscFromDirectory(string watchDirectory, AuthRequest request, string applicationNo, string upgradeIndex)
+        {
+            if (String.IsNullOrWhiteSpace(watchDirectory) || !Directory.Exists(watchDirectory))
+                return null;
+            try {
+                EnsureNoReparseAncestors(watchDirectory);
+                DirectoryInfo di = new DirectoryInfo(watchDirectory);
+                if ((di.Attributes & FileAttributes.ReparsePoint) != 0)
+                    return null;
+            }
+            catch (Exception) {
+                return null;
+            }
+            FscImportReplyItem[] candidates = CollectFscsMatchingRequestFromDirectory(watchDirectory, request);
+            return SelectHighestUpgradeCandidate(candidates, applicationNo, upgradeIndex);
+        }
+
+        private static FscImportReplyItem SelectHighestUpgradeCandidate(FscImportReplyItem[] items, string applicationNo, string minUpgradeIndex)
+        {
+            if (items == null || items.Length == 0) return null;
+            int? reqApp = TryParseHexWordNullable(applicationNo);
+            int minUi = TryParseHexWordNullable(minUpgradeIndex) ?? 0;
+            FscImportReplyItem best = null;
+            for (int i = 0; i < items.Length; i++) {
+                FscImportReplyItem cur = items[i];
+                if (cur == null) continue;
+                if (reqApp.HasValue && cur.ApplicationNumber != reqApp.Value) continue;
+                if (cur.UpgradeIndex < minUi) continue;
+                if (best == null || cur.UpgradeIndex > best.UpgradeIndex) best = cur;
+            }
+            return best;
+        }
+
+        private static int? TryParseHexWordNullable(string raw)
+        {
+            if (String.IsNullOrWhiteSpace(raw)) return null;
+            string s = raw.Trim();
+            if (s.StartsWith("0x", StringComparison.OrdinalIgnoreCase)) s = s.Substring(2);
+            int v;
+            if (int.TryParse(s, NumberStyles.HexNumber, CultureInfo.InvariantCulture, out v) && v >= 0 && v <= 0xFFFF)
+                return v;
+            return null;
+        }
+
+        private static FscImportReplyItem AlignApplicationNoForNative(FscImportReplyItem item, string requestedAppNo)
+        {
+            if (item == null || String.IsNullOrWhiteSpace(requestedAppNo)) return item;
+            string req = requestedAppNo.Trim();
+            int? reqNum = TryParseHexWordNullable(req);
+            if (!reqNum.HasValue || reqNum.Value != item.ApplicationNumber || String.Equals(item.ApplicationNoHex, req, StringComparison.Ordinal))
+                return item;
+            return new FscImportReplyItem {
+                ApplicationNoHex = req,
+                UpgradeIndexHex = item.UpgradeIndexHex,
+                ApplicationNumber = item.ApplicationNumber,
+                UpgradeIndex = item.UpgradeIndex,
+                VinShort = item.VinShort,
+                VinFull = item.VinFull,
+                DiagnoseAddr = item.DiagnoseAddr,
+                FscBase64 = item.FscBase64,
+                FscBytes = item.FscBytes,
+                CertBase64 = item.CertBase64,
+                CertBytes = item.CertBytes,
+                SourceLabel = item.SourceLabel
+            };
+        }
+
+        private static FscImportReplyItem[] CollectAllMatchingFscsFromDirectory(string watchDirectory, string vin)
+        {
+            string payloadJson = "{\"vin\":\"" + EscapeJsonText(vin ?? string.Empty) + "\"}";
+            AuthRequest request = AuthRequest.FromFscRequest(payloadJson, vin);
+            if (request == null) return new FscImportReplyItem[0];
+            FscImportReplyItem[] items = CollectFscsMatchingRequestFromDirectory(watchDirectory, request);
+            System.Collections.Generic.List<FscImportReplyItem> deduped = new System.Collections.Generic.List<FscImportReplyItem>();
+            System.Collections.Generic.HashSet<string> seen = new System.Collections.Generic.HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            for (int i = 0; i < items.Length; i++) {
+                string key = items[i].ApplicationNoHex + items[i].UpgradeIndexHex;
+                if (seen.Add(key)) deduped.Add(items[i]);
+            }
+            return deduped.ToArray();
+        }
+
+        private static FscImportReplyItem[] CollectFscsMatchingRequestFromDirectory(string watchDirectory, AuthRequest request)
+        {
+            System.Collections.Generic.List<FscImportReplyItem> collected = new System.Collections.Generic.List<FscImportReplyItem>();
             string[] files = Directory.GetFiles(watchDirectory);
             Array.Sort(files, StringComparer.OrdinalIgnoreCase);
             for (int i = 0; i < files.Length && i < 256; i++) {
@@ -677,21 +1176,73 @@ namespace Bridge.IstaManualAuth
                     for (int p = 0; p < payloads.Length; p++) {
                         try {
                             FscImportReplyItem[] items = ReplyAdapter.ParseFscImport(request, payloads[p]);
-                            for (int k = 0; k < items.Length; k++) {
-                                string id = items[k].ApplicationNoHex + items[k].UpgradeIndexHex;
-                                if (!neededDiagByKey.ContainsKey(id) || !matchedKeys.Add(id)) continue;
-                                ApplyNeededDiagAddress(items[k], neededDiagByKey[id]);
-                                collected.Add(items[k]);
-                            }
+                            if (items != null && items.Length > 0) collected.AddRange(items);
                         }
                         catch (Exception) { }
                     }
                 }
                 catch (Exception) { }
             }
+            return collected.ToArray();
+        }
 
-            AppendHydratedFscItems(resultList, collected.ToArray(), ifscProvidedType);
-            return resultList;
+        private static byte[] TryCollectKdsOfflineFromDirectory(string watchDirectory, AuthRequest request)
+        {
+            if (String.IsNullOrWhiteSpace(watchDirectory) || !Directory.Exists(watchDirectory))
+                return null;
+            try {
+                EnsureNoReparseAncestors(watchDirectory);
+                DirectoryInfo di = new DirectoryInfo(watchDirectory);
+                if ((di.Attributes & FileAttributes.ReparsePoint) != 0)
+                    return null;
+                string[] files = Directory.GetFiles(watchDirectory);
+                Array.Sort(files, StringComparer.OrdinalIgnoreCase);
+                for (int i = 0; i < files.Length && i < 256; i++) {
+                    string path = files[i];
+                    string ext = Path.GetExtension(path);
+                    if (!String.Equals(ext, ".zip", StringComparison.OrdinalIgnoreCase)
+                        && !String.Equals(ext, ".json", StringComparison.OrdinalIgnoreCase))
+                        continue;
+                    FileInfo fi = new FileInfo(path);
+                    if (!fi.Exists || fi.Length == 0 || fi.Length > ReplyFileLoader.MaxPayloadBytes || (fi.Attributes & FileAttributes.ReparsePoint) != 0)
+                        continue;
+                    try {
+                        byte[] raw = File.ReadAllBytes(fi.FullName);
+                        return ReplyAdapter.ParseKdsOfflineArchive(request, raw, fi.Name);
+                    }
+                    catch (Exception) { }
+                }
+            }
+            catch (Exception) { }
+            return null;
+        }
+
+        private static string StageKdsReplyZip(string stagingRoot, string vin17, byte[] cleanZip)
+        {
+            string rootFull = Path.GetFullPath(stagingRoot);
+            EnsureNoReparseAncestors(rootFull);
+            OwnedFiles.EnsureDirectory(rootFull, rootFull);
+            string guid = Guid.NewGuid().ToString("N");
+            string stageDir = Path.Combine(rootFull, guid);
+            OwnedFiles.EnsureDirectory(rootFull, stageDir);
+
+            StringBuilder vinSanitized = new StringBuilder();
+            string sourceVin = vin17 ?? string.Empty;
+            for (int i = 0; i < sourceVin.Length; i++) {
+                char c = sourceVin[i];
+                if ((c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9'))
+                    vinSanitized.Append(char.ToUpperInvariant(c));
+            }
+            if (vinSanitized.Length == 0) vinSanitized.Append("UNKNOWNVIN");
+            string fileName = "TokenRequest_" + vinSanitized.ToString() + "_" + guid + "_response.zip";
+            string zipPath = Path.Combine(stageDir, fileName);
+            OwnedFiles.CheckPath(stageDir, zipPath);
+            using (FileStream fs = new FileStream(zipPath, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+                fs.Write(cleanZip, 0, cleanZip.Length);
+            lock (kdsStageGate) {
+                kdsStagedFiles[Path.GetFullPath(zipPath)] = stageDir;
+            }
+            return zipPath;
         }
 
         public static object ReceiveNewFscViaAuth(object fscImportService, object session, Type ifscProvidedType)

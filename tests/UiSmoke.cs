@@ -216,6 +216,7 @@ internal static class UiSmoke
             CapturePhase1Badge("SecureCoding", "{\"fa\":\"<fa/>\",\"calcEcuData\":{\"ecuData\":[{\"btld\":\"btld_00001234_001_001_001\",\"cafd\":[\"cafd_0000aaaa_001_001_001\"]}]}}", "request.json", "authwindow-securecoding");
             CapturePhase1Badge("EcuValidation", "{\"vin\":\"TEST0000000000000\",\"ecuValidationRequest\":[{\"ecu\":\"IPB\"}]}", "ValidationRequest.json", "authwindow-ecuvalidation");
             CapturePhase1Badge("FscActivate", "{\"vin\":\"TEST0000000000000\",\"needed\":[{\"appNo\":\"009C\",\"upgradeIndex\":\"0001\"},{\"appNo\":\"00A0\",\"upgradeIndex\":\"0001\"}]}", "FscRequest.json", "authwindow-fscactivate");
+            CapturePhase1Badge("KdsOffline", "{\"vin17\":\"TEST0000000000000\",\"flow\":\"KdsOffline\"}", "KdsRequest.json", "authwindow-kdsoffline");
             app.Shutdown();
             Console.WriteLine("UI smoke passed. Evidence: " + root);
             return 0;
