@@ -86,7 +86,6 @@ internal static class CoreTests
                 Check(!Directory.Exists(abortedDirectory),"aborted commit removes its complete reply session; cancelled="+cancelled);
             }
 
-            // PR #3 review regressions: StrictJson unicode, ReplyFileLoader zip caps/spoofed length, WatchFolderMonitor corrupt file + reparse safety
             Throws<JsonFormatException>(delegate { StrictJson.ParseObject("{\"a\":\"\\u 041\"}"); }, "StrictJson rejects whitespace in unicode escape");
 
             string badZip = Path.Combine(root, "corrupt.zip");
@@ -101,7 +100,20 @@ internal static class CoreTests
                     using (Stream es = e.Open()) { byte[] d = Encoding.UTF8.GetBytes("{}"); es.Write(d, 0, d.Length); }
                 }
             }
-            Throws<InvalidOperationException>(delegate { ReplyFileLoader.LoadCandidateTexts(overEntriesZip); }, "ZIP exceeding 32 JSON candidates is rejected");
+            bool tooManyOk = false;
+            try { ReplyFileLoader.LoadCandidateTexts(overEntriesZip); }
+            catch (InvalidOperationException ex) { tooManyOk = ex.Message == Strings.Get("ErrZipTooManyFiles"); }
+            Check(tooManyOk, "ZIP exceeding 32 JSON candidates throws ErrZipTooManyFiles");
+
+            string emptyJsonPlusValidZip = Path.Combine(root, "empty-json-plus-valid.zip");
+            using (FileStream zfs = File.Create(emptyJsonPlusValidZip))
+            using (ZipArchive za = new ZipArchive(zfs, ZipArchiveMode.Create)) {
+                za.CreateEntry("empty.json");
+                ZipArchiveEntry good = za.CreateEntry("valid.json");
+                using (Stream es = good.Open()) { byte[] d = Encoding.UTF8.GetBytes("{\"ok\":true}"); es.Write(d, 0, d.Length); }
+            }
+            string[] zipTexts = ReplyFileLoader.LoadCandidateTexts(emptyJsonPlusValidZip);
+            Check(zipTexts.Length == 1 && zipTexts[0] == "{\"ok\":true}", "ZIP skips empty .json entries and returns valid JSON candidates");
 
             string watchDir = Path.Combine(root, "watch-safe");
             Directory.CreateDirectory(watchDir);
@@ -131,7 +143,6 @@ internal static class CoreTests
             Throws<IOException>(delegate { using (new WatchFolderMonitor(junctionPath, request, false, delegate { })) { } }, "WatchFolderMonitor rejects directory reparse points");
             Throws<IOException>(delegate { CaptureStore.ExportRequest(request, Path.Combine(junctionPath, "exported.json")); }, "CaptureStore.ExportRequest rejects reparse point ancestor directories");
 
-            // PR #6 review regression: KdsOffline ignores self-exported KdsRequest.json before LoadCandidatesForKind wrapping
             string kdsReqJson = "{\"vin17\":\"TEST0000000000000\",\"flow\":\"KdsOffline\"}";
             AuthRequest kdsReq = AuthRequest.Create("KdsOffline", kdsReqJson, Encoding.UTF8.GetBytes(kdsReqJson), "TEST0000000000000", "KdsRequest.json");
             string kdsWatchDir = Path.Combine(root, "kds-echo");

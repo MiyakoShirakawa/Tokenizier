@@ -138,7 +138,6 @@ internal static class MultiVersionPatchTests
         stageDir = stage;
         rootDir = root;
 
-        // V1: Baseline 4.60.30.33676 -> 11/11 Applied, 41 methods
         {
             string v1 = PrepareFixture("mv-v1", true);
             string bin = Path.Combine(v1, "bin"), outDir = Path.Combine(v1, "out"), rep = Path.Combine(v1, "report.json");
@@ -148,7 +147,6 @@ internal static class MultiVersionPatchTests
             VerifyClrJit(outDir, bin, rep, 41, "V1 baseline");
         }
 
-        // V2: Future 4.6x+ (extra Nop + locals inside methods, bumped version on CoreFramework & ISTAGUI) -> 11/11 Applied, 41 methods
         {
             string v2 = PrepareFixture("mv-v2", true);
             string bin = Path.Combine(v2, "bin"), outDir = Path.Combine(v2, "out"), rep = Path.Combine(v2, "report.json");
@@ -192,7 +190,6 @@ internal static class MultiVersionPatchTests
             VerifyClrJit(outDir, bin, rep, 41, "V2 future");
         }
 
-        // V3: Simulated 4.5x (no ProgrammingProtection, no AOS PSdZ Sec4Diag, no WebView2 DLLs) -> 37 methods
         {
             string v3 = PrepareFixture("mv-v3", false);
             string bin = Path.Combine(v3, "bin"), outDir = Path.Combine(v3, "out"), rep = Path.Combine(v3, "report.json");
@@ -219,7 +216,6 @@ internal static class MultiVersionPatchTests
             VerifyClrJit(outDir, bin, rep, 37, "V3 4.5x");
         }
 
-        // V4: Simulated 4.4x (no Sec4Diag, no Protection, no AOS, no IsSecureFeatureActivationServerOnline, no BouncyCastle/WebView2) -> 30 methods
         {
             string v4 = PrepareFixture("mv-v4", false);
             string bin = Path.Combine(v4, "bin"), outDir = Path.Combine(v4, "out"), rep = Path.Combine(v4, "report.json");
@@ -255,7 +251,6 @@ internal static class MultiVersionPatchTests
             VerifyClrJit(outDir, bin, rep, 30, "V4 4.4x");
         }
 
-        // V5: Negative fail-closed - ECUKom.RequestCertificate missing SendDataToBackend -> Sec4DiagDiagnostic Unsupported, exit != 0, 0 files written
         {
             string v5 = PrepareFixture("mv-v5", true);
             string bin = Path.Combine(v5, "bin"), outDir = Path.Combine(v5, "out"), rep = Path.Combine(v5, "report.json");
@@ -272,7 +267,6 @@ internal static class MultiVersionPatchTests
                 "V5 reports Sec4DiagDiagnostic=Unsupported and writes zero patched native DLLs");
         }
 
-        // V6: Negative fail-closed - RetrieveSfaResponseFromServer missing PostJsonRequestToServer -> SecureTokenAuto Unsupported, exit != 0
         {
             string v6 = PrepareFixture("mv-v6", true);
             string bin = Path.Combine(v6, "bin"), outDir = Path.Combine(v6, "out"), rep = Path.Combine(v6, "report.json");
@@ -290,7 +284,6 @@ internal static class MultiVersionPatchTests
                 "V6 reports SecureTokenAuto=Unsupported and writes zero patched native DLLs");
         }
 
-        // V6b: Negative fail-closed - RegisterCallbackAndPassCertificatesToPsdz keeps SendDataToBackend but loses BuildRequestModelForPSdZInAos -> Sec4DiagPsdzAos Unsupported
         {
             string v6b = PrepareFixture("mv-v6b", true);
             string bin = Path.Combine(v6b, "bin"), outDir = Path.Combine(v6b, "out"), rep = Path.Combine(v6b, "report.json");
@@ -307,7 +300,6 @@ internal static class MultiVersionPatchTests
                 "V6b reports Sec4DiagPsdzAos=Unsupported and writes zero files");
         }
 
-        // V7: Simulated legacy version without SecureCoding / EcuValidation / FscImport / KdsOffline / HddNavFsc -> 5 NotPresent, 21 Applied
         {
             string v7 = PrepareFixture("mv-v7", true);
             string bin = Path.Combine(v7, "bin"), outDir = Path.Combine(v7, "out"), rep = Path.Combine(v7, "report.json");
@@ -332,7 +324,6 @@ internal static class MultiVersionPatchTests
             VerifyClrJit(outDir, bin, rep, 21, "V7 legacy");
         }
 
-        // V8: Negative fail-closed - SecureCoding CalculateAndSignNcd missing TryCalculateNcdAtUrl -> Unsupported
         {
             string v8 = PrepareFixture("mv-v8", true);
             string bin = Path.Combine(v8, "bin"), outDir = Path.Combine(v8, "out"), rep = Path.Combine(v8, "report.json");
@@ -348,7 +339,6 @@ internal static class MultiVersionPatchTests
                 "V8 reports SecureCoding=Unsupported and writes zero files");
         }
 
-        // V9: Negative fail-closed - ECUValidationService.RetrieveCertificatesFromServer missing PostJsonRequestToServer -> Unsupported
         {
             string v9 = PrepareFixture("mv-v9", true);
             string bin = Path.Combine(v9, "bin"), outDir = Path.Combine(v9, "out"), rep = Path.Combine(v9, "report.json");
@@ -364,7 +354,6 @@ internal static class MultiVersionPatchTests
                 "V9 reports EcuValidation=Unsupported and writes zero files");
         }
 
-        // V10: Negative fail-closed - FscImportManager.CheckFscImportState missing ShowImportNewItemsPage -> Unsupported
         {
             string v10 = PrepareFixture("mv-v10", true);
             string bin = Path.Combine(v10, "bin"), outDir = Path.Combine(v10, "out"), rep = Path.Combine(v10, "report.json");
@@ -380,7 +369,6 @@ internal static class MultiVersionPatchTests
                 "V10 reports FscImport=Unsupported and writes zero files");
         }
 
-        // V9b: Negative fail-closed - ExecuteIPBEcuValidation corrupted fallback layout while calling ExecuteEcuValidationViaBusinessServiceProgrammes -> Unsupported
         {
             string v9b = PrepareFixture("mv-v9b", true);
             string bin = Path.Combine(v9b, "bin"), outDir = Path.Combine(v9b, "out"), rep = Path.Combine(v9b, "report.json");
@@ -396,7 +384,6 @@ internal static class MultiVersionPatchTests
                 "V9b reports EcuValidation=Unsupported and writes zero files");
         }
 
-        // V11: Optional-if-present Phase 2 hooks & absent KdsOffline/HddNavFsc -> FscImport Applied (4+2 ActivateHeadUnit), KdsOffline/HddNavFsc NotPresent -> 33 methods
         {
             string v11 = PrepareFixture("mv-v11", true);
             string bin = Path.Combine(v11, "bin"), outDir = Path.Combine(v11, "out"), rep = Path.Combine(v11, "report.json");
@@ -417,7 +404,6 @@ internal static class MultiVersionPatchTests
             VerifyClrJit(outDir, bin, rep, 33, "V11 no-phase2");
         }
 
-        // V12: Negative fail-closed - ComponentTheftProtectionInteraction missing offline processor -> KdsOffline Unsupported
         {
             string v12 = PrepareFixture("mv-v12", true);
             string bin = Path.Combine(v12, "bin"), outDir = Path.Combine(v12, "out"), rep = Path.Combine(v12, "report.json");
@@ -433,7 +419,6 @@ internal static class MultiVersionPatchTests
                 "V12 reports KdsOffline=Unsupported and writes zero files");
         }
 
-        // V13: Negative fail-closed - HddFscHandler.DownloadFsc missing GetFSCList -> HddNavFsc Unsupported
         {
             string v13 = PrepareFixture("mv-v13", true);
             string bin = Path.Combine(v13, "bin"), outDir = Path.Combine(v13, "out"), rep = Path.Combine(v13, "report.json");
@@ -449,7 +434,6 @@ internal static class MultiVersionPatchTests
                 "V13 reports HddNavFsc=Unsupported and writes zero files");
         }
 
-        // V14: Negative fail-closed - GetFscCodeByAppNoFromAll missing EvaluateFscCode -> FscImport Unsupported
         {
             string v14 = PrepareFixture("mv-v14", true);
             string bin = Path.Combine(v14, "bin"), outDir = Path.Combine(v14, "out"), rep = Path.Combine(v14, "report.json");
@@ -465,7 +449,6 @@ internal static class MultiVersionPatchTests
                 "V14 reports FscImport=Unsupported and writes zero files");
         }
 
-        // V9c: Negative fail-closed - ExecuteIPBEcuValidation calls ExecuteEcuValidation directly with BSP removed -> EcuValidation Unsupported
         {
             string v9c = PrepareFixture("mv-v9c", true);
             string bin = Path.Combine(v9c, "bin"), outDir = Path.Combine(v9c, "out"), rep = Path.Combine(v9c, "report.json");
@@ -481,7 +464,6 @@ internal static class MultiVersionPatchTests
                 "V9c reports EcuValidation=Unsupported and writes zero files");
         }
 
-        // V8b: Negative fail-closed - SecureCodingLogic.CalculateAndSignNcd signature changed -> SecureCoding Unsupported
         {
             string v8b = PrepareFixture("mv-v8b", true);
             string bin = Path.Combine(v8b, "bin"), outDir = Path.Combine(v8b, "out"), rep = Path.Combine(v8b, "report.json");
@@ -496,7 +478,6 @@ internal static class MultiVersionPatchTests
                 "V8b reports SecureCoding=Unsupported and writes zero files");
         }
 
-        // V5b: Negative fail-closed - request methods removed while CheckAuthentificationState retains Sec4Diag references -> Sec4DiagDiagnostic Unsupported
         {
             string v5b = PrepareFixture("mv-v5b", true);
             string bin = Path.Combine(v5b, "bin"), outDir = Path.Combine(v5b, "out"), rep = Path.Combine(v5b, "report.json");
@@ -512,7 +493,6 @@ internal static class MultiVersionPatchTests
                 "V5b reports Sec4DiagDiagnostic=Unsupported and writes zero files");
         }
 
-        // V5c: Negative fail-closed - RheingoldVehicleCommunication.dll missing while RheingoldSessionController Logic::HandleVCIDevice calls InitVCI -> Sec4DiagDiagnostic Unsupported
         {
             string v5c = PrepareFixture("mv-v5c", true);
             string bin = Path.Combine(v5c, "bin"), outDir = Path.Combine(v5c, "out"), rep = Path.Combine(v5c, "report.json");

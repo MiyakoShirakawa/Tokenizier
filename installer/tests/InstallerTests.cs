@@ -158,6 +158,16 @@ internal static class InstallerTests
         string drift=Fixture();Check(Run(drift,"Apply").ok,"prepare drift fixture");
         File.WriteAllText(Bin(drift,"Bridge.IstaManualAuth.dll"),"later external change");string snapshot=Snapshot(drift);
         Check(!Run(drift,"Revert").ok && Snapshot(drift)==snapshot,"restore refuses external changes before overwriting files");
+
+        string legacyRoot=Fixture();
+        string legacyDir=Path.Combine(Bin(legacyRoot,".Bridge-SfaSettings-legacy"));
+        Directory.CreateDirectory(legacyDir);
+        File.WriteAllText(Path.Combine(legacyDir,"settings.json"),"{}");
+        string legacySnap=Snapshot(legacyRoot);
+        OperationResult legacyInspect=Run(legacyRoot,"Inspect");
+        OperationResult legacyApply=Run(legacyRoot,"Apply");
+        Check(!legacyInspect.ok && legacyInspect.messageKey=="ErrOtherPatch" && !legacyApply.ok && legacyApply.messageKey=="ErrOtherPatch" && Snapshot(legacyRoot)==legacySnap,
+            "legacy .Bridge-SfaSettings backup refuses before mutation with ErrOtherPatch");
     }
 
     private static void RewriteVehicle(string path,Action<ModuleDefinition> edit)
