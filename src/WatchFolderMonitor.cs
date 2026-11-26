@@ -547,6 +547,8 @@ namespace Bridge.IstaManualAuth
                     } else if (kind == "KdsOffline" && String.Equals(ext, ".json", StringComparison.OrdinalIgnoreCase)) {
                         List<string> kdsBatch = new List<string>();
                         bundledStamps = new List<string>();
+                        List<DateTime> kdsWriteTimes = new List<DateTime>();
+                        Dictionary<string, int> entryIndexByName = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
                         bool currentRejected = false;
                         string[] dirFiles = EnumerateFiles();
                         Array.Sort(dirFiles, StringComparer.OrdinalIgnoreCase);
@@ -583,8 +585,25 @@ namespace Bridge.IstaManualAuth
                                 if (isCurrent) currentRejected = true;
                                 continue;
                             }
+                            int prevIdx;
+                            if (entryIndexByName.TryGetValue(entryName, out prevIdx)) {
+                                if (kdsInfo.LastWriteTimeUtc > kdsWriteTimes[prevIdx] ||
+                                    (kdsInfo.LastWriteTimeUtc == kdsWriteTimes[prevIdx] && isCurrent)) {
+                                    rejectedKdsStamps.Add(bundledStamps[prevIdx]);
+                                    ignoredStamps.Add(bundledStamps[prevIdx]);
+                                    kdsBatch[prevIdx] = candidatePath;
+                                    bundledStamps[prevIdx] = cStamp;
+                                    kdsWriteTimes[prevIdx] = kdsInfo.LastWriteTimeUtc;
+                                } else {
+                                    rejectedKdsStamps.Add(cStamp);
+                                    ignoredStamps.Add(cStamp);
+                                }
+                                continue;
+                            }
+                            entryIndexByName[entryName] = kdsBatch.Count;
                             kdsBatch.Add(candidatePath);
                             bundledStamps.Add(cStamp);
+                            kdsWriteTimes.Add(kdsInfo.LastWriteTimeUtc);
                         }
                         if (currentRejected) {
                             candidates = TryLoadBatchWithRetry(new[] { path }, kind, false);
