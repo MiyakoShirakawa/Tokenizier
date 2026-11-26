@@ -60,6 +60,8 @@ namespace Bridge.IstaManualAuth
         private bool closed;
         private bool saving;
         private string lastStatusKey = "StatusWaiting";
+        private string stagedReplyPayload;
+        private bool updatingPreviewText;
         private string customStatusText;
         private bool statusError;
         private bool qrTooLarge;
@@ -612,11 +614,12 @@ namespace Bridge.IstaManualAuth
             try {
                 OpenFileDialog dialog = new OpenFileDialog {
                     Title = Strings.Get("StatusImportTitle"),
-                    Filter = Strings.Get("FilterReply"),
+                    Filter = request.Kind == "FscActivate" ? Strings.Get("FilterFscReply") : Strings.Get("FilterReply"),
+                    Multiselect = request.Kind == "FscActivate",
                     CheckFileExists = true
                 };
                 if (dialog.ShowDialog(this) != true) return;
-                LoadCandidatesIntoReplyBox(ReplyFileLoader.LoadCandidateTexts(dialog.FileName));
+                LoadCandidatesIntoReplyBox(ReplyFileLoader.LoadCandidatesForKind(dialog.FileNames, request.Kind));
             }
             catch (Exception ex) {
                 SetCustomStatus(ex is InvalidOperationException ? ex.Message : Strings.Get("StatusImportFailed"), true);
@@ -647,13 +650,14 @@ namespace Bridge.IstaManualAuth
                 if (e.Data.GetDataPresent(DataFormats.FileDrop)) {
                     string[] files = e.Data.GetData(DataFormats.FileDrop) as string[];
                     if (files != null && files.Length > 0) {
-                        LoadCandidatesIntoReplyBox(ReplyFileLoader.LoadCandidateTexts(files[0]));
+                        LoadCandidatesIntoReplyBox(ReplyFileLoader.LoadCandidatesForKind(files, request.Kind));
                         return;
                     }
                 }
                 if (e.Data.GetDataPresent(DataFormats.UnicodeText)) {
                     string text = e.Data.GetData(DataFormats.UnicodeText) as string;
                     if (!String.IsNullOrWhiteSpace(text)) {
+                        stagedReplyPayload = null;
                         replyBox.Text = text;
                         SetStatusKey("StatusPasted", false);
                     }
@@ -684,8 +688,40 @@ namespace Bridge.IstaManualAuth
                     catch (Exception) { }
                 }
             }
-            replyBox.Text = chosen;
+            if (chosen != null && chosen.StartsWith("{\"__bridgeBundle\":", StringComparison.Ordinal)) {
+                stagedReplyPayload = chosen;
+                updatingPreviewText = true;
+                try { replyBox.Text = Strings.Get("StatusMultiFilesSelected") + FormatBundlePreview(chosen); }
+                finally { updatingPreviewText = false; }
+            }
+            else {
+                stagedReplyPayload = null;
+                replyBox.Text = chosen;
+            }
             SetStatusKey("StatusImported", false);
+        }
+
+        private static string FormatBundlePreview(string bundleJson)
+        {
+            try {
+                JsonObject obj = StrictJson.ParseObject(bundleJson);
+                JsonArray files = RequestSummaryHelper.GetValueIgnoreCase(obj, "files") as JsonArray;
+                if (files != null && files.Count > 0) {
+                    System.Collections.Generic.List<string> names = new System.Collections.Generic.List<string>();
+                    for (int i = 0; i < files.Count && i < 6; i++) {
+                        JsonObject item = files[i] as JsonObject;
+                        string n = item != null ? RequestSummaryHelper.GetStringIgnoreCase(item, "name") : null;
+                        if (!String.IsNullOrEmpty(n)) names.Add(n);
+                    }
+                    string joined = String.Join(", ", names.ToArray());
+                    if (files.Count > names.Count) joined += " (+" + (files.Count - names.Count).ToString(CultureInfo.InvariantCulture) + ")";
+                    return joined;
+                }
+                string single = RequestSummaryHelper.GetStringIgnoreCase(obj, "name");
+                if (!String.IsNullOrEmpty(single)) return single;
+            }
+            catch (Exception) { }
+            return "bundle";
         }
 
         private static SolidColorBrush ColorBrush(int rgb)
@@ -787,17 +823,19 @@ namespace Bridge.IstaManualAuth
 
         private void ReplyChanged(object sender, TextChangedEventArgs e)
         {
-            saveButton.IsEnabled = !saving && !String.IsNullOrWhiteSpace(replyBox.Text);
+            if (!updatingPreviewText) stagedReplyPayload = null;
+            saveButton.IsEnabled = !saving && !String.IsNullOrWhiteSpace(stagedReplyPayload ?? replyBox.Text);
         }
 
         private void SaveReply(object sender, RoutedEventArgs e)
         {
-            if (saving || String.IsNullOrWhiteSpace(replyBox.Text)) return;
+            string rawReply = stagedReplyPayload ?? replyBox.Text;
+            if (saving || String.IsNullOrWhiteSpace(rawReply)) return;
             if (ReplyExpired()) { CloseExpired(); return; }
             saving = true;
             saveButton.IsEnabled = false;
             try {
-                PreparedReply reply = prepare(replyBox.Text);
+                PreparedReply reply = prepare(rawReply);
                 if (reply == null) throw new InvalidOperationException(Strings.Get("ErrReplyIncomplete"));
                 if (ReplyExpired()) {
                     if (reply.TokenBytes != null) Array.Clear(reply.TokenBytes, 0, reply.TokenBytes.Length);
@@ -805,7 +843,7 @@ namespace Bridge.IstaManualAuth
                 }
                 string directory;
                 try {
-                    directory = store.Save(request, replyBox.Text, delegate {
+                    directory = store.Save(request, rawReply, delegate {
                         cancellation.ThrowIfCancellationRequested();
                         if (elapsed.Elapsed >= replyTimeout) throw new TimeoutException(Strings.Get("ErrWaitTimeout"));
                     });
@@ -820,7 +858,7 @@ namespace Bridge.IstaManualAuth
                 if (ReplyExpired()) { CloseExpired(); return; }
                 SetCustomStatus(error is InvalidOperationException ? error.Message : Strings.Get("StatusSaveFailed"), true);
                 saving = false;
-                saveButton.IsEnabled = !String.IsNullOrWhiteSpace(replyBox.Text);
+                saveButton.IsEnabled = !String.IsNullOrWhiteSpace(stagedReplyPayload ?? replyBox.Text);
             }
         }
 

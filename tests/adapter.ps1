@@ -15,6 +15,8 @@ foreach ($name in @('Newtonsoft.Json.dll','RheingoldCoreFramework.dll','Rheingol
 }
 $references += '/reference:' + (Join-Path $frameworkPath 'System.dll')
 $references += '/reference:' + (Join-Path $frameworkPath 'System.Core.dll')
+$references += '/reference:' + (Join-Path $frameworkPath 'System.IO.Compression.dll')
+$references += '/reference:' + (Join-Path $frameworkPath 'System.IO.Compression.FileSystem.dll')
 $references += '/reference:' + (Join-Path $frameworkPath 'System.Security.dll')
 $testPath = Join-Path $PSScriptRoot 'IstaManualAuth.Tests.exe'
 & (Join-Path $frameworkPath 'csc.exe') /nologo /target:exe /platform:x64 /warnaserror+ ('/keyfile:' + (Join-Path $projectPath 'tools\Bridge.IstaManualAuth.snk')) ('/out:' + $testPath) @references (Join-Path $PSScriptRoot 'AdapterTests.cs') (Join-Path $PSScriptRoot 'ReviewTests.cs') (Join-Path $PSScriptRoot 'ResultTests.cs') (Join-Path $PSScriptRoot 'Sec4DiagResultTests.cs') (Join-Path $PSScriptRoot 'SfaPackageTests.cs') (Join-Path $PSScriptRoot 'ProtectionReplyTests.cs') (Join-Path $PSScriptRoot 'SfaPlanningTests.cs') (Join-Path $PSScriptRoot 'ProtectionLifecycleTests.cs')

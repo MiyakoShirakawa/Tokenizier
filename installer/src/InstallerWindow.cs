@@ -85,6 +85,9 @@ namespace Bridge.SfaPatch
                 case "Mod_ProgrammingProtection": zh = "编程保护令牌"; en = "Protection Token"; ja = "保護トークン"; break;
                 case "Mod_Sec4DiagDiagnostic": zh = "Sec4Diag 诊断"; en = "Sec4Diag Auth"; ja = "Sec4Diag 診断"; break;
                 case "Mod_Sec4DiagPsdzAos": zh = "PSdZ AOS S29"; en = "PSdZ AOS S29"; ja = "PSdZ AOS S29"; break;
+                case "Mod_SecureCoding": zh = "安全设码 2.0"; en = "Secure Coding 2.0"; ja = "セキュアコーディング"; break;
+                case "Mod_EcuValidation": zh = "模块证书校验"; en = "ECU Cert Validation"; ja = "ECU 証明書検証"; break;
+                case "Mod_FscImport": zh = "FSC / SWT 导入"; en = "FSC / SWT Import"; ja = "FSC / SWT 取込"; break;
 
                 case "StatusReady": zh = "就绪"; en = "Ready"; ja = "適用可能"; break;
                 case "StatusApplied": zh = "已安装"; en = "Installed"; ja = "適用済"; break;
@@ -166,9 +169,9 @@ namespace Bridge.SfaPatch
 
             FormBorderStyle = FormBorderStyle.None;
             StartPosition = FormStartPosition.CenterScreen;
-            ClientSize = new Size(560, 404);
-            MinimumSize = new Size(560, 404);
-            MaximumSize = new Size(560, 404);
+            ClientSize = new Size(560, 480);
+            MinimumSize = new Size(560, 480);
+            MaximumSize = new Size(560, 480);
             Font = new Font("Microsoft YaHei UI", 9.5f);
             AutoScaleMode = AutoScaleMode.Dpi;
             BackColor = CanvasGray;
@@ -252,10 +255,10 @@ namespace Bridge.SfaPatch
             content.Controls.Add(pathRow, 0, 1);
 
             Panel moduleBox = new Panel { Dock = DockStyle.Fill, BackColor = Color.White, BorderStyle = BorderStyle.None, Padding = new Padding(14, 10, 14, 10), Margin = new Padding(0, 10, 0, 0) };
-            moduleGrid = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 6 };
+            moduleGrid = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 9 };
             moduleGrid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 64));
             moduleGrid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 36));
-            string[] modIds = { "SecureTokenAuto", "SecureTokenManual", "SfaPackage", "ProgrammingProtection", "Sec4DiagDiagnostic", "Sec4DiagPsdzAos" };
+            string[] modIds = { "SecureTokenAuto", "SecureTokenManual", "SfaPackage", "ProgrammingProtection", "Sec4DiagDiagnostic", "Sec4DiagPsdzAos", "SecureCoding", "EcuValidation", "FscImport" };
             for (int i = 0; i < modIds.Length; i++) {
                 moduleGrid.RowStyles.Add(new RowStyle(SizeType.Percent, 100f / modIds.Length));
                 Label nameLbl = new Label { Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleLeft };

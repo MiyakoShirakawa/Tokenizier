@@ -353,10 +353,79 @@ internal static class PatchRoutesTests
             using(var module=ModuleDefinition.ReadModule(Path.Combine(args[0],"RheingoldVehicleCommunication.dll"),reader))
             using(var native=ModuleDefinition.ReadModule(args[3],reader)) {Certificate(module,dump);CertificateResultScopes(module,native,dump);}
             using(var module=ModuleDefinition.ReadModule(Path.Combine(args[0],"RheingoldProgramming.dll"),reader))
-            using(var native=ModuleDefinition.ReadModule(args[5],reader)) {Programming(module,dump);SfaTransport(module,dump);count+=ProtectionRouteTests.Run(module,native);}
+            using(var native=ModuleDefinition.ReadModule(args[5],reader)) {Programming(module,dump);SfaTransport(module,dump);count+=ProtectionRouteTests.Run(module,native);RunPhase1RouteTests(module,dump);}
             using(var module=ModuleDefinition.ReadModule(Path.Combine(args[0],"RheingoldSessionController.dll"),reader))
             using(var native=ModuleDefinition.ReadModule(args[4],reader)) OuterCertificateScope(module,native,dump);
             File.WriteAllText(args[2],dump.ToString(),new UTF8Encoding(false));Console.WriteLine("Passed "+count+" static route checks; no native methods executed.");return 0;
         } catch(Exception error) {Console.Error.WriteLine(error);return 1;}
+    }
+
+    private static void RunPhase1RouteTests(ModuleDefinition module, StringBuilder dump)
+    {
+        // SecureCoding
+        var scLogic = Types(module.Types).Single(t => t.FullName == "BMW.Rheingold.Programming.Controller.SecureCoding.SecureCodingLogic");
+        var calcNcd = scLogic.Methods.Single(m => m.Name == "CalculateAndSignNcd" && m.Parameters.Count == 1);
+        Check(calcNcd.Body.Instructions.Any(i => Hook(i, "ReceiveSecureCodingReply")) &&
+            !calcNcd.Body.Instructions.Any(i => Call(i, "GetBackendServiceUrl") || Call(i, "TryCalculateNcdAtUrl")),
+            "CalculateAndSignNcd intercepts via EntryPoints.ReceiveSecureCodingReply with zero backend calls");
+
+        var scState = Types(module.Types).Single(t => t.FullName == "BMW.Rheingold.Programming.ProgrammingEngine.States.CalculateNCDState")
+            .Methods.Single(m => m.Name == "Handle" && m.Parameters.Count == 1);
+        var abortedHook = scState.Body.Instructions.Single(i => Hook(i, "ConsumeSecureCodingAborted"));
+        var createUserMsg = scState.Body.Instructions.Single(i => Call(i, "CreateUserMessage"));
+        Check(abortedHook.Offset < createUserMsg.Offset, "CalculateNCDState checks aborted state before retry or offline fallback popups");
+
+        var scAction = Types(module.Types).Single(t => t.FullName == "BMW.Rheingold.Programming.Controller.SecureCoding.Actions.RequestOnlineNcdCalculationAction")
+            .Methods.Single(m => m.Name == "RequestOnlineNcdCalculationAndDisplayResult");
+        var actHook = scAction.Body.Instructions.Single(i => Hook(i, "ConsumeSecureCodingAborted"));
+        var notifyQ = scAction.Body.Instructions.Single(i => Call(i, "NotifyQuestion"));
+        Check(actHook.Offset < notifyQ.Offset, "RequestOnlineNcdCalculationAction exits cleanly on abort before NotifyQuestion retry popup");
+
+        // EcuValidation
+        var evs = Types(module.Types).Single(t => t.FullName == "BMW.Rheingold.Programming.Common.ECUValidationService");
+        var checkSrv = evs.Methods.Single(m => m.Name == "CheckECUValidationServer" && m.Parameters.Count == 0);
+        Check(checkSrv.Body.Instructions.Any(i => Call(i, "get_SuccessResult")) &&
+            !checkSrv.Body.Instructions.Any(i => Call(i, "IsBackendServerOnline")),
+            "CheckECUValidationServer returns offline success without contacting backend");
+        var retrieveCerts = evs.Methods.Single(m => m.Name == "RetrieveCertificatesFromServer" && m.Parameters.Count == 1);
+        Check(retrieveCerts.Body.Instructions.Any(i => Hook(i, "ReceiveEcuValidationReply")) &&
+            !retrieveCerts.Body.Instructions.Any(i => Call(i, "GetBackendServiceUrl") || Call(i, "PostJsonRequestToServer")),
+            "RetrieveCertificatesFromServer intercepts via EntryPoints.ReceiveEcuValidationReply");
+
+        // FscImport + IBAC preservation
+        var fscSvc = Types(module.Types).Single(t => t.FullName == "BMW.Rheingold.Programming.Common.FscImportService");
+        var dlRep = fscSvc.Methods.Single(m => m.Name == "DownloadRepFsc" && m.Parameters.Count == 0);
+        var dlNew = fscSvc.Methods.Single(m => m.Name == "DownloadNewFsc" && m.Parameters.Count == 0);
+        Check(dlRep.Body.Instructions.Any(i => Hook(i, "TryCollectRepFscFromWatch")) &&
+            dlRep.Body.Instructions.Any(i => Call(i, "WriteSWTCache")) &&
+            !dlRep.Body.Instructions.Any(i => Call(i, "GetSWTCodes")),
+            "DownloadRepFsc routes Stage 1 via TryCollectRepFscFromWatch into EvaluateFscs and WriteSWTCache");
+        Check(dlNew.Body.Instructions.Any(i => Hook(i, "ReceiveNewFscViaAuth")) &&
+            !dlNew.Body.Instructions.Any(i => Call(i, "GetSWTCodes")),
+            "DownloadNewFsc routes Stage 2 via ReceiveNewFscViaAuth into EvaluateFscs");
+
+        var fscMgr = Types(module.Types).Single(t => t.FullName == "BMW.Rheingold.Programming.Controller.FscImportManager");
+        var checkState = fscMgr.Methods.Single(m => m.Name == "CheckFscImportState");
+        Check(checkState.Body.Instructions.Any(i => Hook(i, "HandleInteractiveFscImport")) &&
+            !checkState.Body.Instructions.Any(i => Call(i, "ShowImportNewItemsPage") || Call(i, "ShowImportManualPage")) &&
+            checkState.Body.Instructions.Any(i => Call(i, "Validate")) &&
+            checkState.Body.Instructions.Any(i => Call(i, "FillTalWithFsc")) &&
+            checkState.Body.Instructions.Any(i => Call(i, "CheckIbac")),
+            "CheckFscImportState bypasses native manual pages while keeping Validate/FillTalWithFsc/CheckIbac");
+        var fscStart = fscMgr.Methods.Single(m => m.Name == "Start" && m.Parameters.Count == 3);
+        Check(fscStart.Body.Instructions.Any(i => Hook(i, "ConsumeFscAborted")),
+            "FscImportManager.Start guards against showing empty native wizard when user cancels");
+        Check(fscMgr.Methods.Any(m => m.Name == "ShowIbacStartPage") && fscMgr.Methods.Any(m => m.Name == "ShowIbacInputPage"),
+            "15-char manual IBAC pages remain preserved intact");
+
+        // Sec4CN SP21 path covered via WriteSfaNewFeatureForVehicleAutomatic
+        var progSvc = Types(module.Types).Single(t => t.FullName == "BMW.Rheingold.Programming.ProgrammingService");
+        var sp21 = progSvc.Methods.Single(m => m.Name == "ImportSecureTokenForSec4CnSp21");
+        Check(sp21.Body.Instructions.Any(i => Call(i, "WriteSfaNewFeatureForVehicleAutomatic")),
+            "ImportSecureTokenForSec4CnSp21 routes through SecureTokenAuto-covered WriteSfaNewFeatureForVehicleAutomatic");
+
+        Dump(dump, calcNcd); Dump(dump, scState); Dump(dump, scAction);
+        Dump(dump, checkSrv); Dump(dump, retrieveCerts);
+        Dump(dump, dlRep); Dump(dump, dlNew); Dump(dump, checkState); Dump(dump, fscStart);
     }
 }

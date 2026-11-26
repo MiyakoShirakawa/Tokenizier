@@ -126,6 +126,7 @@ namespace Bridge.IstaManualAuth
             t["StatusSaveFailed"] = new Entry("提交失败", "Submit failed", "送信失敗");
             t["FilterAll"] = new Entry("所有文件 (*.*)|*.*", "All Files (*.*)|*.*", "すべてのファイル (*.*)|*.*");
             t["FilterReply"] = new Entry("回复文件 (*.json;*.zip)|*.json;*.zip|所有文件 (*.*)|*.*", "Reply Files (*.json;*.zip)|*.json;*.zip|All Files (*.*)|*.*", "レスポンス (*.json;*.zip)|*.json;*.zip|すべてのファイル (*.*)|*.*");
+            t["FilterFscReply"] = new Entry("FSC 文件 (*.xml;*.fsc;*.der;*.cer;*.crt;*.zip)|*.xml;*.fsc;*.der;*.cer;*.crt;*.zip|所有文件 (*.*)|*.*", "FSC Files (*.xml;*.fsc;*.der;*.cer;*.crt;*.zip)|*.xml;*.fsc;*.der;*.cer;*.crt;*.zip|All Files (*.*)|*.*", "FSC ファイル (*.xml;*.fsc;*.der;*.cer;*.crt;*.zip)|*.xml;*.fsc;*.der;*.cer;*.crt;*.zip|すべてのファイル (*.*)|*.*");
             t["SelectWatchFolder"] = new Entry("监听目录", "Watch Folder", "監視フォルダ");
 
             t["KindSec4Diag"] = new Entry("Sec4Diag", "Sec4Diag", "Sec4Diag");
@@ -134,6 +135,9 @@ namespace Bridge.IstaManualAuth
             t["KindSfaNewFeature"] = new Entry("SFA 新功能", "SFA Feature", "SFA 新機能");
             t["KindProtection"] = new Entry("编程保护", "Protection", "保護トークン");
             t["KindKds"] = new Entry("KDS 令牌", "KDS Token", "KDS トークン");
+            t["KindSecureCoding"] = new Entry("安全设码", "Secure Coding", "セキュアコーディング");
+            t["KindEcuValidation"] = new Entry("模块证书", "ECU Validation", "ECU 証明書");
+            t["KindFscActivate"] = new Entry("FSC 激活码", "FSC / SWT", "FSC アクティベーション");
             t["TargetsNone"] = new Entry("全车包", "Vehicle-wide", "車両全体");
 
             t["VerdictDiagPass"] = new Entry("诊断认证通过。", "Diagnostic authentication succeeded.", "診断認証に成功しました。");
@@ -183,6 +187,14 @@ namespace Bridge.IstaManualAuth
             t["ErrResultWindow"] = new Entry("无法显示认证结果。", "Cannot show authentication result.", "認証結果を表示できません。");
             t["ErrZipTooLarge"] = new Entry("压缩包或回复文件过大。", "Archive or reply file is too large.", "ファイルサイズが大きすぎます。");
             t["ErrZipNoJson"] = new Entry("压缩包中未找到 JSON 回复文件。", "No JSON reply found inside archive.", "ZIP内にJSONファイルが見つかりません。");
+            t["ErrZipNoNcd"] = new Entry("压缩包中未找到 .ncd 文件。", "No .ncd files found inside archive.", "ZIP内に .ncd ファイルが見つかりません。");
+            t["ErrZipNoFsc"] = new Entry("压缩包中未找到有效 FSC 文件。", "No valid FSC files found inside archive.", "ZIP内に有効な FSC ファイルが見つかりません。");
+            t["ErrFscNeedCert"] = new Entry("导入 .fsc 文件时请同时提供对应证书 (.der/.cer/.crt)。", "Raw .fsc file requires a companion certificate (.der/.cer/.crt).", ".fsc ファイルの読込には証明書 (.der/.cer/.crt) が必要です。");
+            t["ErrFscInvalid"] = new Entry("FSC 数据无效或校验失败。", "FSC data is invalid or verification failed.", "FSC データまたは署名が不正です。");
+            t["ErrFscMismatch"] = new Entry("FSC 与当前车辆或所需功能不匹配。", "FSC does not match current vehicle or required features.", "FSC が現在の車両または必要な機能と一致しません。");
+            t["ErrScStatus"] = new Entry("安全设码响应状态无效。", "Secure coding reply status is invalid.", "セキュアコーディングのステータスが不正です。");
+            t["ErrEcuValStatus"] = new Entry("证书校验响应无效或状态失败。", "ECU validation reply is invalid.", "ECU 証明書のレスポンスが不正です。");
+            t["StatusMultiFilesSelected"] = new Entry("已载入文件：", "Loaded files: ", "読込済ファイル：");
             return t;
         }
 

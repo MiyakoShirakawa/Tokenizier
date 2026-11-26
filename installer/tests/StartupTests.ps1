@@ -16,7 +16,7 @@ public static class StartupDialogProbe {
   IntPtr found=IntPtr.Zero;
   EnumWindows(delegate(IntPtr w,IntPtr c) {
    uint pid;GetWindowThreadProcessId(w,out pid);
-   if(pid==process && IsWindowVisible(w)){found=w;return false;}
+   if(pid==process && IsWindowVisible(w) && Title(w).Contains("SFA")){found=w;return false;}
    return true;
   },IntPtr.Zero);
   return found;

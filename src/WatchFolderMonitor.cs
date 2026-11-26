@@ -28,6 +28,160 @@ namespace Bridge.IstaManualAuth
             return new[] { DecodeUtf8Strict(bytes) };
         }
 
+        internal static string[] LoadCandidatesForKind(string[] filePaths, string kind)
+        {
+            if (filePaths == null || filePaths.Length == 0)
+                throw new InvalidOperationException(Strings.Get("StatusImportFailed"));
+
+            if (kind == "FscActivate")
+                return LoadFscCandidates(filePaths);
+
+            if (filePaths.Length > 1)
+                throw new InvalidOperationException(Strings.Get("StatusImportFailed"));
+
+            string singlePath = ValidateReadableFile(filePaths[0]).FullName;
+            if (kind == "SecureCoding" && String.Equals(Path.GetExtension(singlePath), ".zip", StringComparison.OrdinalIgnoreCase)) {
+                byte[] zipBytes = File.ReadAllBytes(singlePath);
+                if (ZipHasExtension(zipBytes, ".ncd")) {
+                    string bundle = BuildSingleZipBundle("ncdzip", Path.GetFileName(singlePath), zipBytes);
+                    return new[] { bundle };
+                }
+            }
+            return LoadCandidateTexts(singlePath);
+        }
+
+        private static string[] LoadFscCandidates(string[] filePaths)
+        {
+            List<KeyValuePair<string, byte[]>> packed = new List<KeyValuePair<string, byte[]>>();
+            HashSet<string> addedPaths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            bool hasStandaloneFsc = false;
+            bool hasCertInList = false;
+
+            if (filePaths.Length == 1) {
+                FileInfo single = ValidateReadableFile(filePaths[0]);
+                string ext = Path.GetExtension(single.FullName);
+                if (String.Equals(ext, ".xml", StringComparison.OrdinalIgnoreCase))
+                    return new[] { DecodeUtf8Strict(File.ReadAllBytes(single.FullName)) };
+            }
+
+            long total = 0;
+            for (int i = 0; i < filePaths.Length; i++) {
+                FileInfo info = ValidateReadableFile(filePaths[i]);
+                if (!addedPaths.Add(info.FullName)) continue;
+                string ext = Path.GetExtension(info.FullName);
+                if (!IsFscBatchExtension(ext))
+                    throw new InvalidOperationException(Strings.Get("StatusImportFailed"));
+                if (String.Equals(ext, ".fsc", StringComparison.OrdinalIgnoreCase)) hasStandaloneFsc = true;
+                if (IsCertExt(ext)) hasCertInList = true;
+                byte[] bytes = File.ReadAllBytes(info.FullName);
+                total += bytes.Length;
+                if (total > MaxPayloadBytes * 2L)
+                    throw new InvalidOperationException(Strings.Get("ErrZipTooLarge"));
+                packed.Add(new KeyValuePair<string, byte[]>(info.Name, bytes));
+            }
+
+            if (hasStandaloneFsc && !hasCertInList) {
+                string dir = Path.GetDirectoryName(ValidateReadableFile(filePaths[0]).FullName);
+                if (!String.IsNullOrEmpty(dir) && Directory.Exists(dir)) {
+                    string[] dirFiles = Directory.GetFiles(dir);
+                    Array.Sort(dirFiles, StringComparer.OrdinalIgnoreCase);
+                    int certAdded = 0;
+                    for (int i = 0; i < dirFiles.Length && certAdded < 64; i++) {
+                        string ce = Path.GetExtension(dirFiles[i]);
+                        if (!IsCertExt(ce)) continue;
+                        FileInfo ci = new FileInfo(dirFiles[i]);
+                        if (!ci.Exists || ci.Length == 0 || ci.Length > MaxPayloadBytes || (ci.Attributes & FileAttributes.ReparsePoint) != 0)
+                            continue;
+                        if (!addedPaths.Add(ci.FullName)) continue;
+                        byte[] cBytes = File.ReadAllBytes(ci.FullName);
+                        total += cBytes.Length;
+                        if (total > MaxPayloadBytes * 2L) break;
+                        packed.Add(new KeyValuePair<string, byte[]>(ci.Name, cBytes));
+                        certAdded++;
+                    }
+                }
+            }
+
+            if (packed.Count == 0)
+                throw new InvalidOperationException(Strings.Get("StatusImportFailed"));
+
+            return new[] { BuildFileListBundle("fsc", packed) };
+        }
+
+        private static FileInfo ValidateReadableFile(string filePath)
+        {
+            if (String.IsNullOrWhiteSpace(filePath)) throw new InvalidOperationException(Strings.Get("StatusImportFailed"));
+            FileInfo info = new FileInfo(filePath);
+            if (!info.Exists || info.Length == 0 || (info.Attributes & FileAttributes.ReparsePoint) != 0)
+                throw new InvalidOperationException(Strings.Get("StatusImportFailed"));
+            if (info.Length > MaxPayloadBytes)
+                throw new InvalidOperationException(Strings.Get("ErrZipTooLarge"));
+            return info;
+        }
+
+        private static bool ZipHasExtension(byte[] zipBytes, string ext)
+        {
+            using (MemoryStream ms = new MemoryStream(zipBytes, false))
+            using (ZipArchive archive = new ZipArchive(ms, ZipArchiveMode.Read)) {
+                foreach (ZipArchiveEntry entry in archive.Entries) {
+                    if (String.IsNullOrEmpty(entry.Name) || entry.FullName.Contains("..")) continue;
+                    if (entry.Name.EndsWith(ext, StringComparison.OrdinalIgnoreCase)) return true;
+                }
+            }
+            return false;
+        }
+
+        private static bool IsFscBatchExtension(string ext)
+        {
+            return String.Equals(ext, ".xml", StringComparison.OrdinalIgnoreCase)
+                || String.Equals(ext, ".fsc", StringComparison.OrdinalIgnoreCase)
+                || String.Equals(ext, ".zip", StringComparison.OrdinalIgnoreCase)
+                || IsCertExt(ext);
+        }
+
+        private static bool IsCertExt(string ext)
+        {
+            return String.Equals(ext, ".der", StringComparison.OrdinalIgnoreCase)
+                || String.Equals(ext, ".cer", StringComparison.OrdinalIgnoreCase)
+                || String.Equals(ext, ".crt", StringComparison.OrdinalIgnoreCase);
+        }
+
+        private static string BuildSingleZipBundle(string kind, string fileName, byte[] bytes)
+        {
+            StringBuilder sb = new StringBuilder();
+            sb.Append("{\"__bridgeBundle\":\"").Append(EscapeJson(kind)).Append("\",\"name\":\"");
+            sb.Append(EscapeJson(fileName ?? "reply.zip")).Append("\",\"b64\":\"");
+            sb.Append(Convert.ToBase64String(bytes)).Append("\"}");
+            return sb.ToString();
+        }
+
+        private static string BuildFileListBundle(string kind, List<KeyValuePair<string, byte[]>> files)
+        {
+            StringBuilder sb = new StringBuilder();
+            sb.Append("{\"__bridgeBundle\":\"").Append(EscapeJson(kind)).Append("\",\"files\":[");
+            for (int i = 0; i < files.Count; i++) {
+                if (i > 0) sb.Append(',');
+                sb.Append("{\"name\":\"").Append(EscapeJson(files[i].Key)).Append("\",\"b64\":\"");
+                sb.Append(Convert.ToBase64String(files[i].Value)).Append("\"}");
+            }
+            sb.Append("]}");
+            return sb.ToString();
+        }
+
+        private static string EscapeJson(string s)
+        {
+            if (String.IsNullOrEmpty(s)) return string.Empty;
+            StringBuilder sb = new StringBuilder(s.Length);
+            for (int i = 0; i < s.Length; i++) {
+                char c = s[i];
+                if (c == '\\') sb.Append("\\\\");
+                else if (c == '"') sb.Append("\\\"");
+                else if (c < ' ') continue;
+                else sb.Append(c);
+            }
+            return sb.ToString();
+        }
+
         private static string[] LoadFromZip(string zipPath)
         {
             List<string> results = new List<string>();
@@ -137,11 +291,19 @@ namespace Bridge.IstaManualAuth
             if (stamp != null) ignoredStamps.Add(stamp);
         }
 
-        private static bool IsCandidateExtension(string path)
+        private bool IsCandidateExtension(string path)
         {
             string ext = Path.GetExtension(path);
-            return String.Equals(ext, ".json", StringComparison.OrdinalIgnoreCase) ||
-                   String.Equals(ext, ".zip", StringComparison.OrdinalIgnoreCase);
+            if (String.Equals(ext, ".json", StringComparison.OrdinalIgnoreCase) ||
+                String.Equals(ext, ".zip", StringComparison.OrdinalIgnoreCase))
+                return true;
+            if (request != null && request.Kind == "FscActivate")
+                return String.Equals(ext, ".xml", StringComparison.OrdinalIgnoreCase) ||
+                       String.Equals(ext, ".fsc", StringComparison.OrdinalIgnoreCase) ||
+                       String.Equals(ext, ".der", StringComparison.OrdinalIgnoreCase) ||
+                       String.Equals(ext, ".cer", StringComparison.OrdinalIgnoreCase) ||
+                       String.Equals(ext, ".crt", StringComparison.OrdinalIgnoreCase);
+            return false;
         }
 
         internal void ScanNow()
@@ -163,10 +325,27 @@ namespace Bridge.IstaManualAuth
             lock (gate) {
                 if (disposed) return;
                 if (exportedFiles.Contains(path)) return;
+                string ext = Path.GetExtension(path);
+                if (request != null && request.Kind == "FscActivate"
+                    && (String.Equals(ext, ".der", StringComparison.OrdinalIgnoreCase)
+                        || String.Equals(ext, ".cer", StringComparison.OrdinalIgnoreCase)
+                        || String.Equals(ext, ".crt", StringComparison.OrdinalIgnoreCase))) {
+                    ignoredStamps.RemoveWhere(delegate(string s) {
+                        return s.IndexOf(".fsc|", StringComparison.OrdinalIgnoreCase) >= 0;
+                    });
+                    string certStamp = BuildStamp(path);
+                    if (certStamp == null || !ignoredStamps.Add(certStamp)) return;
+                    foreach (string other in EnumerateFiles()) {
+                        if (disposed) return;
+                        if (String.Equals(Path.GetExtension(other), ".fsc", StringComparison.OrdinalIgnoreCase))
+                            ProcessPath(other);
+                    }
+                    return;
+                }
                 string stamp = BuildStamp(path);
                 if (stamp == null || ignoredStamps.Contains(stamp)) return;
 
-                string[] candidates = TryLoadWithRetry(path);
+                string[] candidates = TryLoadWithRetry(path, request != null ? request.Kind : string.Empty);
                 if (candidates == null || candidates.Length == 0) return;
 
                 if (candidates.Length == 1) {
@@ -182,10 +361,12 @@ namespace Bridge.IstaManualAuth
             }
         }
 
-        private static string[] TryLoadWithRetry(string path)
+        private static string[] TryLoadWithRetry(string path, string kind)
         {
             for (int attempt = 0; attempt < 5; attempt++) {
                 try {
+                    if (kind == "SecureCoding" || kind == "FscActivate")
+                        return ReplyFileLoader.LoadCandidatesForKind(new[] { path }, kind);
                     return ReplyFileLoader.LoadCandidateTexts(path);
                 }
                 catch (IOException) { Thread.Sleep(80); }

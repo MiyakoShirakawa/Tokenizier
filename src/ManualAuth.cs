@@ -86,6 +86,33 @@ namespace Bridge.IstaManualAuth
             return FromFile(path, nativeFileName, "KdsToken");
         }
 
+        internal static AuthRequest FromSecureCodingFile(string path, string vin17, string nativeFileName = null)
+        {
+            AuthRequest req = FromFile(path, nativeFileName, "SecureCoding");
+            if (req == null || string.IsNullOrEmpty(vin17)) return req;
+            if (!string.IsNullOrEmpty(req.Vin)) return req;
+            string name = string.IsNullOrEmpty(nativeFileName) ? Path.GetFileName(path) : Path.GetFileName(nativeFileName);
+            return Create("SecureCoding", req.Payload, req.PayloadBytes, vin17.Trim().ToUpperInvariant(), name);
+        }
+
+        internal static AuthRequest FromEcuValidationData(string requestJsonData, string vin17, string nativeFileName = null)
+        {
+            if (string.IsNullOrEmpty(requestJsonData)) return null;
+            byte[] bytes = Encoding.UTF8.GetBytes(requestJsonData);
+            string fileName = string.IsNullOrEmpty(nativeFileName) ? "ValidationRequest.json" : Path.GetFileName(nativeFileName);
+            string vin = string.IsNullOrEmpty(vin17) ? string.Empty : vin17.Trim().ToUpperInvariant();
+            return Create("EcuValidation", requestJsonData, bytes, vin, fileName);
+        }
+
+        internal static AuthRequest FromFscRequest(string requestJsonText, string vin17, string nativeFileName = null)
+        {
+            if (string.IsNullOrEmpty(requestJsonText)) return null;
+            byte[] bytes = Encoding.UTF8.GetBytes(requestJsonText);
+            string fileName = string.IsNullOrEmpty(nativeFileName) ? "FscRequest.json" : Path.GetFileName(nativeFileName);
+            string vin = string.IsNullOrEmpty(vin17) ? string.Empty : vin17.Trim().ToUpperInvariant();
+            return Create("FscActivate", requestJsonText, bytes, vin, fileName);
+        }
+
         private static AuthRequest FromFile(string path, string nativeFileName, string kind)
         {
             FileInfo file = new FileInfo(path);
@@ -410,18 +437,41 @@ namespace Bridge.IstaManualAuth
             }
         }
 
+        private static readonly ConditionalWeakTable<object, AbortState> secureCodingAborts = new ConditionalWeakTable<object, AbortState>();
+        private static readonly ConditionalWeakTable<object, AbortState> fscAborts = new ConditionalWeakTable<object, AbortState>();
+
         private static void RecordDirectAbort(object session)
         {
-            if (session == null) return;
-            AbortState state = directAborts.GetValue(session, delegate { return new AbortState(); });
-            lock (state) state.Aborted = true;
+            RecordAbortFlag(directAborts, session);
         }
 
         public static bool ConsumeDirectReplyAborted(object session)
         {
+            return ConsumeAbortFlag(directAborts, session);
+        }
+
+        public static bool ConsumeSecureCodingAborted(object session)
+        {
+            return ConsumeAbortFlag(secureCodingAborts, session);
+        }
+
+        public static bool ConsumeFscAborted(object session)
+        {
+            return ConsumeAbortFlag(fscAborts, session);
+        }
+
+        private static void RecordAbortFlag(ConditionalWeakTable<object, AbortState> table, object session)
+        {
+            if (session == null) return;
+            AbortState state = table.GetValue(session, delegate { return new AbortState(); });
+            lock (state) state.Aborted = true;
+        }
+
+        private static bool ConsumeAbortFlag(ConditionalWeakTable<object, AbortState> table, object session)
+        {
             if (session == null) return false;
             AbortState state;
-            if (!directAborts.TryGetValue(session, out state)) return false;
+            if (!table.TryGetValue(session, out state)) return false;
             lock (state) {
                 bool was = state.Aborted;
                 state.Aborted = false;
@@ -468,6 +518,570 @@ namespace Bridge.IstaManualAuth
             return ExchangeProtection(request, requestFilePath, delegate { return SessionVin(session); }, cancellation,
                 new CaptureStore(CaptureStore.DefaultRoot),
                 delegate(AuthRequest value, CaptureStore store, Func<string, PreparedReply> prepare) { return Show(value, store, prepare, cancellation); });
+        }
+
+        public static object ReceiveSecureCodingReply(string requestJsonFilePath, object session, Type responseType, Type boolResultType)
+        {
+            return ExecuteSecureCodingReply(requestJsonFilePath, session, responseType, boolResultType,
+                new CaptureStore(CaptureStore.DefaultRoot),
+                delegate(AuthRequest value, CaptureStore store, Func<string, PreparedReply> prepare) {
+                    return Show(value, store, prepare, SessionCancellation(session));
+                });
+        }
+
+        internal static object ExecuteSecureCodingReply(string requestJsonFilePath, object session, Type responseType, Type boolResultType,
+            CaptureStore store, CaptureHandler capture)
+        {
+            try {
+                CancellationToken cancellation = SessionCancellation(session);
+                cancellation.ThrowIfCancellationRequested();
+                string vin = SessionVin(session);
+                AuthRequest request = AuthRequest.FromSecureCodingFile(requestJsonFilePath, vin);
+                if (request == null) throw new InvalidOperationException(Strings.Get("ErrCannotReadRequest"));
+
+                Action verify = delegate {
+                    cancellation.ThrowIfCancellationRequested();
+                    request.Verify();
+                    if (!String.Equals(request.Vin, SessionVin(session), StringComparison.OrdinalIgnoreCase))
+                        throw new InvalidOperationException(Strings.Get("ErrReqVehicleMismatch"));
+                    if (AuthRequest.Hash(File.ReadAllBytes(requestJsonFilePath)) != request.RequestSha256)
+                        throw new InvalidOperationException(Strings.Get("ErrRequestChanged"));
+                };
+                verify();
+
+                CaptureOutcome outcome = Collect(request, store, delegate(string text) {
+                    verify();
+                    return new PreparedReply { SecureCodingPayload = ReplyAdapter.ParseSecureCoding(request, text) };
+                }, capture);
+
+                try {
+                    verify();
+                    if (outcome.Reply == null || outcome.Reply.SecureCodingPayload == null)
+                        throw new InvalidOperationException(Strings.Get("ErrReplyIncomplete"));
+                    object responseObj = HydrateSecureCodingResponse(outcome.Reply.SecureCodingPayload, responseType);
+                    return BuildNativeBoolResult(boolResultType, true, responseObj, 200, null, 0, null);
+                }
+                catch {
+                    store.Discard(request, outcome.SessionDirectory);
+                    throw;
+                }
+            }
+            catch (OperationCanceledException ex) {
+                RecordAbortFlag(secureCodingAborts, session);
+                return BuildNativeBoolResult(boolResultType, false, null, 0, "ERR-00004", 12, ex.Message);
+            }
+            catch (TimeoutException ex) {
+                RecordAbortFlag(secureCodingAborts, session);
+                return BuildNativeBoolResult(boolResultType, false, null, 0, "ERR-00004", 12, ex.Message);
+            }
+            catch (Exception ex) {
+                return BuildNativeBoolResult(boolResultType, false, null, 0, "SCB-00000", 65, ex.Message);
+            }
+        }
+
+        public static object ReceiveEcuValidationReply(string requestJsonData, object session, Type boolResultType)
+        {
+            return ExecuteEcuValidationReply(requestJsonData, session, boolResultType,
+                new CaptureStore(CaptureStore.DefaultRoot),
+                delegate(AuthRequest value, CaptureStore store, Func<string, PreparedReply> prepare) {
+                    return Show(value, store, prepare, SessionCancellation(session));
+                });
+        }
+
+        internal static object ExecuteEcuValidationReply(string requestJsonData, object session, Type boolResultType,
+            CaptureStore store, CaptureHandler capture)
+        {
+            try {
+                CancellationToken cancellation = SessionCancellation(session);
+                cancellation.ThrowIfCancellationRequested();
+                string vin = SessionVin(session);
+                AuthRequest request = AuthRequest.FromEcuValidationData(requestJsonData, vin);
+                if (request == null) throw new InvalidOperationException(Strings.Get("ErrCannotReadRequest"));
+
+                Action verify = delegate {
+                    cancellation.ThrowIfCancellationRequested();
+                    request.Verify();
+                    if (!String.Equals(request.Vin, SessionVin(session), StringComparison.OrdinalIgnoreCase))
+                        throw new InvalidOperationException(Strings.Get("ErrReqVehicleMismatch"));
+                };
+                verify();
+
+                CaptureOutcome outcome = Collect(request, store, delegate(string text) {
+                    verify();
+                    return new PreparedReply { EcuValidationJsonText = ReplyAdapter.ParseEcuValidation(request, text) };
+                }, capture);
+
+                try {
+                    verify();
+                    if (outcome.Reply == null || String.IsNullOrEmpty(outcome.Reply.EcuValidationJsonText))
+                        throw new InvalidOperationException(Strings.Get("ErrReplyIncomplete"));
+                    return BuildNativeBoolResult(boolResultType, true, outcome.Reply.EcuValidationJsonText, 200, null, 0, null);
+                }
+                catch {
+                    store.Discard(request, outcome.SessionDirectory);
+                    throw;
+                }
+            }
+            catch (OperationCanceledException ex) {
+                return BuildNativeBoolResult(boolResultType, false, null, 0, "ERR-00004", 12, ex.Message);
+            }
+            catch (TimeoutException ex) {
+                return BuildNativeBoolResult(boolResultType, false, null, 0, "ERR-00004", 12, ex.Message);
+            }
+            catch (Exception ex) {
+                return BuildNativeBoolResult(boolResultType, false, null, 0, "EVS-00001", 17, ex.Message);
+            }
+        }
+
+        public static object TryCollectRepFscFromWatch(object fscImportService, object session, Type ifscProvidedType)
+        {
+            UserSettings settings = UserSettings.Load();
+            string watchDir = settings != null && settings.WatchEnabled ? settings.WatchDirectory : null;
+            return CollectRepFscFromDirectory(fscImportService, session, ifscProvidedType, watchDir);
+        }
+
+        internal static object CollectRepFscFromDirectory(object fscImportService, object session, Type ifscProvidedType, string watchDirectory)
+        {
+            System.Collections.IList resultList = CreateTypedFscList(ifscProvidedType);
+            if (fscImportService == null || String.IsNullOrWhiteSpace(watchDirectory) || !Directory.Exists(watchDirectory))
+                return resultList;
+
+            DirectoryInfo di = new DirectoryInfo(watchDirectory);
+            if ((di.Attributes & FileAttributes.ReparsePoint) != 0)
+                return resultList;
+
+            string requestJson;
+            string vin17;
+            System.Collections.Generic.Dictionary<string, string> neededDiagByKey;
+            BuildFscRequestPayload(fscImportService, session, out requestJson, out vin17, out neededDiagByKey);
+            if (neededDiagByKey.Count == 0)
+                return resultList;
+
+            AuthRequest request = AuthRequest.FromFscRequest(requestJson, vin17);
+            if (request == null) return resultList;
+
+            System.Collections.Generic.List<FscImportReplyItem> collected = new System.Collections.Generic.List<FscImportReplyItem>();
+            System.Collections.Generic.HashSet<string> matchedKeys = new System.Collections.Generic.HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+            string[] files = Directory.GetFiles(watchDirectory);
+            Array.Sort(files, StringComparer.OrdinalIgnoreCase);
+            for (int i = 0; i < files.Length && i < 256; i++) {
+                string path = files[i];
+                string ext = Path.GetExtension(path);
+                if (!String.Equals(ext, ".xml", StringComparison.OrdinalIgnoreCase)
+                    && !String.Equals(ext, ".fsc", StringComparison.OrdinalIgnoreCase)
+                    && !String.Equals(ext, ".zip", StringComparison.OrdinalIgnoreCase))
+                    continue;
+                try {
+                    string[] payloads = ReplyFileLoader.LoadCandidatesForKind(new[] { path }, "FscActivate");
+                    for (int p = 0; p < payloads.Length; p++) {
+                        try {
+                            FscImportReplyItem[] items = ReplyAdapter.ParseFscImport(request, payloads[p]);
+                            for (int k = 0; k < items.Length; k++) {
+                                string id = items[k].ApplicationNoHex + items[k].UpgradeIndexHex;
+                                if (!neededDiagByKey.ContainsKey(id) || !matchedKeys.Add(id)) continue;
+                                ApplyNeededDiagAddress(items[k], neededDiagByKey[id]);
+                                collected.Add(items[k]);
+                            }
+                        }
+                        catch (Exception) { }
+                    }
+                }
+                catch (Exception) { }
+            }
+
+            AppendHydratedFscItems(resultList, collected.ToArray(), ifscProvidedType);
+            return resultList;
+        }
+
+        public static object ReceiveNewFscViaAuth(object fscImportService, object session, Type ifscProvidedType)
+        {
+            return ExecuteNewFscViaAuth(fscImportService, session, ifscProvidedType,
+                new CaptureStore(CaptureStore.DefaultRoot),
+                delegate(AuthRequest value, CaptureStore store, Func<string, PreparedReply> prepare) {
+                    return Show(value, store, prepare, SessionCancellation(session));
+                });
+        }
+
+        internal static object ExecuteNewFscViaAuth(object fscImportService, object session, Type ifscProvidedType,
+            CaptureStore store, CaptureHandler capture)
+        {
+            System.Collections.IList resultList = CreateTypedFscList(ifscProvidedType);
+            try {
+                CancellationToken cancellation = SessionCancellation(session);
+                cancellation.ThrowIfCancellationRequested();
+
+                string requestJson;
+                string vin17;
+                System.Collections.Generic.Dictionary<string, string> neededDiagByKey;
+                BuildFscRequestPayload(fscImportService, session, out requestJson, out vin17, out neededDiagByKey);
+                if (neededDiagByKey.Count == 0)
+                    return resultList;
+
+                AuthRequest request = AuthRequest.FromFscRequest(requestJson, vin17);
+                if (request == null) throw new InvalidOperationException(Strings.Get("ErrInvalidRequest"));
+
+                Action verify = delegate {
+                    cancellation.ThrowIfCancellationRequested();
+                    request.Verify();
+                    if (!String.Equals(request.Vin, SessionVin(session), StringComparison.OrdinalIgnoreCase))
+                        throw new InvalidOperationException(Strings.Get("ErrReqVehicleMismatch"));
+                };
+                verify();
+
+                CaptureOutcome outcome = Collect(request, store, delegate(string text) {
+                    verify();
+                    return new PreparedReply { FscItems = ReplyAdapter.ParseFscImport(request, text) };
+                }, capture);
+
+                try {
+                    verify();
+                    if (outcome.Reply == null || outcome.Reply.FscItems == null || outcome.Reply.FscItems.Length == 0)
+                        throw new InvalidOperationException(Strings.Get("ErrReplyIncomplete"));
+                    for (int i = 0; i < outcome.Reply.FscItems.Length; i++) {
+                        string id = outcome.Reply.FscItems[i].ApplicationNoHex + outcome.Reply.FscItems[i].UpgradeIndexHex;
+                        string diag;
+                        if (neededDiagByKey.TryGetValue(id, out diag))
+                            ApplyNeededDiagAddress(outcome.Reply.FscItems[i], diag);
+                    }
+                    AppendHydratedFscItems(resultList, outcome.Reply.FscItems, ifscProvidedType);
+                    return resultList;
+                }
+                catch {
+                    store.Discard(request, outcome.SessionDirectory);
+                    throw;
+                }
+            }
+            catch (OperationCanceledException) {
+                RecordAbortFlag(fscAborts, session);
+                return resultList;
+            }
+            catch (TimeoutException) {
+                RecordAbortFlag(fscAborts, session);
+                return resultList;
+            }
+            catch (Exception) {
+                RecordAbortFlag(fscAborts, session);
+                return resultList;
+            }
+        }
+
+        public static bool HandleInteractiveFscImport(object fscImportManager, object fscImportService, object session, Type ifscProvidedType)
+        {
+            return ExecuteInteractiveFscImport(fscImportManager, fscImportService, session, ifscProvidedType,
+                new CaptureStore(CaptureStore.DefaultRoot),
+                delegate(AuthRequest value, CaptureStore store, Func<string, PreparedReply> prepare) {
+                    return Show(value, store, prepare, SessionCancellation(session));
+                });
+        }
+
+        internal static bool ExecuteInteractiveFscImport(object fscImportManager, object fscImportService, object session, Type ifscProvidedType,
+            CaptureStore store, CaptureHandler capture)
+        {
+            if (fscImportService == null || ifscProvidedType == null) {
+                RecordAbortFlag(fscAborts, session);
+                return false;
+            }
+            if (!AnyMissingFsc(fscImportService)) return true;
+
+            object rawList = ExecuteNewFscViaAuth(fscImportService, session, ifscProvidedType, store, capture);
+            System.Collections.IList list = rawList as System.Collections.IList;
+            if (list == null || list.Count == 0) {
+                RecordAbortFlag(fscAborts, session);
+                return false;
+            }
+
+            InvokeEvaluateFscs(fscImportService, list, false);
+            if (!AnyMissingFsc(fscImportService)) return true;
+
+            RecordAbortFlag(fscAborts, session);
+            return false;
+        }
+
+        private static bool AnyMissingFsc(object fscImportService)
+        {
+            System.Collections.IEnumerable swtCodes = ReadMemberValue(fscImportService, "swtCodes") as System.Collections.IEnumerable;
+            if (swtCodes == null) swtCodes = ReadMemberValue(fscImportService, "SwtCodes") as System.Collections.IEnumerable;
+            if (swtCodes == null) return false;
+            foreach (object code in swtCodes) {
+                if (code == null) continue;
+                if (ReadMemberValue(code, "Fsc") == null) return true;
+            }
+            return false;
+        }
+
+        private static void InvokeEvaluateFscs(object fscImportService, object list, bool isRepFsc)
+        {
+            MethodInfo method = fscImportService.GetType().GetMethod("EvaluateFscs", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
+            if (method == null) throw new MissingMethodException("FscImportService.EvaluateFscs");
+            method.Invoke(fscImportService, new object[] { list, isRepFsc });
+        }
+
+        private static object HydrateSecureCodingResponse(SecureCodingReplyPayload payload, Type responseType)
+        {
+            if (payload == null || responseType == null)
+                throw new InvalidOperationException(Strings.Get("ErrReplyIncomplete"));
+
+            Assembly progAsm = responseType.Assembly;
+            if (!payload.IsPrecomputedZip) {
+                Type jsonHelperType = FindTypeInDomain(progAsm, "BMW.Rheingold.Programming.Controller.SecureCoding.Helper.JsonHelper");
+                if (jsonHelperType == null) throw new TypeLoadException("JsonHelper");
+                MethodInfo readMethod = jsonHelperType.GetMethod("ReadResponseJson", BindingFlags.Public | BindingFlags.Static, null, new[] { typeof(string) }, null);
+                if (readMethod == null) readMethod = jsonHelperType.GetMethod("ReadResponseJson", BindingFlags.Public | BindingFlags.Instance | BindingFlags.Static);
+                object instance = readMethod != null && !readMethod.IsStatic ? Activator.CreateInstance(jsonHelperType) : null;
+                object parsed = readMethod != null ? readMethod.Invoke(instance, new object[] { payload.ResponseJsonText }) : null;
+                if (parsed == null) throw new InvalidOperationException(Strings.Get("ErrReplyFormat"));
+                return parsed;
+            }
+
+            string targetDir = ResolveSecureCodingDirectory(progAsm, payload.Vin17);
+            WriteNcdFilesSafely(targetDir, payload.NcdFiles);
+
+            object responseObj = Activator.CreateInstance(responseType);
+            WriteMemberValue(responseObj, "vin17", payload.Vin17);
+            FieldInfo statusField = responseType.GetField("status", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
+            if (statusField != null) {
+                object stObj = Activator.CreateInstance(statusField.FieldType);
+                WriteMemberValue(stObj, "code", "0200");
+                WriteMemberValue(stObj, "errorMessage", string.Empty);
+                WriteMemberValue(stObj, "appErrorId", string.Empty);
+                statusField.SetValue(responseObj, stObj);
+            }
+            FieldInfo signedField = responseType.GetField("signedNcd", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
+            if (signedField != null && signedField.FieldType.IsArray) {
+                object emptyArr = Array.CreateInstance(signedField.FieldType.GetElementType(), 0);
+                signedField.SetValue(responseObj, emptyArr);
+            }
+            if (!String.IsNullOrEmpty(payload.FpBase64))
+                WriteMemberValue(responseObj, "fp", payload.FpBase64);
+            if (!String.IsNullOrEmpty(payload.VpcResponseBase64))
+                WriteMemberValue(responseObj, "vpcResponse", payload.VpcResponseBase64);
+            return responseObj;
+        }
+
+        private static string ResolveSecureCodingDirectory(Assembly progAsm, string vin17)
+        {
+            Type cfgType = FindTypeInDomain(progAsm, "BMW.Rheingold.Programming.Data.SecureCodingConfigWrapper");
+            if (cfgType == null) throw new TypeLoadException("SecureCodingConfigWrapper");
+            MethodInfo m = cfgType.GetMethod("GetSecureCodingPathWithVin", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static);
+            if (m == null) throw new MissingMethodException("GetSecureCodingPathWithVin");
+            string dir = m.Invoke(null, new object[] { vin17 }) as string;
+            if (String.IsNullOrWhiteSpace(dir)) throw new InvalidOperationException("Empty NCD output directory.");
+            return dir;
+        }
+
+        private static void WriteNcdFilesSafely(string targetDirectory, System.Collections.Generic.Dictionary<string, byte[]> files)
+        {
+            if (files == null || files.Count == 0) throw new InvalidOperationException(Strings.Get("ErrZipNoNcd"));
+            EnsureNoReparseAncestors(targetDirectory);
+            Directory.CreateDirectory(targetDirectory);
+            DirectoryInfo dirInfo = new DirectoryInfo(targetDirectory);
+            if ((dirInfo.Attributes & FileAttributes.ReparsePoint) != 0)
+                throw new InvalidOperationException("Untrusted NCD target directory.");
+
+            string fullRoot = Path.GetFullPath(targetDirectory);
+            if (!fullRoot.EndsWith(Path.DirectorySeparatorChar.ToString(), StringComparison.Ordinal))
+                fullRoot += Path.DirectorySeparatorChar;
+
+            foreach (System.Collections.Generic.KeyValuePair<string, byte[]> entry in files) {
+                string fileName = Path.GetFileName(entry.Key);
+                if (String.IsNullOrWhiteSpace(fileName) || fileName.Contains(".."))
+                    throw new InvalidOperationException(Strings.Get("ErrReplyFormat"));
+                string destPath = Path.GetFullPath(Path.Combine(fullRoot, fileName));
+                if (!destPath.StartsWith(fullRoot, StringComparison.OrdinalIgnoreCase))
+                    throw new InvalidOperationException(Strings.Get("ErrReplyFormat"));
+                if (File.Exists(destPath)) {
+                    FileInfo fi = new FileInfo(destPath);
+                    if ((fi.Attributes & FileAttributes.ReparsePoint) != 0)
+                        throw new InvalidOperationException("Untrusted existing NCD file.");
+                }
+                File.WriteAllBytes(destPath, entry.Value);
+            }
+        }
+
+        private static void EnsureNoReparseAncestors(string directoryPath)
+        {
+            string current = Path.GetFullPath(directoryPath);
+            while (!String.IsNullOrEmpty(current)) {
+                if (Directory.Exists(current)) {
+                    DirectoryInfo di = new DirectoryInfo(current);
+                    if ((di.Attributes & FileAttributes.ReparsePoint) != 0)
+                        throw new InvalidOperationException("Untrusted directory ancestor.");
+                }
+                string parent = Path.GetDirectoryName(current);
+                if (String.Equals(parent, current, StringComparison.OrdinalIgnoreCase)) break;
+                current = parent;
+            }
+        }
+
+        private static object BuildNativeBoolResult(Type boolResultType, bool result, object resultObject, int statusCode,
+            string errorCode, int errorCodeInt, string errorMessage)
+        {
+            if (boolResultType == null) return null;
+            object instance = Activator.CreateInstance(boolResultType);
+            WriteMemberValue(instance, "Result", result);
+            WriteMemberValue(instance, "StatusCode", statusCode);
+            if (resultObject != null) WriteMemberValue(instance, "ResultObject", resultObject);
+            if (!String.IsNullOrEmpty(errorCode)) WriteMemberValue(instance, "ErrorCode", errorCode);
+            if (errorCodeInt != 0) WriteMemberValue(instance, "ErrorCodeInt", errorCodeInt);
+            if (!String.IsNullOrEmpty(errorMessage)) WriteMemberValue(instance, "ErrorMessage", errorMessage);
+            return instance;
+        }
+
+        private static System.Collections.IList CreateTypedFscList(Type ifscProvidedType)
+        {
+            if (ifscProvidedType == null) return new System.Collections.Generic.List<object>();
+            Type listType = typeof(System.Collections.Generic.List<>).MakeGenericType(ifscProvidedType);
+            return (System.Collections.IList)Activator.CreateInstance(listType);
+        }
+
+        private static void BuildFscRequestPayload(object fscImportService, object session,
+            out string requestJson, out string vin17, out System.Collections.Generic.Dictionary<string, string> neededDiagByKey)
+        {
+            vin17 = SessionVin(session);
+            neededDiagByKey = new System.Collections.Generic.Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            StringBuilder sb = new StringBuilder();
+            sb.Append("{\"vin\":\"").Append(EscapeJsonText(vin17)).Append("\",\"needed\":[");
+            bool first = true;
+
+            System.Collections.IEnumerable swtCodes = ReadMemberValue(fscImportService, "swtCodes") as System.Collections.IEnumerable;
+            if (swtCodes == null) swtCodes = ReadMemberValue(fscImportService, "SwtCodes") as System.Collections.IEnumerable;
+            if (swtCodes != null) {
+                foreach (object code in swtCodes) {
+                    if (code == null || ReadMemberValue(code, "Fsc") != null) continue;
+                    int appNo = Convert.ToInt32(ReadMemberValue(code, "ApplicationNumber"), System.Globalization.CultureInfo.InvariantCulture);
+                    int upgIdx = Convert.ToInt32(ReadMemberValue(code, "UpgradeIndex"), System.Globalization.CultureInfo.InvariantCulture);
+                    string appHex = appNo.ToString("X4", System.Globalization.CultureInfo.InvariantCulture);
+                    string upgHex = upgIdx.ToString("X4", System.Globalization.CultureInfo.InvariantCulture);
+                    string key = appHex + upgHex;
+                    string diag = TryReadEcuDiagAddr(code);
+                    if (!neededDiagByKey.ContainsKey(key)) neededDiagByKey[key] = diag;
+                    if (!first) sb.Append(',');
+                    first = false;
+                    sb.Append("{\"appNo\":\"").Append(appHex).Append("\",\"upgradeIndex\":\"").Append(upgHex).Append('"');
+                    string title = ReadMemberValue(code, "Description") as string;
+                    if (!String.IsNullOrEmpty(title))
+                        sb.Append(",\"title\":\"").Append(EscapeJsonText(title)).Append('"');
+                    sb.Append('}');
+                }
+            }
+            sb.Append("]}");
+            requestJson = sb.ToString();
+        }
+
+        private static string TryReadEcuDiagAddr(object activationCodeSwt)
+        {
+            try {
+                object ecu = ReadMemberValue(activationCodeSwt, "Ecu");
+                if (ecu != null) {
+                    object addrObj = ReadMemberValue(ecu, "ID_SG_ADR");
+                    if (addrObj != null) {
+                        long addr = Convert.ToInt64(addrObj, System.Globalization.CultureInfo.InvariantCulture);
+                        if (addr >= 0 && addr <= 0xFFFF)
+                            return addr.ToString("X2", System.Globalization.CultureInfo.InvariantCulture);
+                    }
+                }
+            }
+            catch (Exception) { }
+            return null;
+        }
+
+        private static void ApplyNeededDiagAddress(FscImportReplyItem item, string neededDiag)
+        {
+            if (item == null || String.IsNullOrEmpty(neededDiag)) return;
+            if (String.IsNullOrEmpty(item.DiagnoseAddr) || String.Equals(item.DiagnoseAddr, "00", StringComparison.Ordinal))
+                item.DiagnoseAddr = neededDiag;
+        }
+
+        private static void AppendHydratedFscItems(System.Collections.IList dest, FscImportReplyItem[] items, Type ifscProvidedType)
+        {
+            if (dest == null || items == null || items.Length == 0 || ifscProvidedType == null) return;
+            Assembly coreAsm = ifscProvidedType.Assembly;
+            Type fscProvidedType = FindTypeInDomain(coreAsm, "BMW.Rheingold.CoreFramework.DatabaseProvider.SWT.FSCProvided");
+            Type fscItemType = FindTypeInDomain(coreAsm, "BMW.Rheingold.CoreFramework.DatabaseProvider.SWT.FscItemType");
+            Type swIdType = FindTypeInDomain(coreAsm, "BMW.Rheingold.CoreFramework.DatabaseProvider.SWT.SwIdType");
+            Type fscType = FindTypeInDomain(coreAsm, "BMW.Rheingold.CoreFramework.DatabaseProvider.SWT.FscType");
+            Type certType = FindTypeInDomain(coreAsm, "BMW.Rheingold.CoreFramework.DatabaseProvider.SWT.CertType");
+            if (fscProvidedType == null || fscItemType == null || swIdType == null || fscType == null)
+                throw new TypeLoadException("FSCProvided");
+
+            for (int i = 0; i < items.Length; i++) {
+                FscImportReplyItem item = items[i];
+                object swIdObj = Activator.CreateInstance(swIdType);
+                WriteMemberValue(swIdObj, "ApplicationNo", item.ApplicationNoHex);
+                WriteMemberValue(swIdObj, "UpgradeIndex", item.UpgradeIndexHex);
+
+                object fscValObj = Activator.CreateInstance(fscType);
+                WriteMemberValue(fscValObj, "Code", "Base64");
+                WriteMemberValue(fscValObj, "Value", item.FscBase64);
+
+                object itemObj = Activator.CreateInstance(fscItemType);
+                WriteMemberValue(itemObj, "SwID", swIdObj);
+                WriteMemberValue(itemObj, "Fsc", fscValObj);
+                WriteMemberValue(itemObj, "DiagnoseAddr", String.IsNullOrEmpty(item.DiagnoseAddr) ? "00" : item.DiagnoseAddr);
+
+                object providedObj = Activator.CreateInstance(fscProvidedType);
+                WriteMemberValue(providedObj, "VinShort", item.VinShort ?? string.Empty);
+                WriteMemberValue(providedObj, "FscItem", itemObj);
+                if (certType != null && !String.IsNullOrEmpty(item.CertBase64)) {
+                    object certObj = Activator.CreateInstance(certType);
+                    WriteMemberValue(certObj, "Code", "Base64");
+                    WriteMemberValue(certObj, "Value", item.CertBase64);
+                    WriteMemberValue(providedObj, "Certificate", certObj);
+                }
+                dest.Add(providedObj);
+            }
+        }
+
+        private static Type FindTypeInDomain(Assembly primaryAsm, string fullName)
+        {
+            if (primaryAsm != null) {
+                Type t = primaryAsm.GetType(fullName, false);
+                if (t != null) return t;
+            }
+            Assembly[] loaded = AppDomain.CurrentDomain.GetAssemblies();
+            for (int i = 0; i < loaded.Length; i++) {
+                Type t = loaded[i].GetType(fullName, false);
+                if (t != null) return t;
+            }
+            return null;
+        }
+
+        private static object ReadMemberValue(object target, string name)
+        {
+            if (target == null || String.IsNullOrEmpty(name)) return null;
+            for (Type t = target.GetType(); t != null; t = t.BaseType) {
+                PropertyInfo p = t.GetProperty(name, BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.DeclaredOnly);
+                if (p != null) return p.GetValue(target, null);
+                FieldInfo f = t.GetField(name, BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.DeclaredOnly);
+                if (f != null) return f.GetValue(target);
+            }
+            return null;
+        }
+
+        private static void WriteMemberValue(object target, string name, object value)
+        {
+            if (target == null || String.IsNullOrEmpty(name)) return;
+            for (Type t = target.GetType(); t != null; t = t.BaseType) {
+                PropertyInfo p = t.GetProperty(name, BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.DeclaredOnly);
+                if (p != null && p.CanWrite) { p.SetValue(target, value, null); return; }
+                FieldInfo f = t.GetField(name, BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.DeclaredOnly);
+                if (f != null) { f.SetValue(target, value); return; }
+            }
+        }
+
+        private static string EscapeJsonText(string value)
+        {
+            if (String.IsNullOrEmpty(value)) return string.Empty;
+            StringBuilder sb = new StringBuilder(value.Length);
+            for (int i = 0; i < value.Length; i++) {
+                char c = value[i];
+                if (c == '\\') sb.Append("\\\\");
+                else if (c == '"') sb.Append("\\\"");
+                else if (c < ' ') continue;
+                else sb.Append(c);
+            }
+            return sb.ToString();
         }
 
         internal static string ExchangeProtection(AuthRequest request, string requestFilePath, Func<string> currentVin, CancellationToken cancellation,

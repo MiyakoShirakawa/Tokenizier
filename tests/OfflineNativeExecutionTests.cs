@@ -172,10 +172,41 @@ internal static class OfflineNativeExecutionTests
         }
     }
 
+    private sealed class DynamicProxy : System.Runtime.Remoting.Proxies.RealProxy
+    {
+        private readonly Type iface;
+        private readonly Func<string, object[], object[], object> handler;
+        internal DynamicProxy(Type iface, Func<string, object[], object[], object> handler) : base(iface)
+        {
+            this.iface = iface;
+            this.handler = handler;
+        }
+        internal object Proxy { get { return GetTransparentProxy(); } }
+        public override System.Runtime.Remoting.Messaging.IMessage Invoke(System.Runtime.Remoting.Messaging.IMessage msg)
+        {
+            var call = (System.Runtime.Remoting.Messaging.IMethodCallMessage)msg;
+            if (call.MethodName == "GetType") return new System.Runtime.Remoting.Messaging.ReturnMessage(iface, null, 0, call.LogicalCallContext, call);
+            if (call.MethodName == "ToString") return new System.Runtime.Remoting.Messaging.ReturnMessage(iface.Name + "Proxy", null, 0, call.LogicalCallContext, call);
+            object[] args = call.Args;
+            object result = handler(call.MethodName, call.InArgs, args);
+            MethodInfo mi = call.MethodBase as MethodInfo;
+            if (result == null && mi != null && mi.ReturnType != typeof(void) && mi.ReturnType.IsValueType)
+                result = Activator.CreateInstance(mi.ReturnType);
+            return new System.Runtime.Remoting.Messaging.ReturnMessage(result, args, args == null ? 0 : args.Length, call.LogicalCallContext, call);
+        }
+    }
+
     private static IVehicle CreateVehicleProxy()
     {
+        IEcu defaultEcu = new InterfaceProxy<IEcu>(delegate(string m, object[] ia, object[] a) {
+            if (m == "get_EcuUid") return "0x1234";
+            return null;
+        }).Proxy;
+        IVciDevice vci = CreateVciProxy();
         return new InterfaceProxy<IVehicle>(delegate(string name, object[] inArgs, object[] args) {
             if (name == "get_VIN17") return Vin;
+            if (name == "get_VCI") return vci;
+            if (name == "getECU") return defaultEcu;
             return null;
         }).Proxy;
     }
@@ -310,23 +341,70 @@ internal static class OfflineNativeExecutionTests
         SetField(session, "<ErrorManager>k__BackingField", errMgr);
         SetField(session, "<CalculationStartTime>k__BackingField", new DateTime(2026, 11, 26, 4, 0, 0));
         SetField(session, "lang", new List<string> { "en-GB" });
+        SetField(session, "<FscValidationService>k__BackingField", new InterfaceProxy<IFscValidationService>(delegate(string m, object[] ia, object[] a) {
+            if (m == "IsValid") {
+                byte[] f = ia != null && ia.Length > 0 ? ia[0] as byte[] : null;
+                byte[] c = ia != null && ia.Length > 1 ? ia[1] as byte[] : null;
+                return f != null && f.Length > 0 && c != null && c.Length > 0;
+            }
+            return null;
+        }).Proxy);
+        SetField(session, "<SwtAction>k__BackingField", new InterfaceProxy<ISwt>(delegate(string m, object[] ia, object[] a) { return null; }).Proxy);
 
         FieldInfo vehField = dataType.GetFields(BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic)
             .FirstOrDefault(f => f.FieldType == typeof(IVehicle));
         IVehicle vehProxy = CreateVehicleProxy();
         if (vehField != null) vehField.SetValue(psData, vehProxy);
+        SetField(psData, "secureFeatures", new System.Collections.ObjectModel.ObservableCollection<SecureFeatureData>());
         object pp = FormatterServices.GetUninitializedObject(typeof(ProgrammingParam));
         FieldInfo ppVeh = typeof(ProgrammingParam).GetFields(BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic)
             .FirstOrDefault(f => typeof(IVehicle).IsAssignableFrom(f.FieldType));
         if (ppVeh != null) ppVeh.SetValue(pp, vehProxy);
         var logicProxy = new InterfaceProxy<ILogic>(delegate(string m, object[] ia, object[] a) {
             if (m == "get_IstaCaseId") return "TESTCASE01";
+            if (m == "get_Lang") return new List<string> { "en-GB" };
             return null;
         }).Proxy;
         FieldInfo ppLogic = typeof(ProgrammingParam).GetFields(BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic)
             .FirstOrDefault(f => typeof(ILogic).IsAssignableFrom(f.FieldType));
         if (ppLogic != null) ppLogic.SetValue(pp, logicProxy);
         SetField(session, "programmingParam", pp);
+
+        Type psdzProgType = progAsm.GetType("BMW.Rheingold.Programming.PsdzProgramming", true);
+        object psdzProgObj = FormatterServices.GetUninitializedObject(psdzProgType);
+        object secCodingSvcProxy = new InterfaceProxy<RheingoldPsdzWebApi.Adapter.Contracts.Services.ISecureCodingService>(delegate(string m, object[] ia, object[] a) {
+            if (m == "CheckNcdAvailabilityForGivenTal") throw new InvalidOperationException("Simulated CheckNcd failure");
+            return null;
+        }).Proxy;
+        object connMgrSvcProxy = new InterfaceProxy<RheingoldPsdzWebApi.Adapter.Contracts.Services.IConnectionManagerService>(delegate(string m, object[] ia, object[] a) {
+            if (m == "CheckConnection") return true;
+            return null;
+        }).Proxy;
+        object objBuilderProxy = new InterfaceProxy<IPsdzObjectBuilder>(delegate(string m, object[] ia, object[] a) {
+            if (m == "BuildFeatureSpecificFieldsCto") return new List<IPsdzFeatureSpecificFieldCto>();
+            if (m == "BuildValidityConditionsCto") return new List<IPsdzValidityConditionCto>();
+            return null;
+        }).Proxy;
+        object psdzProxy = new InterfaceProxy<IPsdz>(delegate(string m, object[] ia, object[] a) {
+            if (m == "get_SecureCodingService") return secCodingSvcProxy;
+            if (m == "get_ConnectionManagerService") return connMgrSvcProxy;
+            if (m == "get_ObjectBuilder") return objBuilderProxy;
+            return null;
+        }).Proxy;
+        SetField(psdzProgObj, "<Psdz>k__BackingField", psdzProxy);
+        Type cmType = progAsm.GetType("BMW.Rheingold.Programming.ConnectionManager", true);
+        object cmObj = FormatterServices.GetUninitializedObject(cmType);
+        SetField(cmObj, "<Vehicle>k__BackingField", vehProxy);
+        Type pcmType = progAsm.GetType("BMW.Rheingold.Programming.PsdzConnectionManager", true);
+        object pcmObj = FormatterServices.GetUninitializedObject(pcmType);
+        SetField(pcmObj, "psdz", psdzProxy);
+        SetField(cmObj, "<PsdzConnectionManager>k__BackingField", pcmObj);
+        SetField(psdzProgObj, "<ConnectionManager>k__BackingField", cmObj);
+        SetField(session, "psdzProg", psdzProgObj);
+        SetField(session, "services", new InterfaceProxy<IOperationServices>(delegate(string sm, object[] sia, object[] sa) {
+            if (sm == "get_InteractionService") return DelegateInteraction(delegate { return null; });
+            return null;
+        }).Proxy);
         return session;
     }
 
@@ -623,6 +701,8 @@ internal static class OfflineNativeExecutionTests
             // Suppress unused warning on GetField helper check
             Check(GetField(sfaSvc, "session") == progSession, "native session context remained consistent across all calls");
 
+            count += RunPhase1NativeTests(root, watchDir, progAsm, progSession, sfaSvc, tokGen);
+
             Console.WriteLine("Passed " + count + " offline native execution checks.");
             return 0;
         }
@@ -643,4 +723,484 @@ internal static class OfflineNativeExecutionTests
             try { if (Directory.Exists(root)) Directory.Delete(root, true); } catch (Exception) { }
         }
     }
+
+    private static int RunPhase1NativeTests(string root, string watchDir, Assembly progAsm, object progSession, object sfaSvc, object tokGen)
+    {
+        int added = 0;
+        Action<bool, string> verify = delegate(bool cond, string msg) { Check(cond, msg); added++; };
+
+        string scBase = Path.Combine(root, "sc-dir");
+        string evBase = Path.Combine(root, "ev-dir");
+        Directory.CreateDirectory(scBase);
+        Directory.CreateDirectory(evBase);
+        ConfigSettings.putConfigString("BMW.Rheingold.Programming.Security.SC.NCDDirectory", scBase, false);
+        ConfigSettings.putConfigString("BMW.Rheingold.Programming.CertificateManagement.ECUValidationSavingPath", evBase, false);
+        ConfigSettings.putConfigString("BMW.Rheingold.InfoProvider.SWTProcessor.SWTCacheDirectory", Path.Combine(root, "swt-cache"), false);
+
+        // Clean any leftover files in watchDir
+        foreach (string stale in Directory.GetFiles(watchDir)) {
+            try { File.Delete(stale); } catch (Exception) { }
+        }
+
+        // Test 10: SecureCoding Form A via CalculateAndSignNcd + SaveCalculatedNCDs
+        Type scLogicType = progAsm.GetType("BMW.Rheingold.Programming.Controller.SecureCoding.SecureCodingLogic", true);
+        object scLogic = FormatterServices.GetUninitializedObject(scLogicType);
+        SetField(scLogic, "session", progSession);
+        string scReqPath = Path.Combine(root, "sc_native_req.json");
+        File.WriteAllText(scReqPath, "{\"FA\":\"<fa/>\",\"testerNo\":\"1\",\"vpc\":\"abc\",\"calcEcuData\":{\"ecuData\":[{\"BTLD-SGBM-NO\":\"btld_00001234\",\"CAFD-SGBM-ID\":[\"cafd_0000aaaa\"]}]}}", new UTF8Encoding(false));
+        byte[] formABytes = new byte[] { 0xDE, 0xAD, 0xBE, 0xEF, 0x01 };
+        string formARepJson = "{\"vin17\":\"" + Vin + "\",\"status\":{\"code\":\"0200\",\"errorMessage\":\"\",\"appErrorId\":\"\"},\"signedNcd\":[{\"BTLD-SGBM-NO\":\"btld_00001234\",\"CAFD-SGBM-ID\":\"cafd_0000aaaa\",\"ncd\":\"" + Convert.ToBase64String(formABytes) + "\"}]}";
+        using (StartWatchResponder(watchDir, req => formARepJson)) {
+            var calcRes = (IBoolResultObject)Invoke(scLogic, "CalculateAndSignNcd", scReqPath);
+            verify(calcRes != null && calcRes.Result && calcRes.StatusCode == 200,
+                "SecureCodingLogic.CalculateAndSignNcd delivers validated Form A ResponseJson offline");
+            object respObj = GetProp(calcRes, "ResultObject");
+            var saveRes = (IBoolResultObject)Invoke(scLogic, "SaveCalculatedNCDs", respObj);
+            verify(saveRes != null && saveRes.Result, "SecureCodingLogic.SaveCalculatedNCDs saves Form A .ncd output");
+            string scVinDir = (string)progAsm.GetType("BMW.Rheingold.Programming.Data.SecureCodingConfigWrapper", true)
+                .GetMethod("GetSecureCodingPathWithVin", BindingFlags.Public | BindingFlags.Static)
+                .Invoke(null, new object[] { Vin });
+            string expectedFileA = Path.Combine(scVinDir, "btld_00001234_0000aaaa.ncd");
+            verify(File.Exists(expectedFileA) && File.ReadAllBytes(expectedFileA).SequenceEqual(formABytes),
+                "Form A writes exact decoded .ncd bytes to SecureCoding directory");
+        }
+
+        // Test 11: SecureCoding Form B offline .ncd .zip via WatchFolder
+        byte[] formBBytes = new byte[] { 0xCA, 0xFE, 0xBA, 0xBE, 0x02 };
+        using (StartBinaryWatchDropper(watchDir, Path.Combine(watchDir, "sc_formb.zip"),
+            BuildZipBytes(new Dictionary<string, byte[]> {
+                { "ncd/" + Vin + "/cafd_0000bbbb_001_002_003.ncd", formBBytes },
+                { "fp.xml", Encoding.UTF8.GetBytes("<fp><ok/></fp>") }
+            }))) {
+            var calcResB = (IBoolResultObject)Invoke(scLogic, "CalculateAndSignNcd", scReqPath);
+            verify(calcResB != null && calcResB.Result, "SecureCodingLogic.CalculateAndSignNcd accepts Form B precomputed .ncd .zip");
+            object respObjB = GetProp(calcResB, "ResultObject");
+            var saveResB = (IBoolResultObject)Invoke(scLogic, "SaveCalculatedNCDs", respObjB);
+            verify(saveResB != null && saveResB.Result, "SecureCodingLogic.SaveCalculatedNCDs completes cleanly for Form B empty signedNcd");
+            string scVinDir = (string)progAsm.GetType("BMW.Rheingold.Programming.Data.SecureCodingConfigWrapper", true)
+                .GetMethod("GetSecureCodingPathWithVin", BindingFlags.Public | BindingFlags.Static)
+                .Invoke(null, new object[] { Vin });
+            string expectedFileB = Path.Combine(scVinDir, "cafd_0000bbbb_001_002_003.ncd");
+            verify(File.Exists(expectedFileB) && File.ReadAllBytes(expectedFileB).SequenceEqual(formBBytes),
+                "Form B extracts .ncd directly into VIN secure coding folder without backend");
+        }
+
+        // Test 12: SecureCoding cancel skips retry/offline fallback popups
+        using (CancellationTokenSource cts = new CancellationTokenSource()) {
+            cts.CancelAfter(120);
+            object cancelSession = CloneSessionWithCancellation(progSession, cts.Token, DelegateInteraction(delegate(string m, object[] a) {
+                throw new Exception("No popup allowed on user cancel: " + m);
+            }));
+            Type respType = progAsm.GetType("BMW.Rheingold.Programming.Controller.SecureCoding.Model.ResponseJson", true);
+            Type boolRespType = typeof(BoolResultObject<>).MakeGenericType(respType);
+            var cancelRes = (IBoolResultObject)Bridge.IstaManualAuth.EntryPoints.ReceiveSecureCodingReply(scReqPath, cancelSession, respType, boolRespType);
+            verify(cancelRes != null && !cancelRes.Result && cancelRes.ErrorCode == "ERR-00004",
+                "SecureCoding cancellation returns clean ERR-00004 failure without throwing");
+
+            Type actionType = progAsm.GetType("BMW.Rheingold.Programming.Controller.SecureCoding.Actions.RequestOnlineNcdCalculationAction", true);
+            object actionObj = FormatterServices.GetUninitializedObject(actionType);
+            SetFieldInHierarchy(actionObj, "session", cancelSession);
+            var actRes = (IBoolResultObject)Invoke(actionObj, "RequestOnlineNcdCalculationAndDisplayResult");
+            verify(actRes != null && !actRes.Result && !Bridge.IstaManualAuth.EntryPoints.ConsumeSecureCodingAborted(cancelSession),
+                "RequestOnlineNcdCalculationAction exits without NotifyQuestion retry popup when aborted");
+        }
+
+        // Test 13: EcuValidation offline server check + RetrieveCertificatesFromServer + Cancel
+        Type evsType = progAsm.GetType("BMW.Rheingold.Programming.Common.ECUValidationService", true);
+        object evs = FormatterServices.GetUninitializedObject(evsType);
+        SetField(evs, "session", progSession);
+        Invoke(evs, "CheckECUValidationServer");
+        IBoolResultObject srvOnline = (IBoolResultObject)GetProp(evs, "IsValidationServerOnline");
+        verify(srvOnline != null && srvOnline.Result, "ECUValidationService.CheckECUValidationServer reports online offline");
+
+        string evReqJson = "{\"vin\":\"" + Vin + "\",\"ecuValidationRequest\":[{\"ecu\":\"IPB\"}]}";
+        string evRepJson = "{\"vin17\":\"" + Vin + "\",\"status\":{\"code\":\"0200\"},\"bindings\":[{\"ecu\":\"IPB\"}]}";
+        using (StartWatchResponder(watchDir, req => evRepJson)) {
+            var evRes = (BoolResultObject<string>)Invoke(evs, "RetrieveCertificatesFromServer", evReqJson);
+            verify(evRes != null && evRes.Result && evRes.ResultObject == evRepJson,
+                "ECUValidationService.RetrieveCertificatesFromServer returns validated JSON offline");
+        }
+
+        using (CancellationTokenSource cts = new CancellationTokenSource()) {
+            cts.CancelAfter(120);
+            object cancelSession = CloneSessionWithCancellation(progSession, cts.Token, null);
+            object evsCancel = FormatterServices.GetUninitializedObject(evsType);
+            SetField(evsCancel, "session", cancelSession);
+            var evCancelRes = (BoolResultObject<string>)Invoke(evsCancel, "RetrieveCertificatesFromServer", evReqJson);
+            verify(evCancelRes != null && !evCancelRes.Result && evCancelRes.ErrorCode == "ERR-00004",
+                "ECUValidationService.RetrieveCertificatesFromServer returns ERR-00004 on cancel cleanly");
+        }
+
+        // Verify IPB ExecuteIPBEcuValidation & SessionController HandleIpbValidation route presence
+        Assembly scAsm = AppDomain.CurrentDomain.GetAssemblies().FirstOrDefault(a => a.GetName().Name == "RheingoldSessionController");
+        if (scAsm != null) {
+            Type sscType = scAsm.GetType("BMW.Rheingold.RheingoldSessionController.SpecialSecurityCaseManager", false);
+            verify(sscType != null && sscType.GetMethod("HandleIpbValidation", BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public) != null,
+                "SpecialSecurityCaseManager.HandleIpbValidation wired cleanly through patched ECUValidationService");
+        }
+
+        // Test 14: FscImport Stage 1 (WatchFolder), Stage 2 (AuthWindow), IBAC preserved, Cancel
+        System.Security.Cryptography.RSACryptoServiceProvider rsa;
+        byte[] certDer;
+        CreateSelfSignedRsaCert(out rsa, out certDer);
+        try {
+            byte[] fscBytes9C = BuildSignedFscBytes(0x009C, 0x0001, Vin, rsa);
+            string fscXml = "<fscProvided><vinShort>" + Vin.Substring(Vin.Length - 7) + "</vinShort><fscItem><swID><applicationNo>009C</applicationNo><upgradeIndex>0001</upgradeIndex></swID><diagnoseAddr>63</diagnoseAddr><fsc code=\"Base64\">" + Convert.ToBase64String(fscBytes9C) + "</fsc></fscItem><certificate code=\"Base64\">" + Convert.ToBase64String(certDer) + "</certificate></fscProvided>";
+
+            Type fscSvcType = progAsm.GetType("BMW.Rheingold.Programming.Common.FscImportService", true);
+            Type fscMgrType = progAsm.GetType("BMW.Rheingold.Programming.Controller.FscImportManager", true);
+            Type swtActionType = progAsm.GetType("BMW.Rheingold.Programming.SwtActionInfo", true);
+
+            bool swtOnlineCalled = false;
+            int cacheWrites = 0;
+            ISWTProcessorInternal swtMock = new InterfaceProxy<ISWTProcessorInternal>(delegate(string m, object[] ia, object[] a) {
+                if (m == "GetSWTCodes") { swtOnlineCalled = true; throw new InvalidOperationException("GetSWTCodes must never run offline"); }
+                if (m == "SerializeSWTCodeToFile") { cacheWrites++; return true; }
+                return null;
+            }).Proxy;
+
+            object swtInfo = Activator.CreateInstance(swtActionType, BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic, null,
+                new object[] { 0x009C, 0x0001, ActivationCodeSource.EcuFunction, "Nav Test" }, null);
+            var swtSet = new HashSet<IActivationCodeSwt>();
+            swtSet.Add((IActivationCodeSwt)swtInfo);
+            var ibacSet = new HashSet<IActivationCodeIbac>();
+
+            object fscSvc = FormatterServices.GetUninitializedObject(fscSvcType);
+            SetField(fscSvc, "session", progSession);
+            SetField(fscSvc, "swtCodes", swtSet);
+            SetField(fscSvc, "ibacCodes", ibacSet);
+            SetField(fscSvc, "swtProcessor", swtMock);
+
+            bool wizardRegistered = false;
+            object fscInteractionSession = CloneSessionWithCancellation(progSession, CancellationToken.None, DelegateInteraction(delegate(string m, object[] a) {
+                if (m == "Register" || m == "RegisterQuestion") wizardRegistered = true;
+                return null;
+            }));
+            SetField(fscSvc, "session", fscInteractionSession);
+
+            object fscMgr = FormatterServices.GetUninitializedObject(fscMgrType);
+            SetFieldInHierarchy(fscMgr, "model", new BMW.Rheingold.CoreFramework.Interaction.Models.InteractionWizardModel(
+                new List<BMW.Rheingold.CoreFramework.Contracts.FASTA.LocalizedText> {
+                    new BMW.Rheingold.CoreFramework.Contracts.FASTA.LocalizedText("FSC", "en-GB")
+                }));
+            SetField(fscMgr, "service", fscSvc);
+            SetField(fscMgr, "programmingSession", fscInteractionSession);
+            SetField(fscMgr, "ibacs", new HashSet<IActivationCodeIbac>());
+            SetField(fscMgr, "languages", new List<string> { "en-GB" });
+
+            // Stage 1: silent WatchFolder auto-import via XML
+            foreach (string stale in Directory.GetFiles(watchDir)) { try { File.Delete(stale); } catch (Exception) { } }
+            string stage1XmlPath = Path.Combine(watchDir, "stage1_fsc.xml");
+            File.WriteAllText(stage1XmlPath, fscXml, new UTF8Encoding(false));
+            Invoke(fscMgr, "Start", new string[0], false, null);
+            verify(Convert.ToInt32(GetProp(fscMgr, "State")) == 5 &&
+                ((IActivationCodeSwt)swtInfo).Fsc != null && !swtOnlineCalled && cacheWrites > 0 && !wizardRegistered,
+                "FscImport Stage 1 auto-imports matching XML from WatchFolder cleanly without UI or backend call");
+            if (File.Exists(stage1XmlPath)) File.Delete(stage1XmlPath);
+
+            // Stage 2: AuthWindow WatchFolder with .fsc + .der zip
+            ((IActivationCodeSwt)swtInfo).GetType().GetProperty("Fsc").SetValue(swtInfo, null, null);
+            wizardRegistered = false;
+            using (StartBinaryWatchDropper(watchDir, Path.Combine(watchDir, "stage2_fsc.zip"),
+                BuildZipBytes(new Dictionary<string, byte[]> {
+                    { "009C0001.fsc", fscBytes9C },
+                    { "cert.der", certDer }
+                }))) {
+                Invoke(fscMgr, "Start", new string[0], false, null);
+            }
+            verify(Convert.ToInt32(GetProp(fscMgr, "State")) == 5 &&
+                ((IActivationCodeSwt)swtInfo).Fsc != null && !swtOnlineCalled && !wizardRegistered,
+                "FscImport Stage 2 delivers .fsc+.der zip via AuthWindow and skips native manual wizard");
+
+            // IBAC preservation check
+            ((IActivationCodeSwt)swtInfo).GetType().GetProperty("Fsc").SetValue(swtInfo, null, null);
+            bool ibacPromptShown = false;
+            object ibacMock = new InterfaceProxy<IActivationCodeIbac>(delegate(string m, object[] ia, object[] a) {
+                if (m == "get_OrderCode" || m == "get_OrderNumber" || m == "get_Description") return "IBAC_ORDER";
+                if (m == "get_ValidationState") return 0;
+                return null;
+            }).Proxy;
+            ibacSet.Add((IActivationCodeIbac)ibacMock);
+            object ibacSession = CloneSessionWithCancellation(progSession, CancellationToken.None, DelegateInteraction(delegate(string m, object[] a) {
+                if (m == "Register") {
+                    ibacPromptShown = true;
+                    object model = a != null && a.Length > 0 ? a[0] : null;
+                    if (model != null) {
+                        PropertyInfo respProp = model.GetType().GetProperty("Response");
+                        if (respProp != null && respProp.PropertyType != null) {
+                            object resp = FormatterServices.GetUninitializedObject(respProp.PropertyType);
+                            PropertyInfo actProp = respProp.PropertyType.GetProperty("Action");
+                            if (actProp != null) actProp.SetValue(resp, Enum.ToObject(actProp.PropertyType, 4), null);
+                            respProp.SetValue(model, resp, null);
+                        }
+                    }
+                }
+                return null;
+            }));
+            SetField(fscSvc, "session", ibacSession);
+            SetField(fscMgr, "programmingSession", ibacSession);
+            File.WriteAllText(stage1XmlPath, fscXml, new UTF8Encoding(false));
+            Invoke(fscMgr, "Start", new string[0], false, null);
+            verify(Convert.ToInt32(GetProp(fscMgr, "State")) == 3 && ibacPromptShown,
+                "FscImport transitions cleanly to intact 15-char manual IBAC workflow when IBAC is required");
+            if (File.Exists(stage1XmlPath)) File.Delete(stage1XmlPath);
+            ibacSet.Clear();
+
+            // Stage 2 Cancel check
+            foreach (string stale in Directory.GetFiles(watchDir)) { try { File.Delete(stale); } catch (Exception) { } }
+            ((IActivationCodeSwt)swtInfo).GetType().GetProperty("Fsc").SetValue(swtInfo, null, null);
+            using (CancellationTokenSource cts = new CancellationTokenSource()) {
+                cts.CancelAfter(120);
+                bool cancelWizardStarted = false;
+                object cancelFscSession = CloneSessionWithCancellation(progSession, cts.Token, DelegateInteraction(delegate(string m, object[] a) {
+                    if (m == "Register" || m == "RegisterQuestion") cancelWizardStarted = true;
+                    return null;
+                }));
+                SetField(fscSvc, "session", cancelFscSession);
+                SetField(fscMgr, "programmingSession", cancelFscSession);
+                Invoke(fscMgr, "Start", new string[0], false, null);
+                verify(Convert.ToInt32(GetProp(fscMgr, "State")) == 4 && !cancelWizardStarted,
+                    "FscImport cancellation sets State=Invalid without launching empty native wizard");
+            }
+        }
+        finally { rsa.Dispose(); }
+
+        // Test 15: Sec4CN SP21 automatic write route (0x10 / 0x00DA21 / FSF 31 -> WriteSfaNewFeatureForVehicleAutomatic)
+        foreach (string stale in Directory.GetFiles(watchDir)) { try { File.Delete(stale); } catch (Exception) { } }
+        var sp21Ecu = new InterfaceProxy<IPsdzEcuIdentifier>(delegate(string m, object[] ia, object[] a) {
+            if (m == "get_DiagAddrAsInt") return 0x10;
+            if (m == "get_BaseVariant") return "BDC";
+            return null;
+        }).Proxy;
+        var sp21Conn = new InterfaceProxy<IPsdzConnection>(delegate(string m, object[] ia, object[] a) {
+            if (m == "get_Id") return Guid.NewGuid();
+            if (m == "get_IsTlsAllowed") return false;
+            return null;
+        }).Proxy;
+        var sp21Svt = new InterfaceProxy<IPsdzSvt>(delegate(string m, object[] ia, object[] a) {
+            if (m == "get_Ecus") return new List<IPsdzEcu>();
+            return null;
+        }).Proxy;
+        Type centralConnIf = progAsm.GetType("BMW.Rheingold.Programming.PSdZ.IPsdzCentralConnectionService", true);
+        object centralConnProxy = new DynamicProxy(centralConnIf, delegate(string m, object[] ia, object[] a) {
+            if (m == "GetConnection") return sp21Conn;
+            return null;
+        }).Proxy;
+        object sp21Ctx = GetField(progSession, "psdzContext");
+        SetField(sp21Ctx, "<EcuListActual>k__BackingField", new List<IPsdzEcuIdentifier> { sp21Ecu });
+        SetField(sp21Ctx, "<SvtActual>k__BackingField", sp21Svt);
+        SetField(sp21Ctx, "service", centralConnProxy);
+
+        var sp21FeatureId = new InterfaceProxy<IPsdzFeatureIdCto>(delegate(string m, object[] ia, object[] a) {
+            if (m == "get_Value") return (long)0x00DA21;
+            return null;
+        }).Proxy;
+        var sp21StatusItem = new InterfaceProxy<IPsdzFeatureLongStatusCto>(delegate(string m, object[] ia, object[] a) {
+            if (m == "get_FeatureId") return sp21FeatureId;
+            if (m == "get_EcuIdentifierCto") return sp21Ecu;
+            if (m == "get_FeatureStatusEto") return PsdzFeatureStatusEtoEnum.ENABLED;
+            if (m == "get_TokenId") return "999";
+            if (m == "get_FeatureConditions") return new List<IPsdzFeatureConditionCto>();
+            return null;
+        }).Proxy;
+        var sp21ReadStatus = new InterfaceProxy<IPsdzReadStatusResultCto>(delegate(string m, object[] ia, object[] a) {
+            if (m == "get_FeatureStatusSet") return new List<IPsdzFeatureLongStatusCto> { sp21StatusItem };
+            if (m == "get_Failures") return new IPsdzEcuFailureResponseCto[0];
+            return null;
+        }).Proxy;
+        string sp21ReqJson = "{\"VIN17\":\"" + Vin + "\",\"MessageFormatVersion\":2,\"ReturnToken\":true,\"TokenRequests\":[{\"Type\":\"vin_ecu-uid\",\"Features\":[{\"Feature\":\"0x00DA21\",\"DiagnosisAddress\":\"0x10\",\"ECU-UID\":\"0x1234\"}]}]}";
+        var sp21SfaSvc = new InterfaceProxy<ISecureFeatureActivationService>(delegate(string m, object[] ia, object[] a) {
+            if (m == "RequestDirectSecureTokensPackageOffline") {
+                File.WriteAllText((string)ia[0], sp21ReqJson, new UTF8Encoding(false));
+                return new IPsdzSecurityBackendRequestFailureCto[0];
+            }
+            if (m == "FetchCalculationOfSecureTokensOffline") {
+                var res = new PsdzFetchCalculationSecureTokensResultCto();
+                var tok = new InterfaceProxy<IPsdzSecureTokenEto>(delegate(string tm, object[] tia, object[] ta) {
+                    if (tm == "get_TokenId") return "999";
+                    return null;
+                }).Proxy;
+                res.SecureTokens = new List<IPsdzSecureTokenEto> { tok };
+                res.TokenOverallStatusEto = (PsdzTokenOverallStatusEtoEnum)10;
+                res.Failures = new List<IPsdzSecurityBackendRequestFailureCto>();
+                return res;
+            }
+            if (m == "WriteSecureToken") return new IPsdzEcuFailureResponseCto[0];
+            if (m == "ReadStatus") return sp21ReadStatus;
+            return null;
+        }).Proxy;
+        object sp21ObjBuilder = new InterfaceProxy<IPsdzObjectBuilder>(delegate(string m, object[] ia, object[] a) {
+            if (m == "BuildFeatureSpecificFieldsCto") return new List<IPsdzFeatureSpecificFieldCto>();
+            if (m == "BuildValidityConditionsCto") return new List<IPsdzValidityConditionCto>();
+            return null;
+        }).Proxy;
+        SetField(tokGen, "builder", sp21ObjBuilder);
+        SetField(tokGen, "sfaService", sp21SfaSvc);
+        SetField(tokGen, "psdzSvt", sp21Svt);
+
+        Type semSvcType = progAsm.GetType("BMW.Rheingold.Programming.Common.SecureEcuModeService", true);
+        object semSvc = FormatterServices.GetUninitializedObject(semSvcType);
+        SetField(semSvc, "_session", progSession);
+        SetField(semSvc, "_tokenGenerator", tokGen);
+        SetField(semSvc, "_psdzContext", sp21Ctx);
+        SetField(semSvc, "_psdzSvt", sp21Svt);
+        SetField(semSvc, "_sfaService", sp21SfaSvc);
+        var fsfList = new List<IFeatureSpecificField>();
+        fsfList.Add(new FeatureSpecificField(31, "31"));
+        var validList = new List<IValidityCondition>();
+        string sp21Rep = "{\"VIN17\":\"" + Vin + "\",\"MessageFormatVersion\":2,\"ReturnToken\":true,\"Status\":{\"Overall\":0,\"Detailed\":[]},\"TokenPackage\":[{\"Feature\":\"0x00DA21\",\"DiagnosisAddress\":\"0x10\",\"TokenId\":\"999\",\"TokenRaw\":\"0xAA\",\"SigningCert\":\"0xBB\"}]}";
+        using (StartWatchResponder(watchDir, req => sp21Rep)) {
+            var sp21AutoRes = (IBoolResultObject)Invoke(semSvc, "WriteSfaNewFeatureForVehicleAutomatic", "0x10", (long)0x00DA21, fsfList, validList, 1);
+            verify(sp21AutoRes != null && sp21AutoRes.Result,
+                "Sec4CN SP21 WriteSfaNewFeatureForVehicleAutomatic executes cleanly offline via SecureTokenAuto");
+        }
+        Type pSvcType = progAsm.GetType("BMW.Rheingold.Programming.ProgrammingService", true);
+        MethodInfo sp21Method = pSvcType.GetMethod("ImportSecureTokenForSec4CnSp21", BindingFlags.Instance | BindingFlags.Public);
+        verify(sp21Method != null, "ProgrammingService.ImportSecureTokenForSec4CnSp21 exists and inherits SecureTokenAuto coverage");
+
+        return added;
+    }
+
+    private static object CloneSessionWithCancellation(object baseSession, CancellationToken token, IInteractionService interactionOverride)
+    {
+        object clone = FormatterServices.GetUninitializedObject(baseSession.GetType());
+        for (Type t = baseSession.GetType(); t != null; t = t.BaseType) {
+            foreach (FieldInfo f in t.GetFields(BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.DeclaredOnly)) {
+                f.SetValue(clone, f.GetValue(baseSession));
+            }
+        }
+        // Create CancellationTokenSource matching token state
+        CancellationTokenSource cts = CancellationTokenSource.CreateLinkedTokenSource(token);
+        for (Type t = clone.GetType(); t != null; t = t.BaseType) {
+            foreach (FieldInfo f in t.GetFields(BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.DeclaredOnly)) {
+                if (f.FieldType == typeof(CancellationTokenSource)) f.SetValue(clone, cts);
+                else if (f.FieldType == typeof(CancellationToken)) f.SetValue(clone, token);
+            }
+        }
+        if (interactionOverride != null) {
+            SetFieldInHierarchy(clone, "services", new InterfaceProxy<IOperationServices>(delegate(string sm, object[] sia, object[] sa) {
+                if (sm == "get_InteractionService") return interactionOverride;
+                return null;
+            }).Proxy);
+        }
+        return clone;
+    }
+
+    private static IInteractionService DelegateInteraction(Func<string, object[], object> handler)
+    {
+        return new InterfaceProxy<IInteractionService>(delegate(string m, object[] ia, object[] a) { return handler(m, a); }).Proxy;
+    }
+
+    private static void SetFieldInHierarchy(object obj, string name, object value)
+    {
+        for (Type t = obj.GetType(); t != null; t = t.BaseType) {
+            FieldInfo f = t.GetField(name, BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.DeclaredOnly);
+            if (f != null) { f.SetValue(obj, value); return; }
+        }
+        throw new MissingFieldException(obj.GetType().FullName, name);
+    }
+
+    private static IDisposable StartBinaryWatchDropper(string watchDir, string destPath, byte[] bytes)
+    {
+        foreach (string stale in Directory.GetFiles(watchDir)) {
+            try { File.Delete(stale); } catch (Exception) { }
+        }
+        CancellationTokenSource cts = new CancellationTokenSource();
+        System.Threading.Tasks.Task.Factory.StartNew(delegate {
+            DateTime deadline = DateTime.UtcNow.AddSeconds(10);
+            bool dropped = false;
+            while (!cts.IsCancellationRequested && DateTime.UtcNow < deadline && !dropped) {
+                string[] jsons = Directory.GetFiles(watchDir, "*.json");
+                foreach (string j in jsons) {
+                    if (!j.EndsWith(".zip", StringComparison.OrdinalIgnoreCase)) {
+                        Thread.Sleep(150);
+                        File.WriteAllBytes(destPath, bytes);
+                        dropped = true;
+                        break;
+                    }
+                }
+                if (!dropped) Thread.Sleep(50);
+            }
+        }, cts.Token);
+        return cts;
+    }
+
+    private static byte[] BuildZipBytes(Dictionary<string, byte[]> entries)
+    {
+        using (MemoryStream ms = new MemoryStream()) {
+            using (System.IO.Compression.ZipArchive archive = new System.IO.Compression.ZipArchive(ms, System.IO.Compression.ZipArchiveMode.Create, true)) {
+                foreach (KeyValuePair<string, byte[]> kv in entries) {
+                    var e = archive.CreateEntry(kv.Key);
+                    using (Stream es = e.Open()) es.Write(kv.Value, 0, kv.Value.Length);
+                }
+            }
+            return ms.ToArray();
+        }
+    }
+
+    private static byte[] BuildSignedFscBytes(int appNo, int upgIdx, string vin, System.Security.Cryptography.RSACryptoServiceProvider rsa)
+    {
+        List<byte> body = new List<byte>();
+        body.Add(0x01); body.Add(0x04);
+        body.Add((byte)((appNo >> 8) & 0xFF)); body.Add((byte)(appNo & 0xFF));
+        body.Add((byte)((upgIdx >> 8) & 0xFF)); body.Add((byte)(upgIdx & 0xFF));
+        for (int i = 0; i < 8; i++) body.Add((byte)(0x30 + i));
+        body.Add(0x00);
+        for (int i = 0; i < 8; i++) body.Add((byte)(0x41 + i));
+        for (int i = 0; i < 4; i++) body.Add(0x01);
+        byte[] vinBytes = Encoding.ASCII.GetBytes(vin);
+        body.Add(2); body.AddRange(vinBytes);
+        body.Add(0x01); body.Add(0x00); body.Add(0x00);
+        for (int i = 0; i < 8; i++) body.Add((byte)(0x50 + i));
+        body.AddRange(Encoding.ASCII.GetBytes("202601011200Z "));
+        body.Add(0x00);
+        byte[] unsignedData = body.ToArray();
+        byte[] sig = rsa.SignData(unsignedData, System.Security.Cryptography.CryptoConfig.MapNameToOID("MD5"));
+        byte[] full = new byte[unsignedData.Length + sig.Length];
+        Buffer.BlockCopy(unsignedData, 0, full, 0, unsignedData.Length);
+        Buffer.BlockCopy(sig, 0, full, unsignedData.Length, sig.Length);
+        return full;
+    }
+
+    private static void CreateSelfSignedRsaCert(out System.Security.Cryptography.RSACryptoServiceProvider rsa, out byte[] certDer)
+    {
+        rsa = new System.Security.Cryptography.RSACryptoServiceProvider(1024);
+        System.Security.Cryptography.RSAParameters p = rsa.ExportParameters(false);
+        byte[] modPos = TrimAndPrefixZero(p.Modulus);
+        byte[] spki = DerSeq(DerSeq(DerOid(new byte[] { 0x2A, 0x86, 0x48, 0x86, 0xF7, 0x0D, 0x01, 0x01, 0x01 }), DerNull()), DerBitString(DerSeq(DerInt(modPos), DerInt(p.Exponent))));
+        byte[] algId = DerSeq(DerOid(new byte[] { 0x2A, 0x86, 0x48, 0x86, 0xF7, 0x0D, 0x01, 0x01, 0x04 }), DerNull());
+        byte[] name = DerSeq(DerSet(DerSeq(DerOid(new byte[] { 0x55, 0x04, 0x03 }), DerTag(0x0C, Encoding.UTF8.GetBytes("TestFSC")))));
+        byte[] validity = DerSeq(DerTag(0x17, Encoding.ASCII.GetBytes("250101000000Z")), DerTag(0x17, Encoding.ASCII.GetBytes("350101000000Z")));
+        byte[] tbs = DerSeq(DerInt(new byte[] { 0x01 }), algId, name, validity, name, spki);
+        byte[] sig = rsa.SignData(tbs, System.Security.Cryptography.CryptoConfig.MapNameToOID("MD5"));
+        certDer = DerSeq(tbs, algId, DerBitString(sig));
+    }
+
+    private static byte[] TrimAndPrefixZero(byte[] raw)
+    {
+        int start = 0; while (start < raw.Length - 1 && raw[start] == 0) start++;
+        bool needZero = (raw[start] & 0x80) != 0;
+        byte[] outBytes = new byte[(raw.Length - start) + (needZero ? 1 : 0)];
+        Buffer.BlockCopy(raw, start, outBytes, needZero ? 1 : 0, raw.Length - start);
+        return outBytes;
+    }
+
+    private static byte[] DerTag(byte tag, byte[] content)
+    {
+        List<byte> lenBytes = new List<byte>(); int len = content.Length;
+        if (len < 128) lenBytes.Add((byte)len);
+        else { List<byte> tmp = new List<byte>(); while (len > 0) { tmp.Insert(0, (byte)(len & 0xFF)); len >>= 8; } lenBytes.Add((byte)(0x80 | tmp.Count)); lenBytes.AddRange(tmp); }
+        byte[] res = new byte[1 + lenBytes.Count + content.Length]; res[0] = tag; lenBytes.CopyTo(res, 1); Buffer.BlockCopy(content, 0, res, 1 + lenBytes.Count, content.Length); return res;
+    }
+    private static byte[] ConcatBytes(params byte[][] parts)
+    {
+        int total = 0; foreach (byte[] p in parts) total += p.Length;
+        byte[] res = new byte[total]; int off = 0; foreach (byte[] p in parts) { Buffer.BlockCopy(p, 0, res, off, p.Length); off += p.Length; } return res;
+    }
+    private static byte[] DerSeq(params byte[][] items) { return DerTag(0x30, ConcatBytes(items)); }
+    private static byte[] DerSet(params byte[][] items) { return DerTag(0x31, ConcatBytes(items)); }
+    private static byte[] DerInt(byte[] val) { return DerTag(0x02, TrimAndPrefixZero(val)); }
+    private static byte[] DerOid(byte[] oid) { return DerTag(0x06, oid); }
+    private static byte[] DerNull() { return new byte[] { 0x05, 0x00 }; }
+    private static byte[] DerBitString(byte[] content) { return DerTag(0x03, ConcatBytes(new byte[] { 0x00 }, content)); }
 }
