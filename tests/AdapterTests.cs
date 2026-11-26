@@ -840,6 +840,46 @@ internal static class AdapterTests
         deny(delegate { ReplyAdapter.ParseKdsOfflineArchive(kdsReq, paddedVinJson); },
             "RequireKdsVin17 rejects whitespace-padded VIN17 matching native untrimmed ValidateResponseFile");
 
+        byte[] dupSamePatternZip = BuildStoredZipBytes(
+            "KdsId_0x12_attempt1.json", Encoding.UTF8.GetBytes(kdsReplyJson),
+            "KdsId_0x12_attempt2.json", Encoding.UTF8.GetBytes(kdsReplyJson));
+        deny(delegate { ReplyAdapter.ParseKdsOfflineArchive(kdsReq, dupSamePatternZip, "dup1.zip"); },
+            "ParseKdsOfflineArchive rejects duplicate numeric KdsId across distinct zip filenames");
+
+        byte[] dupZeroPadZip = BuildStoredZipBytes(
+            "KdsId_0x12_a.json", Encoding.UTF8.GetBytes(kdsReplyJson),
+            "KdsId_0x012_b.json", Encoding.UTF8.GetBytes(kdsReplyJson));
+        deny(delegate { ReplyAdapter.ParseKdsOfflineArchive(kdsReq, dupZeroPadZip, "dup2.zip"); },
+            "ParseKdsOfflineArchive rejects duplicate numeric KdsId with zero-padded hex 0x012 in zip");
+
+        byte[] kds18JsonBytes = Encoding.UTF8.GetBytes("{\"VIN17\":\"" + Vin + "\",\"KdsId\":18,\"MessageFormatVersion\":2,\"Token\":\"abc\"}");
+        byte[] dupMixedZip = BuildStoredZipBytes(
+            "KdsId_0x12_custom.json", Encoding.UTF8.GetBytes(kdsReplyJson),
+            "retry.json", kds18JsonBytes);
+        deny(delegate { ReplyAdapter.ParseKdsOfflineArchive(kdsReq, dupMixedZip, "dup3.zip"); },
+            "ParseKdsOfflineArchive rejects duplicate numeric KdsId mixing filename and JSON KdsId in zip");
+
+        string dupKdsFiles1 = "{\"__bridgeBundle\":\"kdsfiles\",\"files\":[" +
+            "{\"name\":\"KdsId_0x12_attempt1.json\",\"b64\":\"" + Convert.ToBase64String(Encoding.UTF8.GetBytes(kdsReplyJson)) + "\"}," +
+            "{\"name\":\"KdsId_0x12_attempt2.json\",\"b64\":\"" + Convert.ToBase64String(Encoding.UTF8.GetBytes(kdsReplyJson)) + "\"}" +
+            "]}";
+        deny(delegate { ReplyAdapter.ParseKdsOfflineArchive(kdsReq, dupKdsFiles1); },
+            "ParseKdsOfflineArchive kdsfiles rejects duplicate numeric KdsId across distinct filenames");
+
+        string dupKdsFiles2 = "{\"__bridgeBundle\":\"kdsfiles\",\"files\":[" +
+            "{\"name\":\"KdsId_0x12_a.json\",\"b64\":\"" + Convert.ToBase64String(Encoding.UTF8.GetBytes(kdsReplyJson)) + "\"}," +
+            "{\"name\":\"KdsId_0x012_b.json\",\"b64\":\"" + Convert.ToBase64String(Encoding.UTF8.GetBytes(kdsReplyJson)) + "\"}" +
+            "]}";
+        deny(delegate { ReplyAdapter.ParseKdsOfflineArchive(kdsReq, dupKdsFiles2); },
+            "ParseKdsOfflineArchive kdsfiles rejects zero-padded 0x012 duplicate KdsId");
+
+        string dupKdsFiles3 = "{\"__bridgeBundle\":\"kdsfiles\",\"files\":[" +
+            "{\"name\":\"KdsId_0x12_custom.json\",\"b64\":\"" + Convert.ToBase64String(Encoding.UTF8.GetBytes(kdsReplyJson)) + "\"}," +
+            "{\"name\":\"retry.json\",\"b64\":\"" + Convert.ToBase64String(kds18JsonBytes) + "\"}" +
+            "]}";
+        deny(delegate { ReplyAdapter.ParseKdsOfflineArchive(kdsReq, dupKdsFiles3); },
+            "ParseKdsOfflineArchive kdsfiles rejects mixed filename and JSON KdsId collision");
+
         return added;
     }
 

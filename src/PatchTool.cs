@@ -2403,7 +2403,11 @@ internal static class PatchTool
                         MethodDefinition retActualHandle = retActualState == null ? null : retActualState.Methods.FirstOrDefault(m => m.Name == "Handle" && m.HasBody);
                         TypeDefinition activateHu = FindType(prog, "BMW.Rheingold.Programming.Controller.ActivateHeadUnitManager");
                         MethodDefinition huShowAfterStart = activateHu == null ? null : activateHu.Methods.FirstOrDefault(m => m.Name == "ShowPageAfterStart" && m.Parameters.Count == 0 && m.HasBody);
+                        if (huShowAfterStart == null && activateHu != null && activateHu.Methods.Any(m => m.Name == "ShowPageAfterStart" && m.HasBody))
+                            throw new InvalidOperationException("Unsupported ActivateHeadUnitManager.ShowPageAfterStart signature.");
                         MethodDefinition huRefreshRef = activateHu == null ? null : activateHu.Methods.FirstOrDefault(m => m.Name == "RefreshRefurbishFscCache" && m.Parameters.Count == 2 && m.HasBody);
+                        if (huRefreshRef == null && activateHu != null && activateHu.Methods.Any(m => m.Name == "RefreshRefurbishFscCache" && m.HasBody))
+                            throw new InvalidOperationException("Unsupported ActivateHeadUnitManager.RefreshRefurbishFscCache signature.");
                         List<Delta> deltas = PatchFscImport(prog, helper, dlRep, dlNew, checkState, startMgr, getByAppNo, refreshRef, retActualHandle, huShowAfterStart, huRefreshRef);
                         moduleDeltas["RheingoldProgramming.dll"].AddRange(deltas);
                         foreach (Delta d in deltas) methods.Add("RheingoldProgramming.dll::" + d.Method.FullName);

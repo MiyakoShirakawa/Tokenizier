@@ -480,19 +480,26 @@ internal static class UiSmoke
         timer.Tick += async delegate {
             timer.Stop();
             try {
+                TextBox box = Children(window).OfType<TextBox>().Single();
                 File.WriteAllText(Path.Combine(watchDir, "KdsId_0x12_response.json"), jsonText, new UTF8Encoding(false));
-                await System.Threading.Tasks.Task.Delay(600);
-                Assert(window.IsVisible && window.Outcome.Action != CaptureAction.Saved,
+                bool firstStaged = await WaitUntilAsync(delegate {
+                    return box.Text.Contains("KdsId_0x12_response.json") &&
+                        Children(window).OfType<TextBlock>().Any(t => t.Text == Strings.Get("StatusWatchStaged"));
+                }, 5000);
+                await System.Threading.Tasks.Task.Delay(150);
+                Assert(firstStaged && window.IsVisible && window.Outcome.Action != CaptureAction.Saved,
                     "AuthWindow stages single KdsOffline .json without auto-submitting");
                 Button saveButton = Children(window).OfType<Button>().Single(b => Convert.ToString(b.Content) == "提交");
-                TextBox box = Children(window).OfType<TextBox>().Single();
                 Assert(saveButton.IsEnabled && box.Text.Contains("KdsId_0x12_response.json") &&
                     Children(window).OfType<TextBlock>().Any(t => t.Text == Strings.Get("StatusWatchStaged")),
                     "AuthWindow keeps Submit enabled and shows StatusWatchStaged after single KdsOffline .json staging");
 
                 File.WriteAllText(Path.Combine(watchDir, "KdsId_0x40_response.json"), jsonText, new UTF8Encoding(false));
-                await System.Threading.Tasks.Task.Delay(600);
-                Assert(window.IsVisible && window.Outcome.Action != CaptureAction.Saved &&
+                bool secondStaged = await WaitUntilAsync(delegate {
+                    return box.Text.Contains("KdsId_0x40_response.json");
+                }, 5000);
+                await System.Threading.Tasks.Task.Delay(150);
+                Assert(secondStaged && window.IsVisible && window.Outcome.Action != CaptureAction.Saved &&
                     box.Text.Contains("KdsId_0x12_response.json") && box.Text.Contains("KdsId_0x40_response.json"),
                     "AuthWindow stages both KdsOffline .json ECUs cleanly without auto-closing");
                 Click(window, "提交");
@@ -510,5 +517,15 @@ internal static class UiSmoke
                 arch.GetEntry("KdsId_0x40_response.json") != null,
                 "AuthWindow manual Submit delivers both KdsOffline ECUs intact");
         }
+    }
+
+    private static async System.Threading.Tasks.Task<bool> WaitUntilAsync(Func<bool> condition, int timeoutMs)
+    {
+        DateTime deadline = DateTime.UtcNow.AddMilliseconds(timeoutMs);
+        while (DateTime.UtcNow < deadline) {
+            if (condition()) return true;
+            await System.Threading.Tasks.Task.Delay(50);
+        }
+        return condition();
     }
 }

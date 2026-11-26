@@ -450,6 +450,34 @@ internal static class MultiVersionPatchTests
         }
 
         {
+            string v10b = PrepareFixture("mv-v10b", true);
+            string bin = Path.Combine(v10b, "bin"), outDir = Path.Combine(v10b, "out"), rep = Path.Combine(v10b, "report.json");
+            RewriteModule(Path.Combine(bin, "RheingoldProgramming.dll"), mod => {
+                var huShow = mod.Types.Single(t => t.FullName == "BMW.Rheingold.Programming.Controller.ActivateHeadUnitManager")
+                    .Methods.Single(m => m.Name == "ShowPageAfterStart" && m.Parameters.Count == 0);
+                huShow.Parameters.Add(new ParameterDefinition(mod.TypeSystem.Boolean));
+            });
+            Check(RunNativePatchTool(bin, outDir, rep) != 0, "V10b ActivateHeadUnitManager.ShowPageAfterStart signature drift fails closed");
+            var r = new JavaScriptSerializer().Deserialize<VariantReport>(File.ReadAllText(rep));
+            Check(!r.ok && ModStatus(r, "FscImport") == "Unsupported" && (!Directory.Exists(outDir) || Directory.GetFiles(outDir, "Rheingold*.dll").Length == 0),
+                "V10b reports FscImport=Unsupported and writes zero files");
+        }
+
+        {
+            string v10c = PrepareFixture("mv-v10c", true);
+            string bin = Path.Combine(v10c, "bin"), outDir = Path.Combine(v10c, "out"), rep = Path.Combine(v10c, "report.json");
+            RewriteModule(Path.Combine(bin, "RheingoldProgramming.dll"), mod => {
+                var huRef = mod.Types.Single(t => t.FullName == "BMW.Rheingold.Programming.Controller.ActivateHeadUnitManager")
+                    .Methods.Single(m => m.Name == "RefreshRefurbishFscCache" && m.Parameters.Count == 2);
+                huRef.Parameters.Add(new ParameterDefinition(mod.TypeSystem.Boolean));
+            });
+            Check(RunNativePatchTool(bin, outDir, rep) != 0, "V10c ActivateHeadUnitManager.RefreshRefurbishFscCache signature drift fails closed");
+            var r = new JavaScriptSerializer().Deserialize<VariantReport>(File.ReadAllText(rep));
+            Check(!r.ok && ModStatus(r, "FscImport") == "Unsupported" && (!Directory.Exists(outDir) || Directory.GetFiles(outDir, "Rheingold*.dll").Length == 0),
+                "V10c reports FscImport=Unsupported and writes zero files");
+        }
+
+        {
             string v9c = PrepareFixture("mv-v9c", true);
             string bin = Path.Combine(v9c, "bin"), outDir = Path.Combine(v9c, "out"), rep = Path.Combine(v9c, "report.json");
             RewriteModule(Path.Combine(bin, "RheingoldProgramming.dll"), mod => {

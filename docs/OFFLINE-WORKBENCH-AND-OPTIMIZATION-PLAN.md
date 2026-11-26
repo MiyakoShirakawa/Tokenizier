@@ -173,7 +173,7 @@ ISTA 4.60 既定では `TherapyPlanModel::InitSwiActionsImmediate` / `InitAdditi
    - 4 つの最適化プリセット行（`EnetProgramming` / `OfflineQuickActions` / `DiagnosticEnhancements` / `OfflineHygiene`）をチェックボックス＋現在状態バッジ（`有効` / `未適用` / `一部適用`）＋簡潔な件数表示（例：`2 項目` / `15 項目` 等）付き `TableLayoutPanel`（全行明示 `RowStyles` 固定）で配置する。
    - 下部アクションバー：「選択を適用（Apply）」「元に戻す（Restore Backups）」を左右均等配置。プロセス実行中（`ISTAGUI.exe` 等）や書き込み権限エラー時は明確な短文ステータスを表示する。
 3. **タブ 3：ツール（`工具` / `Tools` / `ツール`）**
-   - **上段カード（認証設定）**：監視フォルダ有効チェックボックス・監視フォルダパス表示＆「参照」「開く」ボタン・自動エクスポートチェックボックス・タイムアウト秒数入力・設定保存ボタン・設定ファイルパス表示。
+   - **上段カード（認証設定）**：監視フォルダ有効チェックボックス・監視フォルダパス表示＆「参照」「開く」ボタン・自動エクスポートチェックボックス・タイムアウト秒数入力・設定保存ボタン。
    - **下段カード（応答パッケージ検証）**：期待 VIN17 入力（任意）＋「ファイル選択」／ドラッグ＆ドロップ受け皿（貼り付け欄兼結果表示エリア）＋構造化サマリー表示（種別バッジ・VIN・対象 ID 一覧・期限・合否ステータス色）。
 
 ウィンドウサイズは文字切れ・ボタン圧迫・見切れをゼロにするため **`600 x 560` 固定サイズ**（DPI スケーリングは既存の `AutoScaleMode.Dpi` 準拠、`MinimumSize = MaximumSize = ClientSize`）とし、全 `TableLayoutPanel` に明示的な絶対値 `RowStyles` を設定してボタン伸縮によるテキスト上下切れを防止する。
@@ -188,7 +188,7 @@ ISTA 4.60 既定では `TherapyPlanModel::InitSwiActionsImmediate` / `InitAdditi
 | `OptEnetTitle` | `ENET 网线编程解锁` | `Enable ENET Programming` | `ENET ケーブルプログラミング有効化` |
 | `OptQuickTitle` | `显示隐藏安全与 FSC 入口` | `Show Hidden Security & FSC Actions` | `非表示の安全・FSC メニュー表示` |
 | `OptDiagTitle` | `显示隐藏诊断与未知故障码` | `Show Hidden Diag & Unknown DTCs` | `隠し診断項目・未知故障コード表示` |
-| `OptHygieneTitle` | `纯离线降噪与停止后台上报` | `Offline Speedup & Mute Telemetry` | `オフライン軽量化・バックエンド抑止` |
+| `OptHygieneTitle` | `纯离线提速与关闭诊断上报` | `Offline Speedup & Mute Telemetry` | `オフライン軽量化・バックエンド抑止` |
 | `OptStateOn` | `✓ 已启用` | `✓ Active` | `✓ 有効` |
 | `OptStateOff` | `— 未启用` | `— Inactive` | `— 未適用` |
 | `OptStatePartial` | `! 部分启用` | `! Partial` | `! 一部適用` |

@@ -429,6 +429,22 @@ internal static class PackageInspectorTests
         InspectedPackageReport rSlip = PackageInspector.InspectFile(zipSlip, TestVin, FixedNow);
         Check(!rSlip.IsValid, "ZipSlip '..' path traversal entry is rejected");
 
+        string zipDirSlip = Path.Combine(tempRoot, "zipdirslip.zip");
+        CreateZip(zipDirSlip, new Dictionary<string, byte[]> {
+            { "../", new byte[0] }
+        });
+        InspectedPackageReport rDirSlip = PackageInspector.InspectFile(zipDirSlip, null, FixedNow);
+        Check(!rDirSlip.IsValid && rDirSlip.ErrorItems.Any(e => e.Code == "ErrPkgZipEntryPath" && e.Args != null && e.Args.Length == 1 && e.Args[0] == ".."),
+            "ZipSlip directory entry '../' reports non-empty ErrPkgZipEntryPath arg '..'");
+
+        string paddedVinJson = "{\"VIN17\":\" " + TestVin + " \",\"MessageFormatVersion\":2,\"Status\":{\"Overall\":0,\"Detailed\":[]},\"TokenPackage\":[{\"Feature\":\"0x001A\",\"DiagnosisAddress\":\"0x12\",\"TokenId\":\"1\",\"TokenRaw\":\"0xAA\",\"SigningCert\":\"0xBB\"}]}";
+        InspectedPackageReport rPadExpected = PackageInspector.InspectText(paddedVinJson, TestVin, "pad1.json", FixedNow);
+        Check(!rPadExpected.IsValid && rPadExpected.ErrorItems.Any(e => e.Code == "ErrPkgVinMismatch"),
+            "PackageInspector rejects whitespace-padded VIN17 when expectedVin matches trimmed VIN");
+        InspectedPackageReport rPadNoExpected = PackageInspector.InspectText(paddedVinJson, null, "pad2.json", FixedNow);
+        Check(!rPadNoExpected.IsValid && rPadNoExpected.ErrorItems.Any(e => e.Code == "ErrPkgVinMismatch"),
+            "PackageInspector rejects whitespace-padded VIN17 even when expectedVin is null");
+
         string zipBadChar = Path.Combine(tempRoot, "badchar.zip");
         CreateZip(zipBadChar, new Dictionary<string, byte[]> {
             { "bad_entry.json", Encoding.UTF8.GetBytes("{}") }

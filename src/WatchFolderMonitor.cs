@@ -545,72 +545,85 @@ namespace Bridge.IstaManualAuth
                         if (!hasPrimaryInBatch || fscBatch.Count == 0) return;
                         candidates = TryLoadBatchWithRetry(fscBatch.ToArray(), kind, true);
                     } else if (kind == "KdsOffline" && String.Equals(ext, ".json", StringComparison.OrdinalIgnoreCase)) {
-                        List<string> kdsBatch = new List<string>();
-                        bundledStamps = new List<string>();
-                        List<DateTime> kdsWriteTimes = new List<DateTime>();
-                        Dictionary<string, int> entryIndexByName = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
-                        bool currentRejected = false;
-                        string[] dirFiles = EnumerateFiles();
-                        Array.Sort(dirFiles, StringComparer.OrdinalIgnoreCase);
-                        for (int i = 0; i < dirFiles.Length && kdsBatch.Count < 64; i++) {
-                            string candidatePath = dirFiles[i];
-                            if (exportedFiles.Contains(candidatePath)) continue;
-                            if (!String.Equals(Path.GetExtension(candidatePath), ".json", StringComparison.OrdinalIgnoreCase)) continue;
-                            bool isCurrent = String.Equals(candidatePath, path, StringComparison.OrdinalIgnoreCase);
-                            FileInfo kdsInfo;
-                            if (!ReplyFileLoader.TryValidateReadableFile(candidatePath, out kdsInfo)) {
-                                if (isCurrent) {
-                                    try {
-                                        FileInfo curInfo = new FileInfo(candidatePath);
-                                        if (curInfo.Exists && (curInfo.Length > ReplyFileLoader.MaxPayloadBytes || (curInfo.Attributes & FileAttributes.ReparsePoint) != 0))
-                                            ignoredStamps.Add(stamp);
-                                    }
-                                    catch (Exception) { }
+                        FileInfo curFileInfo;
+                        if (!ReplyFileLoader.TryValidateReadableFile(path, out curFileInfo)) {
+                            try {
+                                FileInfo curRawInfo = new FileInfo(path);
+                                if (curRawInfo.Exists && (curRawInfo.Length > ReplyFileLoader.MaxPayloadBytes || (curRawInfo.Attributes & FileAttributes.ReparsePoint) != 0))
+                                    ignoredStamps.Add(stamp);
+                            }
+                            catch (Exception) { }
+                            return;
+                        }
+                        byte[] curRawBytes = TryReadBytesWithRetry(curFileInfo.FullName);
+                        if (curRawBytes == null) return;
+                        if (IsRequestSelfEchoBytes(curRawBytes, request)) {
+                            ignoredStamps.Add(stamp);
+                            return;
+                        }
+                        string curEntryName;
+                        int curKdsId;
+                        byte[] curValidated;
+                        if (!ReplyAdapter.TryValidateKdsJsonEntry(request, curRawBytes, Path.GetFileName(path), out curEntryName, out curKdsId, out curValidated)) {
+                            rejectedKdsStamps.Add(stamp);
+                            ignoredStamps.Add(stamp);
+                            bundledStamps = null;
+                            candidates = TryLoadBatchWithRetry(new[] { path }, kind, false);
+                        } else {
+                            List<string> kdsBatch = new List<string>();
+                            bundledStamps = new List<string>();
+                            List<DateTime> kdsWriteTimes = new List<DateTime>();
+                            Dictionary<int, int> entryIndexByKdsId = new Dictionary<int, int>();
+                            string[] dirFiles = EnumerateFiles();
+                            Array.Sort(dirFiles, StringComparer.OrdinalIgnoreCase);
+                            for (int i = 0; i < dirFiles.Length && kdsBatch.Count < 64; i++) {
+                                string candidatePath = dirFiles[i];
+                                if (exportedFiles.Contains(candidatePath)) continue;
+                                if (!String.Equals(Path.GetExtension(candidatePath), ".json", StringComparison.OrdinalIgnoreCase)) continue;
+                                bool isCurrent = String.Equals(candidatePath, path, StringComparison.OrdinalIgnoreCase);
+                                FileInfo kdsInfo;
+                                if (!ReplyFileLoader.TryValidateReadableFile(candidatePath, out kdsInfo)) continue;
+                                string cStamp = isCurrent ? stamp : BuildStamp(candidatePath);
+                                if (cStamp == null || initialStamps.Contains(cStamp) || rejectedKdsStamps.Contains(cStamp)) continue;
+                                byte[] rawBytes = isCurrent ? curRawBytes : TryReadBytesWithRetry(kdsInfo.FullName);
+                                if (rawBytes == null) continue;
+                                if (!isCurrent && IsRequestSelfEchoBytes(rawBytes, request)) {
+                                    ignoredStamps.Add(cStamp);
+                                    continue;
                                 }
-                                continue;
-                            }
-                            string cStamp = isCurrent ? stamp : BuildStamp(candidatePath);
-                            if (cStamp == null || initialStamps.Contains(cStamp) || rejectedKdsStamps.Contains(cStamp)) continue;
-                            byte[] rawBytes = TryReadBytesWithRetry(kdsInfo.FullName);
-                            if (rawBytes == null) continue;
-                            if (IsRequestSelfEchoBytes(rawBytes, request)) {
-                                ignoredStamps.Add(cStamp);
-                                continue;
-                            }
-                            string entryName;
-                            byte[] validatedBytes;
-                            if (!ReplyAdapter.TryValidateKdsJsonEntry(request, rawBytes, Path.GetFileName(candidatePath), out entryName, out validatedBytes)) {
-                                rejectedKdsStamps.Add(cStamp);
-                                ignoredStamps.Add(cStamp);
-                                if (isCurrent) currentRejected = true;
-                                continue;
-                            }
-                            int prevIdx;
-                            if (entryIndexByName.TryGetValue(entryName, out prevIdx)) {
-                                if (kdsInfo.LastWriteTimeUtc > kdsWriteTimes[prevIdx] ||
-                                    (kdsInfo.LastWriteTimeUtc == kdsWriteTimes[prevIdx] && isCurrent)) {
-                                    rejectedKdsStamps.Add(bundledStamps[prevIdx]);
-                                    ignoredStamps.Add(bundledStamps[prevIdx]);
-                                    kdsBatch[prevIdx] = candidatePath;
-                                    bundledStamps[prevIdx] = cStamp;
-                                    kdsWriteTimes[prevIdx] = kdsInfo.LastWriteTimeUtc;
-                                } else {
+                                string entryName;
+                                int entryKdsId;
+                                byte[] validatedBytes;
+                                if (!ReplyAdapter.TryValidateKdsJsonEntry(request, rawBytes, Path.GetFileName(candidatePath), out entryName, out entryKdsId, out validatedBytes)) {
                                     rejectedKdsStamps.Add(cStamp);
                                     ignoredStamps.Add(cStamp);
+                                    continue;
                                 }
-                                continue;
+                                int prevIdx;
+                                if (entryIndexByKdsId.TryGetValue(entryKdsId, out prevIdx)) {
+                                    if (kdsInfo.LastWriteTimeUtc > kdsWriteTimes[prevIdx] ||
+                                        (kdsInfo.LastWriteTimeUtc == kdsWriteTimes[prevIdx] && isCurrent)) {
+                                        rejectedKdsStamps.Add(bundledStamps[prevIdx]);
+                                        ignoredStamps.Add(bundledStamps[prevIdx]);
+                                        kdsBatch[prevIdx] = candidatePath;
+                                        bundledStamps[prevIdx] = cStamp;
+                                        kdsWriteTimes[prevIdx] = kdsInfo.LastWriteTimeUtc;
+                                    } else {
+                                        rejectedKdsStamps.Add(cStamp);
+                                        ignoredStamps.Add(cStamp);
+                                    }
+                                    continue;
+                                }
+                                entryIndexByKdsId[entryKdsId] = kdsBatch.Count;
+                                kdsBatch.Add(candidatePath);
+                                bundledStamps.Add(cStamp);
+                                kdsWriteTimes.Add(kdsInfo.LastWriteTimeUtc);
                             }
-                            entryIndexByName[entryName] = kdsBatch.Count;
-                            kdsBatch.Add(candidatePath);
-                            bundledStamps.Add(cStamp);
-                            kdsWriteTimes.Add(kdsInfo.LastWriteTimeUtc);
-                        }
-                        if (currentRejected) {
-                            candidates = TryLoadBatchWithRetry(new[] { path }, kind, false);
-                        } else if (kdsBatch.Count > 0) {
-                            candidates = TryLoadBatchWithRetry(kdsBatch.ToArray(), kind, false);
-                        } else {
-                            return;
+                            if (kdsBatch.Count > 0) {
+                                candidates = TryLoadBatchWithRetry(kdsBatch.ToArray(), kind, false);
+                            } else {
+                                return;
+                            }
                         }
                     } else {
                         candidates = TryLoadBatchWithRetry(new[] { path }, kind, false);

@@ -245,7 +245,7 @@ namespace Bridge.IstaManualAuth
     internal static class ReplyAdapter
     {
         private static readonly System.Text.RegularExpressions.Regex KdsFileNameRegex =
-            new System.Text.RegularExpressions.Regex(@"KdsId_0x\d+_", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+            new System.Text.RegularExpressions.Regex(@"KdsId_0x(?<KdsId>\d+)_", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
 
         internal static byte[] ParseKdsOfflineArchive(AuthRequest request, byte[] rawBytes, string sourceFileName)
         {
@@ -303,6 +303,7 @@ namespace Bridge.IstaManualAuth
                 if (arr.Count > 64)
                     throw new InvalidOperationException(Strings.Get("ErrZipTooLarge"));
                 Dictionary<string, byte[]> cleanEntries = new Dictionary<string, byte[]>(StringComparer.OrdinalIgnoreCase);
+                HashSet<int> seenKdsIds = new HashSet<int>();
                 long total = 0;
                 for (int i = 0; i < arr.Count; i++) {
                     JsonObject item = arr[i] as JsonObject;
@@ -319,8 +320,9 @@ namespace Bridge.IstaManualAuth
                         throw new InvalidOperationException(Strings.Get("ErrZipTooLarge"));
                     JsonObject parsed;
                     byte[] validated = ValidateKdsJsonEntryBytes(request, raw, out parsed);
-                    string entryName = ResolveKdsEntryName(rawName, parsed);
-                    if (cleanEntries.ContainsKey(entryName))
+                    int entryKdsId;
+                    string entryName = ResolveKdsEntryName(rawName, parsed, out entryKdsId);
+                    if (!seenKdsIds.Add(entryKdsId) || cleanEntries.ContainsKey(entryName))
                         throw new InvalidOperationException(Strings.Get("ErrReplyFormat"));
                     cleanEntries[entryName] = validated;
                 }
@@ -328,7 +330,8 @@ namespace Bridge.IstaManualAuth
             }
 
             ValidateKdsResponseObject(obj, request.Vin);
-            string leafName = ResolveKdsEntryName(sourceFileName, obj);
+            int unusedKdsId;
+            string leafName = ResolveKdsEntryName(sourceFileName, obj, out unusedKdsId);
             byte[] utf8 = new UTF8Encoding(false, true).GetBytes(text);
             if (utf8.Length > WatchFolderMonitorMaxPayloadBytes())
                 throw new InvalidOperationException(Strings.Get("ErrZipTooLarge"));
@@ -338,20 +341,22 @@ namespace Bridge.IstaManualAuth
         }
 
         internal static bool TryValidateKdsJsonEntry(AuthRequest request, byte[] rawBytes, string sourceFileName,
-            out string entryName, out byte[] validatedBytes)
+            out string entryName, out int kdsId, out byte[] validatedBytes)
         {
             entryName = null;
+            kdsId = -1;
             validatedBytes = null;
             try {
                 if (request == null || rawBytes == null || rawBytes.Length == 0 || rawBytes.Length > WatchFolderMonitorMaxPayloadBytes())
                     return false;
                 JsonObject parsed;
                 validatedBytes = ValidateKdsJsonEntryBytes(request, rawBytes, out parsed);
-                entryName = ResolveKdsEntryName(sourceFileName, parsed);
+                entryName = ResolveKdsEntryName(sourceFileName, parsed, out kdsId);
                 return true;
             }
             catch (Exception) {
                 entryName = null;
+                kdsId = -1;
                 validatedBytes = null;
                 return false;
             }
@@ -379,12 +384,17 @@ namespace Bridge.IstaManualAuth
             return safe;
         }
 
-        private static string ResolveKdsEntryName(string candidateFileName, JsonObject obj)
+        private static string ResolveKdsEntryName(string candidateFileName, JsonObject obj, out int kdsId)
         {
+            kdsId = -1;
             if (!String.IsNullOrWhiteSpace(candidateFileName)) {
                 string safe = ResolveKdsLeafJsonName(candidateFileName);
-                if (KdsFileNameRegex.IsMatch(safe))
+                System.Text.RegularExpressions.Match match = KdsFileNameRegex.Match(safe);
+                if (match.Success) {
+                    if (!Int32.TryParse(match.Groups["KdsId"].Value, NumberStyles.HexNumber, CultureInfo.InvariantCulture, out kdsId))
+                        throw new InvalidOperationException(Strings.Get("ErrReplyFormat"));
                     return safe;
+                }
             }
             if (obj != null) {
                 string[] idKeys = { "KdsId", "kdsId", "EcuId", "DiagnosisAddress", "DiagAddr" };
@@ -394,7 +404,7 @@ namespace Bridge.IstaManualAuth
                     long? num = node.AsInt64();
                     if (num.HasValue && num.Value >= 0 && num.Value <= 0xFFFF) {
                         string hex = num.Value.ToString("X2", CultureInfo.InvariantCulture);
-                        if (!IsAsciiDigits(hex))
+                        if (!IsAsciiDigits(hex) || !Int32.TryParse(hex, NumberStyles.HexNumber, CultureInfo.InvariantCulture, out kdsId))
                             throw new InvalidOperationException(Strings.Get("ErrReplyFormat"));
                         return "KdsId_0x" + hex + "_response.json";
                     }
@@ -402,7 +412,7 @@ namespace Bridge.IstaManualAuth
                     if (String.IsNullOrWhiteSpace(raw)) continue;
                     string s = raw.Trim();
                     if (s.StartsWith("0x", StringComparison.OrdinalIgnoreCase)) s = s.Substring(2);
-                    if (IsAsciiDigits(s))
+                    if (IsAsciiDigits(s) && Int32.TryParse(s, NumberStyles.HexNumber, CultureInfo.InvariantCulture, out kdsId))
                         return "KdsId_0x" + s + "_response.json";
                 }
             }
@@ -426,7 +436,8 @@ namespace Bridge.IstaManualAuth
                 throw new InvalidOperationException(Strings.Get("ErrZipTooLarge"));
             JsonObject parsed;
             byte[] validated = ValidateKdsJsonEntryBytes(request, rawBytes, out parsed);
-            string leafName = ResolveKdsEntryName(candidateFileName, parsed);
+            int unusedKdsId;
+            string leafName = ResolveKdsEntryName(candidateFileName, parsed, out unusedKdsId);
             Dictionary<string, byte[]> single = new Dictionary<string, byte[]>(StringComparer.OrdinalIgnoreCase);
             single[leafName] = validated;
             return PackFlatJsonZip(single);
@@ -487,6 +498,7 @@ namespace Bridge.IstaManualAuth
                 throw new InvalidOperationException(Strings.Get("ErrZipTooLarge"));
 
             Dictionary<string, byte[]> cleanEntries = new Dictionary<string, byte[]>(StringComparer.OrdinalIgnoreCase);
+            HashSet<int> seenKdsIds = new HashSet<int>();
             long maxTotal = WatchFolderMonitorMaxPayloadBytes();
             long totalUncompressed = 0;
 
@@ -509,8 +521,9 @@ namespace Bridge.IstaManualAuth
                             throw new InvalidOperationException(Strings.Get("ErrZipTooLarge"));
                         JsonObject parsed;
                         byte[] validated = ValidateKdsJsonEntryBytes(request, data, out parsed);
-                        string resolvedName = ResolveKdsEntryName(safeName, parsed);
-                        if (cleanEntries.ContainsKey(resolvedName))
+                        int resolvedKdsId;
+                        string resolvedName = ResolveKdsEntryName(safeName, parsed, out resolvedKdsId);
+                        if (!seenKdsIds.Add(resolvedKdsId) || cleanEntries.ContainsKey(resolvedName))
                             throw new InvalidOperationException(Strings.Get("ErrReplyFormat"));
                         cleanEntries[resolvedName] = validated;
                     }

@@ -671,7 +671,14 @@ namespace Bridge.IstaManualAuth
 
                         string pathError;
                         if (!TryValidateSafeZipEntryPath(normalizedPath, out pathError)) {
-                            AddError(report, "ErrPkgZipEntryPath", pathError + " (" + normalizedPath + ")", SafeGetFileName(normalizedPath));
+                            string badEntryDisplay = SafeGetFileName(normalizedPath);
+                            if (String.IsNullOrEmpty(badEntryDisplay)) {
+                                badEntryDisplay = SafeGetFileName(normalizedPath.TrimEnd('/', '\\'));
+                            }
+                            if (String.IsNullOrEmpty(badEntryDisplay)) {
+                                badEntryDisplay = "/";
+                            }
+                            AddError(report, "ErrPkgZipEntryPath", pathError + " (" + normalizedPath + ")", badEntryDisplay);
                             return;
                         }
 
@@ -1203,6 +1210,8 @@ namespace Bridge.IstaManualAuth
                         AddError(report, "ErrPkgVinMismatch", "VIN mismatch: expected " + cleanExpected + ", found " + report.Vin + ".", cleanExpected, report.Vin);
                     }
                 }
+            } else if (!String.IsNullOrEmpty(report.Vin) && report.Vin != report.Vin.Trim()) {
+                AddError(report, "ErrPkgVinMismatch", "VIN contains leading or trailing whitespace: '" + report.Vin + "'.", report.Vin.Trim(), report.Vin);
             }
 
             report.IsValid = report.Errors.Count == 0 && report.Kind != InspectedPackageKind.Unknown;
@@ -1490,8 +1499,8 @@ namespace Bridge.IstaManualAuth
         private static bool VinMatches(string a, string b)
         {
             if (String.IsNullOrEmpty(a) || String.IsNullOrEmpty(b)) return false;
-            string left = a.Trim().ToUpperInvariant();
-            string right = b.Trim().ToUpperInvariant();
+            string left = a.ToUpperInvariant();
+            string right = b.ToUpperInvariant();
             if (String.Equals(left, right, StringComparison.Ordinal)) return true;
             if (left.Length == 7 && right.Length == 17) return right.EndsWith(left, StringComparison.Ordinal);
             if (right.Length == 7 && left.Length == 17) return left.EndsWith(right, StringComparison.Ordinal);
@@ -1557,8 +1566,11 @@ namespace Bridge.IstaManualAuth
 
         private static string ExtractFirstVin(JsonObject root)
         {
-            string direct = GetFirstNonEmptyString(root, "VIN17", "vin17", "vin", "VIN", "vinShort");
-            if (!String.IsNullOrEmpty(direct)) return direct.ToUpperInvariant();
+            string[] keys = { "VIN17", "vin17", "vin", "VIN", "vinShort" };
+            for (int i = 0; i < keys.Length; i++) {
+                string val = GetStringIgnoreCase(root, keys[i]);
+                if (!String.IsNullOrWhiteSpace(val)) return val.ToUpperInvariant();
+            }
             return string.Empty;
         }
 
