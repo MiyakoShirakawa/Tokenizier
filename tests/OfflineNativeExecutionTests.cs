@@ -1001,6 +1001,56 @@ internal static class OfflineNativeExecutionTests
                 verify(Convert.ToInt32(GetProp(fscMgr, "State")) == 4 && !cancelWizardStarted,
                     "FscImport cancellation sets State=Invalid without launching empty native wizard");
             }
+
+            Type nativeFscType = progAsm.GetType("BMW.Rheingold.Programming.Common.Fsc", true);
+            MethodInfo nativeFscParse = nativeFscType.GetMethod("Parse", BindingFlags.Static | BindingFlags.Public, null, new[] { typeof(byte[]) }, null);
+            verify(nativeFscParse != null, "Located native BMW.Rheingold.Programming.Common.Fsc.Parse(byte[])");
+            Assembly helperAsm = typeof(Bridge.IstaManualAuth.EntryPoints).Assembly;
+            Type authReqType = helperAsm.GetType("Bridge.IstaManualAuth.AuthRequest", true);
+            Type replyAdapterType = helperAsm.GetType("Bridge.IstaManualAuth.ReplyAdapter", true);
+            MethodInfo authReqCreate = authReqType.GetMethod("Create", BindingFlags.Static | BindingFlags.NonPublic | BindingFlags.Public);
+            MethodInfo parseFscImport = replyAdapterType.GetMethod("ParseFscImport", BindingFlags.Static | BindingFlags.NonPublic | BindingFlags.Public);
+            string fscNativePayload = "{\"needed\":[{\"appNo\":\"009C\",\"upgradeIndex\":\"0001\",\"requireCert\":true}]}";
+            object fscNativeReq = authReqCreate.Invoke(null, new object[] {
+                "FscActivate", fscNativePayload, Encoding.UTF8.GetBytes(fscNativePayload), Vin, "FscRequest.json"
+            });
+            byte[] twoValFsc = BuildSignedFscBytesWithLayouts(0x009C, 0x0001, Vin, rsa,
+                new byte[] { 0x01, 0x04, 0x20, 0x26, 0x01, 0x01, 0x00, 0x02, 0x02, 0x11, 0x22, 0x00, 0x00 },
+                new byte[] { 0x00 });
+            byte[] extFsc = BuildSignedFscBytesWithLayouts(0x009C, 0x0001, Vin, rsa,
+                new byte[] { 0x00 },
+                new byte[] { 0x02, 0xAA, 0x03, 0xBB, 0xCC, 0x00 });
+            byte[][] validLayouts = new[] { fscBytes9C, twoValFsc, extFsc };
+            for (int li = 0; li < validLayouts.Length; li++) {
+                object nativeParsed = nativeFscParse.Invoke(null, new object[] { validLayouts[li] });
+                Array adapterParsed = (Array)parseFscImport.Invoke(null, new object[] {
+                    fscNativeReq,
+                    "<fscProvided><vinShort>" + Vin.Substring(Vin.Length - 7) + "</vinShort><fscItem><swID><applicationNo>009C</applicationNo><upgradeIndex>0001</upgradeIndex></swID><diagnoseAddr>63</diagnoseAddr><fsc>" +
+                    Convert.ToBase64String(validLayouts[li]) + "</fsc></fscItem><certificate>" + Convert.ToBase64String(certDer) + "</certificate></fscProvided>"
+                });
+                verify(nativeParsed != null && adapterParsed != null && adapterParsed.Length == 1,
+                    "Native Fsc.Parse and ReplyAdapter.ParseFscImport agree on valid layout #" + li);
+            }
+            byte[][] invalidLayouts = new[] {
+                BuildSignedFscBytesWithLayouts(0x009C, 0x0001, Vin, rsa, new byte[] { 0x01, 0x00, 0x00 }, new byte[] { 0x00 }),
+                BuildSignedFscBytesWithLayouts(0x009C, 0x0001, Vin, rsa, new byte[] { 0x01, 0x04, 0x20, 0x26, 0x01, 0x01, 0x00, 0x00 }, new byte[] { 0x02, 0xAA, 0xBB, 0x03, 0x11, 0x22, 0x33, 0x00 })
+            };
+            for (int li = 0; li < invalidLayouts.Length; li++) {
+                bool nativeThrew = false;
+                try { nativeFscParse.Invoke(null, new object[] { invalidLayouts[li] }); }
+                catch (TargetInvocationException) { nativeThrew = true; }
+                bool adapterThrew = false;
+                try {
+                    parseFscImport.Invoke(null, new object[] {
+                        fscNativeReq,
+                        "<fscProvided><vinShort>" + Vin.Substring(Vin.Length - 7) + "</vinShort><fscItem><swID><applicationNo>009C</applicationNo><upgradeIndex>0001</upgradeIndex></swID><diagnoseAddr>63</diagnoseAddr><fsc>" +
+                        Convert.ToBase64String(invalidLayouts[li]) + "</fsc></fscItem><certificate>" + Convert.ToBase64String(certDer) + "</certificate></fscProvided>"
+                    });
+                }
+                catch (TargetInvocationException) { adapterThrew = true; }
+                verify(nativeThrew && adapterThrew,
+                    "Native Fsc.Parse and ReplyAdapter.ParseFscImport both reject invalid layout #" + li);
+            }
         }
         finally { rsa.Dispose(); }
 
@@ -1661,6 +1711,13 @@ internal static class OfflineNativeExecutionTests
 
     private static byte[] BuildSignedFscBytes(int appNo, int upgIdx, string vin, System.Security.Cryptography.RSACryptoServiceProvider rsa)
     {
+        return BuildSignedFscBytesWithLayouts(appNo, upgIdx, vin, rsa,
+            new byte[] { 0x01, 0x04, 0x20, 0x26, 0x01, 0x01, 0x00, 0x00 },
+            new byte[] { 0x00 });
+    }
+
+    private static byte[] BuildSignedFscBytesWithLayouts(int appNo, int upgIdx, string vin, System.Security.Cryptography.RSACryptoServiceProvider rsa, byte[] validityBlock, byte[] extensionBlock)
+    {
         List<byte> body = new List<byte>();
         body.Add(0x01); body.Add(0x04);
         body.Add((byte)((appNo >> 8) & 0xFF)); body.Add((byte)(appNo & 0xFF));
@@ -1671,10 +1728,10 @@ internal static class OfflineNativeExecutionTests
         for (int i = 0; i < 4; i++) body.Add(0x01);
         byte[] vinBytes = Encoding.ASCII.GetBytes(vin);
         body.Add(2); body.AddRange(vinBytes);
-        body.Add(0x01); body.Add(0x00); body.Add(0x00);
+        body.AddRange(validityBlock);
         for (int i = 0; i < 8; i++) body.Add((byte)(0x50 + i));
         body.AddRange(Encoding.ASCII.GetBytes("202601011200Z "));
-        body.Add(0x00);
+        body.AddRange(extensionBlock);
         byte[] unsignedData = body.ToArray();
         byte[] sig = rsa.SignData(unsignedData, System.Security.Cryptography.CryptoConfig.MapNameToOID("MD5"));
         byte[] full = new byte[unsignedData.Length + sig.Length];

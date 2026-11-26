@@ -80,11 +80,42 @@ internal static class PackageInspectorTests
 
         string kdsNativeZip = Path.Combine(tempRoot, "kds-native.zip");
         CreateZip(kdsNativeZip, new Dictionary<string, byte[]> {
-            { "kds_ecu1.json", Encoding.UTF8.GetBytes("{\"VIN17\":\"" + TestVin + "\",\"DiagnosisAddress\":\"0x40\"}") }
+            { "kds_ecu1.json", Encoding.UTF8.GetBytes("{\"VIN17\":\"" + TestVin + "\",\"DiagnosisAddress\":\"0x40\",\"Token\":\"AQID\"}") }
         });
         InspectedPackageReport kdsNative = PackageInspector.InspectFile(kdsNativeZip, TestVin, FixedNow);
         Check(kdsNative.IsValid && kdsNative.Kind == InspectedPackageKind.KdsOffline && kdsNative.TargetIds.Contains("0x40"),
-            "KDS ZIP without TokenPackage wrapper passes with KDS filename and VIN17");
+            "KDS ZIP without TokenPackage wrapper passes with KDS filename, payload key, and VIN17");
+
+        string kdsStandaloneResp = "{\"VIN17\":\"" + TestVin + "\",\"MessageFormatVersion\":2,\"Token\":\"AQID\"}";
+        InspectedPackageReport rKdsStandalone = PackageInspector.InspectText(kdsStandaloneResp, TestVin, "KdsId_0x12_response.json", FixedNow);
+        Check(rKdsStandalone.IsValid && rKdsStandalone.Kind == InspectedPackageKind.KdsOffline,
+            "Standalone KdsId_*.json uses SourceName for KdsOffline detection");
+
+        string kdsBareEcuResp = "{\"VIN17\":\"" + TestVin + "\",\"DiagnosisAddress\":\"0x40\",\"Token\":\"AQID\"}";
+        InspectedPackageReport rKdsBareEcu = PackageInspector.InspectText(kdsBareEcuResp, TestVin, "kds_ecu1.json", FixedNow);
+        Check(rKdsBareEcu.IsValid && rKdsBareEcu.Kind == InspectedPackageKind.KdsOffline && rKdsBareEcu.TargetIds.Contains("0x40"),
+            "Standalone kds_ecu1.json passes with SourceName context");
+
+        string protJson = "{\"VIN17\":\"" + TestVin + "\",\"MessageFormatVersion\":2,\"Status\":{\"Overall\":0,\"Detailed\":[]},\"TokenPackage\":[{\"Feature\":\"0x001A\",\"DiagnosisAddress\":\"0x12\"}]}";
+        InspectedPackageReport rProt = PackageInspector.InspectText(protJson, TestVin, "protection_resp.json", FixedNow);
+        Check(rProt.IsValid && rProt.Kind == InspectedPackageKind.ProgrammingProtection,
+            "Standalone protection JSON uses SourceName for ProgrammingProtection classification");
+
+        string kdsReqZip = Path.Combine(tempRoot, "kds-req.zip");
+        CreateZip(kdsReqZip, new Dictionary<string, byte[]> {
+            { "kds_request.json", Encoding.UTF8.GetBytes("{\"VIN17\":\"" + TestVin + "\",\"flow\":\"KdsOffline\",\"TokenRequests\":[{\"Type\":\"vin\"}]}") }
+        });
+        InspectedPackageReport rKdsReqZip = PackageInspector.InspectFile(kdsReqZip, TestVin, FixedNow);
+        Check(!rKdsReqZip.IsValid && rKdsReqZip.ErrorItems.Any(e => e.Code == "ErrPkgIsRequest"),
+            "KDS request ZIP is rejected with ErrPkgIsRequest");
+
+        InspectedPackageReport rKdsReqTok = PackageInspector.InspectText("{\"VIN17\":\"" + TestVin + "\",\"KdsId\":\"0x12\",\"TokenRequests\":[]}", TestVin, "kds_req.json", FixedNow);
+        Check(!rKdsReqTok.IsValid && rKdsReqTok.ErrorItems.Any(e => e.Code == "ErrPkgIsRequest"),
+            "KDS JSON containing TokenRequests is rejected with ErrPkgIsRequest");
+
+        InspectedPackageReport rKdsNoPayload = PackageInspector.InspectText("{\"VIN17\":\"" + TestVin + "\",\"KdsId\":\"0x12\"}", TestVin, "kds_stub.json", FixedNow);
+        Check(!rKdsNoPayload.IsValid && rKdsNoPayload.ErrorItems.Any(e => e.Code == "ErrPkgJsonSchema"),
+            "Payload-less KdsId stub JSON without response fields is rejected with ErrPkgJsonSchema");
 
         string reqJson = "{\"VIN17\":\"" + TestVin + "\",\"TokenRequests\":[{\"Type\":\"vin\",\"Features\":[{\"Feature\":\"0x1\"}]}]}";
         InspectedPackageReport reqReport = PackageInspector.InspectText(reqJson, TestVin, "req.json", FixedNow);
@@ -131,8 +162,9 @@ internal static class PackageInspectorTests
 
         string soonSec4 = "{\"vin17\":\"" + TestVin + "\",\"certificate\":\"" + Convert.ToBase64String(validLeaf) + "\",\"certificateChain\":[\"" + Convert.ToBase64String(soonChain) + "\"]}";
         InspectedPackageReport rSoon = PackageInspector.InspectText(soonSec4, TestVin, "sec4.json", FixedNow);
-        Check(rSoon.IsValid && rSoon.CertValidity == CertValidityState.ExpiringSoon && rSoon.Warnings.Count > 0,
-            "Sec4Diag chain expiring within 7 days reports ExpiringSoon warning");
+        Check(rSoon.IsValid && rSoon.CertValidity == CertValidityState.ExpiringSoon &&
+              rSoon.WarningItems.Any(w => w.Code == "WarnPkgCertSoon" && w.Args != null && w.Args.Length == 3),
+            "Sec4Diag chain expiring within 7 days reports ExpiringSoon warning with 3 format args");
 
         string expiredSec4 = "{\"vin17\":\"" + TestVin + "\",\"certificate\":\"" + Convert.ToBase64String(expiredCert) + "\",\"certificateChain\":[]}";
         InspectedPackageReport rExpired = PackageInspector.InspectText(expiredSec4, TestVin, "sec4.json", FixedNow);
@@ -320,6 +352,38 @@ internal static class PackageInspectorTests
               multiReport.TargetIds.Contains("AppNo=009C/UI=0002") && multiReport.ItemCount == 2,
             "Multi-entry XML FSC with <fsc> payloads validates signatures and collects targets");
 
+        byte[] twoValFsc = BuildSignedFscBytesWithLayouts(0x001B, 0x0001, "8901234", rsa,
+            new byte[] { 0x01, 0x04, 0x20, 0x26, 0x01, 0x01, 0x00, 0x02, 0x02, 0x11, 0x22, 0x00, 0x00 },
+            new byte[] { 0x00 });
+        string twoValXml = "<fscContainer><vinShort>8901234</vinShort><applicationNo>001B</applicationNo><upgradeIndex>0001</upgradeIndex><fsc>" +
+                           Convert.ToBase64String(twoValFsc) + "</fsc><certificate>" + Convert.ToBase64String(fscCertBytes) + "</certificate></fscContainer>";
+        InspectedPackageReport rTwoVal = PackageInspector.InspectText(twoValXml, TestVin, "twoval.xml", FixedNow);
+        Check(rTwoVal.IsValid && rTwoVal.Kind == InspectedPackageKind.FscSwt,
+            "XML/Binary FSC parses two-entry BMW validity block cleanly");
+
+        byte[] emptyValExtFsc = BuildSignedFscBytesWithLayouts(0x001B, 0x0001, "8901234", rsa,
+            new byte[] { 0x00 },
+            new byte[] { 0x02, 0xAA, 0x03, 0xBB, 0xCC, 0x00 });
+        string extXml = "<fscContainer><vinShort>8901234</vinShort><applicationNo>001B</applicationNo><upgradeIndex>0001</upgradeIndex><fsc>" +
+                        Convert.ToBase64String(emptyValExtFsc) + "</fsc><certificate>" + Convert.ToBase64String(fscCertBytes) + "</certificate></fscContainer>";
+        InspectedPackageReport rExtFsc = PackageInspector.InspectText(extXml, TestVin, "ext.xml", FixedNow);
+        Check(rExtFsc.IsValid && rExtFsc.Kind == InspectedPackageKind.FscSwt,
+            "XML/Binary FSC parses empty validity plus self-inclusive extension block");
+
+        byte[] singleNullFsc = BuildSignedFscBytesWithLayouts(0x001B, 0x0001, "8901234", rsa,
+            new byte[] { 0x01, 0x00, 0x00 },
+            new byte[] { 0x00 });
+        InspectedPackageReport rSingleNull = PackageInspector.InspectBytes(singleNullFsc, "bad.fsc", TestVin, FixedNow);
+        Check(!rSingleNull.IsValid && rSingleNull.ErrorItems.Any(e => e.Code == "ErrPkgFscInvalid"),
+            "Binary FSC rejects non-BMW single-null validity block");
+
+        byte[] exclExtFsc = BuildSignedFscBytesWithLayouts(0x001B, 0x0001, "8901234", rsa,
+            new byte[] { 0x01, 0x04, 0x20, 0x26, 0x01, 0x01, 0x00, 0x00 },
+            new byte[] { 0x02, 0xAA, 0xBB, 0x03, 0x11, 0x22, 0x33, 0x00 });
+        InspectedPackageReport rExclExt = PackageInspector.InspectBytes(exclExtFsc, "badext.fsc", TestVin, FixedNow);
+        Check(!rExclExt.IsValid && rExclExt.ErrorItems.Any(e => e.Code == "ErrPkgFscInvalid"),
+            "Binary FSC rejects exclusive-length extension block mismatching native ISTA");
+
         byte[] crtBytes = CreateSelfSignedCert("260101000000Z", "300101000000Z", out rsa);
         InspectedPackageReport crtRep = PackageInspector.InspectBytes(crtBytes, "ca.crt", null, FixedNow);
         Check(crtRep.IsValid && crtRep.Kind == InspectedPackageKind.X509Certificate, "InspectBytes recognizes .crt certHint");
@@ -378,6 +442,35 @@ internal static class PackageInspectorTests
         CreateZip(zipMany, many);
         InspectedPackageReport rMany = PackageInspector.InspectFile(zipMany, null, FixedNow);
         Check(!rMany.IsValid, "ZIP exceeding 64 entries is rejected");
+
+        string zipTotalTooBig = Path.Combine(tempRoot, "totalbig.zip");
+        byte[] nineMb = new byte[9 * 1024 * 1024];
+        CreateZip(zipTotalTooBig, new Dictionary<string, byte[]> {
+            { "fp.xml", Encoding.UTF8.GetBytes("<fa />") },
+            { "CAFD_00000001_001_001_001.ncd", nineMb },
+            { "CAFD_00000002_001_001_001.ncd", nineMb }
+        });
+        InspectedPackageReport rTotalBig = PackageInspector.InspectFile(zipTotalTooBig, null, FixedNow);
+        Check(!rTotalBig.IsValid && rTotalBig.ErrorItems.Any(e => e.Code == "ErrPkgZipTotalTooLarge"),
+            "Multi-entry >16 MB uncompressed ZIP reports ErrPkgZipTotalTooLarge rather than ErrPkgZipInvalid");
+
+        string zipNcdPathConflict = Path.Combine(tempRoot, "ncd-path-vin-conflict.zip");
+        CreateZip(zipNcdPathConflict, new Dictionary<string, byte[]> {
+            { "ncd/" + TestVin + "/a.ncd", new byte[] { 1 } },
+            { "ncd/" + OtherVin + "/b.ncd", new byte[] { 2 } }
+        });
+        InspectedPackageReport rPathVinNcd = PackageInspector.InspectFile(zipNcdPathConflict, null, FixedNow);
+        Check(!rPathVinNcd.IsValid && rPathVinNcd.ErrorItems.Any(e => e.Code == "ErrPkgVinConflict" && e.Args != null && e.Args.Length == 2),
+            "NCD ZIP path VIN conflict passes 2 args in ErrPkgVinConflict");
+
+        string zipJsonPathConflict = Path.Combine(tempRoot, "json-path-vin-conflict.zip");
+        CreateZip(zipJsonPathConflict, new Dictionary<string, byte[]> {
+            { TestVin + "/kds_ecu1.json", Encoding.UTF8.GetBytes("{\"DiagnosisAddress\":\"0x12\",\"Token\":\"AQID\"}") },
+            { OtherVin + "/kds_ecu2.json", Encoding.UTF8.GetBytes("{\"DiagnosisAddress\":\"0x40\",\"Token\":\"AQID\"}") }
+        });
+        InspectedPackageReport rPathVinJson = PackageInspector.InspectFile(zipJsonPathConflict, null, FixedNow);
+        Check(!rPathVinJson.IsValid && rPathVinJson.ErrorItems.Any(e => e.Code == "ErrPkgVinConflict" && e.Args != null && e.Args.Length == 2),
+            "JSON ZIP path VIN conflict triggers ErrPkgVinConflict with 2 args");
     }
 
     private static void CreateZip(string path, Dictionary<string, byte[]> entries)
@@ -393,6 +486,13 @@ internal static class PackageInspectorTests
 
     private static byte[] BuildSignedFscBytes(int appNo, int upgIdx, string vin, RSACryptoServiceProvider rsa)
     {
+        return BuildSignedFscBytesWithLayouts(appNo, upgIdx, vin, rsa,
+            new byte[] { 0x01, 0x04, 0x20, 0x26, 0x01, 0x01, 0x00, 0x00 },
+            new byte[] { 0x00 });
+    }
+
+    private static byte[] BuildSignedFscBytesWithLayouts(int appNo, int upgIdx, string vin, RSACryptoServiceProvider rsa, byte[] validityBlock, byte[] extensionBlock)
+    {
         List<byte> body = new List<byte>();
         body.Add(0x01);
         body.Add(0x04);
@@ -407,10 +507,10 @@ internal static class PackageInspectorTests
         byte[] vinBytes = Encoding.ASCII.GetBytes(vin);
         body.Add((byte)(vinBytes.Length == 17 ? 2 : 1));
         body.AddRange(vinBytes);
-        body.Add(0x01); body.Add(0x00); body.Add(0x00);
+        body.AddRange(validityBlock);
         for (int i = 0; i < 8; i++) body.Add((byte)(0x50 + i));
         body.AddRange(Encoding.ASCII.GetBytes("202601011200Z "));
-        body.Add(0x00);
+        body.AddRange(extensionBlock);
         byte[] unsignedData = body.ToArray();
         byte[] sig = rsa.SignData(unsignedData, CryptoConfig.MapNameToOID("MD5"));
         byte[] full = new byte[unsignedData.Length + sig.Length];

@@ -177,7 +177,10 @@ namespace Bridge.IstaManualAuth
                     return FinalizeReport(report, expectedVin);
                 }
                 using (FileStream fs = new FileStream(fullPath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite)) {
-                    bytes = ReadBoundedStream(fs, MaxPayloadBytes);
+                    if (!TryReadBoundedStream(fs, MaxPayloadBytes, out bytes)) {
+                        AddError(report, "ErrPkgTooLarge", "File exceeds maximum allowed size (16 MB).");
+                        return FinalizeReport(report, expectedVin);
+                    }
                 }
             }
             catch (Exception ex) {
@@ -312,7 +315,7 @@ namespace Bridge.IstaManualAuth
                 return;
             }
 
-            InspectJsonObject(root, report, utcNow, string.Empty);
+            InspectJsonObject(root, report, utcNow, report.SourceName ?? string.Empty);
         }
 
         private static void InspectJsonObject(JsonObject root, InspectedPackageReport report, DateTime utcNow, string entryPrefix)
@@ -324,6 +327,12 @@ namespace Bridge.IstaManualAuth
                 } else if (!VinMatches(report.Vin, vin)) {
                     AddError(report, "ErrPkgVinConflict", "Conflicting VIN17 values across entries: " + report.Vin + " vs " + vin, report.Vin, vin);
                 }
+            }
+
+            if (HasAnyKeyIgnoreCase(root, "TokenRequests", "certReqProfile", "publicKey", "calculateNcd", "ncdRequest", "calcEcuData", "ecuValidationRequest", "needed")
+                || String.Equals(GetStringIgnoreCase(root, "flow"), "KdsOffline", StringComparison.OrdinalIgnoreCase)) {
+                AddError(report, "ErrPkgIsRequest", "This appears to be a request file rather than a response package.");
+                return;
             }
 
             if (HasAnyKeyIgnoreCase(root, "certificate", "certificateChain")) {
@@ -359,18 +368,13 @@ namespace Bridge.IstaManualAuth
                 return;
             }
 
-            if (LooksLikeKdsObject(root, entryPrefix) && !String.IsNullOrEmpty(vin)) {
+            if (LooksLikeKdsObject(root, entryPrefix) && !String.IsNullOrEmpty(vin) &&
+                HasAnyKeyIgnoreCase(root, "TokenPackage", "Token", "Tokens", "MessageFormatVersion", "Status", "SecureToken", "SignedToken", "TokenRaw", "KdsResponse", "SfaPackage", "Response", "Data")) {
                 if (report.Kind == InspectedPackageKind.Unknown) report.Kind = InspectedPackageKind.KdsOffline;
                 report.ItemCount++;
                 string ecuTarget = GetFirstNonEmptyString(root, "DiagnosisAddress", "DiagAddr", "EcuName", "KdsId");
                 if (!String.IsNullOrEmpty(ecuTarget)) report.TargetIds.Add(ecuTarget);
                 else if (!String.IsNullOrEmpty(entryPrefix)) report.TargetIds.Add(SafeGetFileName(entryPrefix));
-                return;
-            }
-
-            if (HasAnyKeyIgnoreCase(root, "TokenRequests", "certReqProfile", "publicKey", "calculateNcd", "ncdRequest", "calcEcuData", "ecuValidationRequest", "needed")
-                || String.Equals(GetStringIgnoreCase(root, "flow"), "KdsOffline", StringComparison.OrdinalIgnoreCase)) {
-                AddError(report, "ErrPkgIsRequest", "This appears to be a request file rather than a response package.");
                 return;
             }
 
@@ -676,8 +680,12 @@ namespace Bridge.IstaManualAuth
                             continue;
                         }
 
-                        if (entry.Length > MaxPayloadBytes) {
+                        if (entry.Length < 0 || entry.Length > MaxPayloadBytes) {
                             AddError(report, "ErrPkgZipEntryTooLarge", "ZIP entry exceeds 16 MB limit: " + normalizedPath, SafeGetFileName(normalizedPath));
+                            return;
+                        }
+                        if (totalBytes + entry.Length > MaxPayloadBytes) {
+                            AddError(report, "ErrPkgZipTotalTooLarge", "ZIP total uncompressed size exceeds 16 MB limit.");
                             return;
                         }
 
@@ -685,12 +693,15 @@ namespace Bridge.IstaManualAuth
                         using (Stream es = entry.Open()) {
                             long remaining = MaxPayloadBytes - totalBytes;
                             if (remaining < 0) remaining = 0;
-                            entryData = ReadBoundedStream(es, (int)Math.Min(MaxPayloadBytes, remaining));
+                            if (!TryReadBoundedStream(es, (int)Math.Min(MaxPayloadBytes, remaining), out entryData)) {
+                                if (totalBytes > 0) {
+                                    AddError(report, "ErrPkgZipTotalTooLarge", "ZIP total uncompressed size exceeds 16 MB limit.");
+                                } else {
+                                    AddError(report, "ErrPkgZipEntryTooLarge", "ZIP entry exceeds 16 MB limit: " + normalizedPath, SafeGetFileName(normalizedPath));
+                                }
+                                return;
+                            }
                             totalBytes += entryData.Length;
-                        }
-                        if (totalBytes > MaxPayloadBytes) {
-                            AddError(report, "ErrPkgZipTotalTooLarge", "ZIP total uncompressed size exceeds 16 MB limit.");
-                            return;
                         }
 
                         string fileName = SafeGetFileName(normalizedPath);
@@ -710,9 +721,11 @@ namespace Bridge.IstaManualAuth
                             hasFpXml = true;
                             ValidateXmlStructureOnly(entryData, normalizedPath, report);
                         } else if (ext == ".json") {
+                            ExtractZipPathVin(normalizedPath, report);
                             jsonEntries.Add(normalizedPath);
                             InspectJsonEntryInZip(entryData, normalizedPath, report, utcNow);
                         } else if (ext == ".xml") {
+                            ExtractZipPathVin(normalizedPath, report);
                             fscCount++;
                             if (report.Kind == InspectedPackageKind.Unknown) report.Kind = InspectedPackageKind.FscSwt;
                             string xmlText;
@@ -720,6 +733,7 @@ namespace Bridge.IstaManualAuth
                                 InspectXmlText(xmlText, report, utcNow);
                             }
                         } else if (ext == ".fsc") {
+                            ExtractZipPathVin(normalizedPath, report);
                             fscCount++;
                             if (report.Kind == InspectedPackageKind.Unknown) report.Kind = InspectedPackageKind.FscSwt;
                             int binAppNo, binUpgIdx;
@@ -767,7 +781,7 @@ namespace Bridge.IstaManualAuth
                 AddError(report, "ErrPkgZipInvalid", "Invalid ZIP archive: " + ex.Message);
             }
             catch (ArgumentException ex) {
-                AddError(report, "ErrPkgZipEntryPath", "Invalid ZIP entry path: " + ex.Message, string.Empty);
+                AddError(report, "ErrPkgZipInvalid", "Invalid ZIP entry path: " + ex.Message);
             }
             finally {
                 ms.Dispose();
@@ -1009,17 +1023,20 @@ namespace Bridge.IstaManualAuth
             pos += vinLen;
 
             while (pos < data.Length && data[pos] != 0) {
+                do {
+                    pos++;
+                    if (pos >= data.Length) {
+                        AddError(report, "ErrPkgFscInvalid", "Binary FSC truncated inside validity block.");
+                        return;
+                    }
+                    int condLen = data[pos++];
+                    if (condLen > 0) pos += condLen;
+                    if (pos >= data.Length) {
+                        AddError(report, "ErrPkgFscInvalid", "Binary FSC validity length out of bounds.");
+                        return;
+                    }
+                } while (data[pos] != 0);
                 pos++;
-                if (pos >= data.Length) {
-                    AddError(report, "ErrPkgFscInvalid", "Binary FSC truncated inside validity block.");
-                    return;
-                }
-                int condLen = data[pos++];
-                if (pos + condLen > data.Length) {
-                    AddError(report, "ErrPkgFscInvalid", "Binary FSC validity length out of bounds.");
-                    return;
-                }
-                pos += condLen;
             }
             if (pos >= data.Length) {
                 AddError(report, "ErrPkgFscInvalid", "Binary FSC missing validity terminator.");
@@ -1040,18 +1057,19 @@ namespace Bridge.IstaManualAuth
             pos += timeLen;
 
             while (pos < data.Length && data[pos] != 0) {
-                int extHeaderLen = data[pos++] & 127;
-                if (pos + extHeaderLen >= data.Length) {
+                int extHeaderLen = data[pos] & 127;
+                int afterHeader = pos + extHeaderLen;
+                if (afterHeader >= data.Length) {
                     AddError(report, "ErrPkgFscInvalid", "Binary FSC extension header out of bounds.");
                     return;
                 }
-                pos += extHeaderLen;
-                int extDataLen = data[pos++];
-                if (pos + extDataLen > data.Length) {
+                int extDataLen = data[afterHeader];
+                int nextPos = afterHeader + extDataLen;
+                if (nextPos <= pos || nextPos > data.Length) {
                     AddError(report, "ErrPkgFscInvalid", "Binary FSC extension data out of bounds.");
                     return;
                 }
-                pos += extDataLen;
+                pos = nextPos;
             }
             if (pos >= data.Length) {
                 AddError(report, "ErrPkgFscInvalid", "Binary FSC missing extension terminator.");
@@ -1144,7 +1162,7 @@ namespace Bridge.IstaManualAuth
                     } else if ((notAfter - utcNow).TotalDays <= ExpiryWarningDays) {
                         state = CertValidityState.ExpiringSoon;
                         AddWarning(report, "WarnPkgCertSoon", String.Format(CultureInfo.InvariantCulture, "Certificate '{0}' expires within {1} days ({2:yyyy-MM-dd}).", role, ExpiryWarningDays, notAfter),
-                            role, notAfter.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture));
+                            role, ExpiryWarningDays.ToString(CultureInfo.InvariantCulture), notAfter.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture));
                     } else {
                         state = CertValidityState.Valid;
                     }
@@ -1299,18 +1317,20 @@ namespace Bridge.IstaManualAuth
             return data;
         }
 
-        private static byte[] ReadBoundedStream(Stream stream, int maxBytes)
+        private static bool TryReadBoundedStream(Stream stream, int maxBytes, out byte[] data)
         {
+            data = null;
             using (MemoryStream ms = new MemoryStream()) {
                 byte[] buffer = new byte[8192];
                 int read;
                 while ((read = stream.Read(buffer, 0, buffer.Length)) > 0) {
                     if (ms.Length + read > maxBytes) {
-                        throw new InvalidDataException("Payload exceeds 16 MB limit.");
+                        return false;
                     }
                     ms.Write(buffer, 0, read);
                 }
-                return ms.ToArray();
+                data = ms.ToArray();
+                return true;
             }
         }
 
@@ -1371,7 +1391,9 @@ namespace Bridge.IstaManualAuth
                 if (String.IsNullOrEmpty(report.Vin)) {
                     report.Vin = upper;
                 } else if (!VinMatches(report.Vin, upper)) {
-                    AddError(report, "ErrPkgVinConflict", "Conflicting VIN17 in archive path: " + report.Vin + " vs " + upper);
+                    AddError(report, "ErrPkgVinConflict", "Conflicting VIN17 in archive path: " + report.Vin + " vs " + upper, report.Vin, upper);
+                } else if (upper.Length > report.Vin.Length) {
+                    report.Vin = upper;
                 }
             }
         }

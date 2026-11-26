@@ -486,8 +486,9 @@ internal static class UiSmoke
                     "AuthWindow stages single KdsOffline .json without auto-submitting");
                 Button saveButton = Children(window).OfType<Button>().Single(b => Convert.ToString(b.Content) == "提交");
                 TextBox box = Children(window).OfType<TextBox>().Single();
-                Assert(saveButton.IsEnabled && box.Text.Contains("KdsId_0x12_response.json"),
-                    "AuthWindow keeps Submit enabled after single KdsOffline .json staging");
+                Assert(saveButton.IsEnabled && box.Text.Contains("KdsId_0x12_response.json") &&
+                    Children(window).OfType<TextBlock>().Any(t => t.Text == Strings.Get("StatusWatchStaged")),
+                    "AuthWindow keeps Submit enabled and shows StatusWatchStaged after single KdsOffline .json staging");
 
                 File.WriteAllText(Path.Combine(watchDir, "KdsId_0x40_response.json"), jsonText, new UTF8Encoding(false));
                 await System.Threading.Tasks.Task.Delay(600);

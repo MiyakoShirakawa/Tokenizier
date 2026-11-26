@@ -155,6 +155,34 @@ internal static class CoreTests
             }
             Check(kdsHits == 0, "WatchFolderMonitor ignores KdsRequest.json self-echo for KdsOffline");
 
+            string kdsIsolateDir = Path.Combine(root, "kds-isolate");
+            Directory.CreateDirectory(kdsIsolateDir);
+            System.Collections.Generic.List<string[]> isolatedBatches = new System.Collections.Generic.List<string[]>();
+            using (WatchFolderMonitor monIso = new WatchFolderMonitor(kdsIsolateDir, kdsReq, false, delegate(string[] c) { isolatedBatches.Add(c); })) {
+                File.WriteAllText(Path.Combine(kdsIsolateDir, "00_wrong_vin.json"), "{\"VIN17\":\"WRONGVIN000000000\",\"MessageFormatVersion\":2,\"Token\":\"bad\"}", new UTF8Encoding(false));
+                monIso.ScanNow();
+                System.Threading.Thread.Sleep(150);
+                int afterWrongCount = isolatedBatches.Count;
+                File.WriteAllText(Path.Combine(kdsIsolateDir, "KdsId_0x12_response.json"), "{\"VIN17\":\"TEST0000000000000\",\"MessageFormatVersion\":2,\"Token\":\"ok1\"}", new UTF8Encoding(false));
+                monIso.ScanNow();
+                System.Threading.Thread.Sleep(150);
+                File.WriteAllText(Path.Combine(kdsIsolateDir, "01_middle_bad.json"), "{\"VIN17\":\"TEST0000000000000\",\"flow\":\"KdsOffline\"}", new UTF8Encoding(false));
+                monIso.ScanNow();
+                System.Threading.Thread.Sleep(150);
+                int afterMiddleBadCount = isolatedBatches.Count;
+                File.WriteAllText(Path.Combine(kdsIsolateDir, "KdsId_0x40_response.json"), "{\"VIN17\":\"TEST0000000000000\",\"MessageFormatVersion\":2,\"Token\":\"ok2\"}", new UTF8Encoding(false));
+                monIso.ScanNow();
+                System.Threading.Thread.Sleep(150);
+                Check(afterWrongCount == 1 && afterMiddleBadCount == 3 && isolatedBatches.Count == 4 &&
+                      isolatedBatches[2][0].Contains("01_middle_bad.json") &&
+                      !isolatedBatches[2][0].Contains("KdsId_0x12_response.json") &&
+                      !isolatedBatches[3][0].Contains("00_wrong_vin.json") &&
+                      !isolatedBatches[3][0].Contains("01_middle_bad.json") &&
+                      isolatedBatches[3][0].Contains("KdsId_0x12_response.json") &&
+                      isolatedBatches[3][0].Contains("KdsId_0x40_response.json"),
+                    "WatchFolderMonitor quarantines rejected KdsOffline JSON before and between valid ECU drops without poisoning future bundles");
+            }
+
             Console.WriteLine("Passed " + count + " core checks. Synthetic sessions: " + root);
             return 0;
         } catch(Exception error) { Console.Error.WriteLine(error); return 1; }

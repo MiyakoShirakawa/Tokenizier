@@ -36,7 +36,7 @@ namespace Bridge.IstaManualAuth
                 throw new InvalidOperationException(Strings.Get("StatusImportFailed"));
 
             if (kind == "FscActivate")
-                return LoadFscCandidates(filePaths);
+                return LoadFscCandidates(filePaths, false);
 
             if (kind == "KdsOffline" && filePaths.Length > 1) {
                 List<KeyValuePair<string, byte[]>> packed = new List<KeyValuePair<string, byte[]>>();
@@ -87,15 +87,32 @@ namespace Bridge.IstaManualAuth
             return LoadCandidateTexts(singlePath);
         }
 
-        private static string[] LoadFscCandidates(string[] filePaths)
+        internal static string[] LoadCandidatesForWatch(string[] filePaths, string kind)
+        {
+            if (kind == "FscActivate") {
+                if (filePaths == null || filePaths.Length == 0)
+                    throw new InvalidOperationException(Strings.Get("StatusImportFailed"));
+                return LoadFscCandidates(filePaths, true);
+            }
+            return LoadCandidatesForKind(filePaths, kind);
+        }
+
+        private static string[] LoadFscCandidates(string[] filePaths, bool skipInvalidEntries)
         {
             List<KeyValuePair<string, byte[]>> packed = new List<KeyValuePair<string, byte[]>>();
             HashSet<string> addedPaths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             bool hasStandaloneFsc = false;
             bool hasCertInList = false;
+            string firstFscDir = null;
 
             if (filePaths.Length == 1) {
-                FileInfo single = ValidateReadableFile(filePaths[0]);
+                FileInfo single;
+                if (skipInvalidEntries) {
+                    if (!TryValidateReadableFile(filePaths[0], out single))
+                        throw new InvalidOperationException(Strings.Get("StatusImportFailed"));
+                } else {
+                    single = ValidateReadableFile(filePaths[0]);
+                }
                 string ext = Path.GetExtension(single.FullName);
                 if (String.Equals(ext, ".xml", StringComparison.OrdinalIgnoreCase))
                     return new[] { DecodeUtf8Strict(File.ReadAllBytes(single.FullName)) };
@@ -106,20 +123,25 @@ namespace Bridge.IstaManualAuth
                 string candidatePath = filePaths[i];
                 string rawExt = Path.GetExtension(candidatePath ?? string.Empty);
                 FileInfo info;
-                if (IsCertExt(rawExt)) {
+                if (skipInvalidEntries || IsCertExt(rawExt)) {
                     if (!TryValidateReadableFile(candidatePath, out info)) continue;
                 } else {
                     info = ValidateReadableFile(candidatePath);
                 }
                 if (!addedPaths.Add(info.FullName)) continue;
                 string ext = Path.GetExtension(info.FullName);
-                if (!IsFscBatchExtension(ext))
+                if (!IsFscBatchExtension(ext)) {
+                    if (skipInvalidEntries) continue;
                     throw new InvalidOperationException(Strings.Get("StatusImportFailed"));
-                if (String.Equals(ext, ".fsc", StringComparison.OrdinalIgnoreCase)) hasStandaloneFsc = true;
+                }
+                if (String.Equals(ext, ".fsc", StringComparison.OrdinalIgnoreCase)) {
+                    hasStandaloneFsc = true;
+                    if (firstFscDir == null) firstFscDir = Path.GetDirectoryName(info.FullName);
+                }
                 byte[] bytes;
                 try { bytes = File.ReadAllBytes(info.FullName); }
-                catch (IOException) { if (IsCertExt(ext)) continue; throw; }
-                catch (UnauthorizedAccessException) { if (IsCertExt(ext)) continue; throw; }
+                catch (IOException) { if (skipInvalidEntries || IsCertExt(ext)) continue; throw; }
+                catch (UnauthorizedAccessException) { if (skipInvalidEntries || IsCertExt(ext)) continue; throw; }
                 if (IsCertExt(ext)) hasCertInList = true;
                 total += bytes.Length;
                 if (total > MaxPayloadBytes * 2L)
@@ -127,9 +149,9 @@ namespace Bridge.IstaManualAuth
                 packed.Add(new KeyValuePair<string, byte[]>(info.Name, bytes));
             }
 
-            if (hasStandaloneFsc && !hasCertInList) {
-                string dir = Path.GetDirectoryName(ValidateReadableFile(filePaths[0]).FullName);
-                if (!String.IsNullOrEmpty(dir) && Directory.Exists(dir)) {
+            if (hasStandaloneFsc && !hasCertInList && !String.IsNullOrEmpty(firstFscDir)) {
+                string dir = firstFscDir;
+                if (Directory.Exists(dir)) {
                     string[] dirFiles = Directory.GetFiles(dir);
                     Array.Sort(dirFiles, StringComparer.OrdinalIgnoreCase);
                     int certAdded = 0;
@@ -157,7 +179,7 @@ namespace Bridge.IstaManualAuth
             return new[] { BuildFileListBundle("fsc", packed) };
         }
 
-        private static bool TryValidateReadableFile(string filePath, out FileInfo info)
+        internal static bool TryValidateReadableFile(string filePath, out FileInfo info)
         {
             info = null;
             if (String.IsNullOrWhiteSpace(filePath)) return false;
@@ -311,6 +333,7 @@ namespace Bridge.IstaManualAuth
         private readonly Action<string[]> onCandidates;
         private readonly HashSet<string> initialStamps = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         private readonly HashSet<string> ignoredStamps = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        private readonly HashSet<string> rejectedKdsStamps = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         private readonly HashSet<string> exportedFiles = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         private readonly object gate = new object();
         private FileSystemWatcher watcher;
@@ -474,7 +497,9 @@ namespace Bridge.IstaManualAuth
                             foreach (string other in EnumerateFiles()) {
                                 string oExt = Path.GetExtension(other);
                                 string oStamp = BuildStamp(other);
-                                if (!exportedFiles.Contains(other) && IsFscPrimaryExtension(oExt) && oStamp != null && !initialStamps.Contains(oStamp)) {
+                                FileInfo oInfo;
+                                if (!exportedFiles.Contains(other) && IsFscPrimaryExtension(oExt) && oStamp != null && !initialStamps.Contains(oStamp) &&
+                                    ReplyFileLoader.TryValidateReadableFile(other, out oInfo)) {
                                     anyPrimary = true;
                                     break;
                                 }
@@ -483,6 +508,7 @@ namespace Bridge.IstaManualAuth
                         }
 
                         List<string> fscBatch = new List<string>();
+                        bool hasPrimaryInBatch = false;
                         string[] dirFiles = EnumerateFiles();
                         Array.Sort(dirFiles, StringComparer.OrdinalIgnoreCase);
                         for (int i = 0; i < dirFiles.Length && fscBatch.Count < ReplyFileLoader.MaxZipEntries; i++) {
@@ -490,42 +516,85 @@ namespace Bridge.IstaManualAuth
                             if (exportedFiles.Contains(candidatePath)) continue;
                             string ce = Path.GetExtension(candidatePath);
                             if (IsFscCertExtension(ce)) {
-                                FileInfo certInfo = new FileInfo(candidatePath);
-                                if (certInfo.Exists && certInfo.Length > 0 && certInfo.Length <= ReplyFileLoader.MaxPayloadBytes && (certInfo.Attributes & FileAttributes.ReparsePoint) == 0)
+                                FileInfo certInfo;
+                                if (ReplyFileLoader.TryValidateReadableFile(candidatePath, out certInfo))
                                     fscBatch.Add(candidatePath);
                                 continue;
                             }
                             if (IsFscPrimaryExtension(ce)) {
                                 bool isCurrent = String.Equals(candidatePath, path, StringComparison.OrdinalIgnoreCase);
+                                FileInfo primaryInfo;
+                                if (!ReplyFileLoader.TryValidateReadableFile(candidatePath, out primaryInfo)) {
+                                    if (isCurrent) {
+                                        try {
+                                            FileInfo curInfo = new FileInfo(candidatePath);
+                                            if (curInfo.Exists && (curInfo.Length > ReplyFileLoader.MaxPayloadBytes || (curInfo.Attributes & FileAttributes.ReparsePoint) != 0))
+                                                ignoredStamps.Add(stamp);
+                                        }
+                                        catch (Exception) { }
+                                    }
+                                    continue;
+                                }
                                 string cStamp = isCurrent ? stamp : BuildStamp(candidatePath);
-                                if (isCurrent || (cStamp != null && !ignoredStamps.Contains(cStamp)))
+                                if (isCurrent || (cStamp != null && !ignoredStamps.Contains(cStamp))) {
                                     fscBatch.Add(candidatePath);
+                                    hasPrimaryInBatch = true;
+                                }
                             }
                         }
-                        if (fscBatch.Count == 0) return;
-                        candidates = TryLoadBatchWithRetry(fscBatch.ToArray(), kind);
+                        if (!hasPrimaryInBatch || fscBatch.Count == 0) return;
+                        candidates = TryLoadBatchWithRetry(fscBatch.ToArray(), kind, true);
                     } else if (kind == "KdsOffline" && String.Equals(ext, ".json", StringComparison.OrdinalIgnoreCase)) {
                         List<string> kdsBatch = new List<string>();
                         bundledStamps = new List<string>();
+                        bool currentRejected = false;
                         string[] dirFiles = EnumerateFiles();
                         Array.Sort(dirFiles, StringComparer.OrdinalIgnoreCase);
                         for (int i = 0; i < dirFiles.Length && kdsBatch.Count < 64; i++) {
                             string candidatePath = dirFiles[i];
                             if (exportedFiles.Contains(candidatePath)) continue;
                             if (!String.Equals(Path.GetExtension(candidatePath), ".json", StringComparison.OrdinalIgnoreCase)) continue;
-                            string cStamp = BuildStamp(candidatePath);
-                            if (cStamp == null || initialStamps.Contains(cStamp)) continue;
-                            if (IsRequestSelfEcho(candidatePath, request)) {
+                            bool isCurrent = String.Equals(candidatePath, path, StringComparison.OrdinalIgnoreCase);
+                            FileInfo kdsInfo;
+                            if (!ReplyFileLoader.TryValidateReadableFile(candidatePath, out kdsInfo)) {
+                                if (isCurrent) {
+                                    try {
+                                        FileInfo curInfo = new FileInfo(candidatePath);
+                                        if (curInfo.Exists && (curInfo.Length > ReplyFileLoader.MaxPayloadBytes || (curInfo.Attributes & FileAttributes.ReparsePoint) != 0))
+                                            ignoredStamps.Add(stamp);
+                                    }
+                                    catch (Exception) { }
+                                }
+                                continue;
+                            }
+                            string cStamp = isCurrent ? stamp : BuildStamp(candidatePath);
+                            if (cStamp == null || initialStamps.Contains(cStamp) || rejectedKdsStamps.Contains(cStamp)) continue;
+                            byte[] rawBytes = TryReadBytesWithRetry(kdsInfo.FullName);
+                            if (rawBytes == null) continue;
+                            if (IsRequestSelfEchoBytes(rawBytes, request)) {
                                 ignoredStamps.Add(cStamp);
+                                continue;
+                            }
+                            string entryName;
+                            byte[] validatedBytes;
+                            if (!ReplyAdapter.TryValidateKdsJsonEntry(request, rawBytes, Path.GetFileName(candidatePath), out entryName, out validatedBytes)) {
+                                rejectedKdsStamps.Add(cStamp);
+                                ignoredStamps.Add(cStamp);
+                                if (isCurrent) currentRejected = true;
                                 continue;
                             }
                             kdsBatch.Add(candidatePath);
                             bundledStamps.Add(cStamp);
                         }
-                        if (kdsBatch.Count == 0) return;
-                        candidates = TryLoadBatchWithRetry(kdsBatch.ToArray(), kind);
+                        if (currentRejected) {
+                            candidates = TryLoadBatchWithRetry(new[] { path }, kind, false);
+                        } else if (kdsBatch.Count > 0) {
+                            candidates = TryLoadBatchWithRetry(kdsBatch.ToArray(), kind, false);
+                        } else {
+                            return;
+                        }
                     } else {
-                        candidates = TryLoadBatchWithRetry(new[] { path }, kind);
+                        candidates = TryLoadBatchWithRetry(new[] { path }, kind, false);
                     }
 
                     if (candidates == null || candidates.Length == 0) return;
@@ -553,16 +622,23 @@ namespace Bridge.IstaManualAuth
 
         private static bool IsRequestSelfEcho(string path, AuthRequest req)
         {
-            try {
-                FileInfo info = new FileInfo(path);
-                if (!info.Exists || info.Length == 0 || info.Length > ReplyFileLoader.MaxPayloadBytes || (info.Attributes & FileAttributes.ReparsePoint) != 0)
-                    return false;
-                byte[] raw = File.ReadAllBytes(info.FullName);
-                return IsRequestSelfEchoBytes(raw, req);
+            FileInfo info;
+            if (!ReplyFileLoader.TryValidateReadableFile(path, out info)) return false;
+            byte[] raw = TryReadBytesWithRetry(info.FullName);
+            return raw != null && IsRequestSelfEchoBytes(raw, req);
+        }
+
+        private static byte[] TryReadBytesWithRetry(string fullPath)
+        {
+            for (int attempt = 0; attempt < 5; attempt++) {
+                try {
+                    return File.ReadAllBytes(fullPath);
+                }
+                catch (IOException) { Thread.Sleep(80); }
+                catch (UnauthorizedAccessException) { Thread.Sleep(80); }
+                catch (Exception) { return null; }
             }
-            catch (Exception) {
-                return false;
-            }
+            return null;
         }
 
         internal static bool IsRequestSelfEchoBytes(byte[] raw, AuthRequest req)
@@ -581,11 +657,13 @@ namespace Bridge.IstaManualAuth
             }
         }
 
-        private static string[] TryLoadBatchWithRetry(string[] paths, string kind)
+        private static string[] TryLoadBatchWithRetry(string[] paths, string kind, bool fromWatch)
         {
             for (int attempt = 0; attempt < 5; attempt++) {
                 try {
-                    return ReplyFileLoader.LoadCandidatesForKind(paths, kind);
+                    return fromWatch
+                        ? ReplyFileLoader.LoadCandidatesForWatch(paths, kind)
+                        : ReplyFileLoader.LoadCandidatesForKind(paths, kind);
                 }
                 catch (InvalidDataException) { return null; }
                 catch (IOException) { Thread.Sleep(80); }

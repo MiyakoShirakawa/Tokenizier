@@ -359,6 +359,49 @@ internal static class InstallerTests
         }
     }
 
+    private static byte[] BuildExpiringSoonCertDer(DateTime notBeforeUtc, DateTime notAfterUtc)
+    {
+        using(System.Security.Cryptography.RSACryptoServiceProvider rsa = new System.Security.Cryptography.RSACryptoServiceProvider(1024)) {
+            System.Security.Cryptography.RSAParameters p = rsa.ExportParameters(false);
+            byte[] mod = TrimCertInt(p.Modulus);
+            byte[] exp = TrimCertInt(p.Exponent);
+            byte[] spki = DerSeq(DerSeq(DerTag(0x06, new byte[] { 0x2A, 0x86, 0x48, 0x86, 0xF7, 0x0D, 0x01, 0x01, 0x01 }), new byte[] { 0x05, 0x00 }),
+                DerTag(0x03, ConcatBytes(new byte[] { 0x00 }, DerSeq(DerTag(0x02, mod), DerTag(0x02, exp)))));
+            byte[] alg = DerSeq(DerTag(0x06, new byte[] { 0x2A, 0x86, 0x48, 0x86, 0xF7, 0x0D, 0x01, 0x01, 0x04 }), new byte[] { 0x05, 0x00 });
+            byte[] name = DerSeq(DerTag(0x31, DerSeq(DerTag(0x06, new byte[] { 0x55, 0x04, 0x03 }), DerTag(0x0C, Encoding.UTF8.GetBytes("TestCert")))));
+            byte[] val = DerSeq(
+                DerTag(0x17, Encoding.ASCII.GetBytes(notBeforeUtc.ToString("yyMMddHHmmss", System.Globalization.CultureInfo.InvariantCulture) + "Z")),
+                DerTag(0x17, Encoding.ASCII.GetBytes(notAfterUtc.ToString("yyMMddHHmmss", System.Globalization.CultureInfo.InvariantCulture) + "Z")));
+            byte[] tbs = DerSeq(DerTag(0x02, new byte[] { 0x01 }), alg, name, val, name, spki);
+            byte[] sig = rsa.SignData(tbs, System.Security.Cryptography.CryptoConfig.MapNameToOID("MD5"));
+            return DerSeq(tbs, alg, DerTag(0x03, ConcatBytes(new byte[] { 0x00 }, sig)));
+        }
+    }
+    private static byte[] TrimCertInt(byte[] raw)
+    {
+        int start = 0; while (start < raw.Length - 1 && raw[start] == 0) start++;
+        bool needZero = (raw[start] & 0x80) != 0;
+        byte[] outB = new byte[(raw.Length - start) + (needZero ? 1 : 0)];
+        Buffer.BlockCopy(raw, start, outB, needZero ? 1 : 0, raw.Length - start);
+        return outB;
+    }
+    private static byte[] DerSeq(params byte[][] items) { return DerTag(0x30, ConcatBytes(items)); }
+    private static byte[] DerTag(byte tag, byte[] content)
+    {
+        List<byte> len = new List<byte>(); int n = content.Length;
+        if (n < 128) len.Add((byte)n);
+        else { List<byte> t = new List<byte>(); while (n > 0) { t.Insert(0, (byte)(n & 0xFF)); n >>= 8; } len.Add((byte)(0x80 | t.Count)); len.AddRange(t); }
+        byte[] r = new byte[1 + len.Count + content.Length]; r[0] = tag; len.CopyTo(r, 1);
+        Buffer.BlockCopy(content, 0, r, 1 + len.Count, content.Length); return r;
+    }
+    private static byte[] ConcatBytes(params byte[][] parts)
+    {
+        int total = 0; foreach (byte[] pt in parts) total += pt.Length;
+        byte[] res = new byte[total]; int off = 0;
+        foreach (byte[] pt in parts) { Buffer.BlockCopy(pt, 0, res, off, pt.Length); off += pt.Length; }
+        return res;
+    }
+
     private static IEnumerable<Control> Controls(Control owner)
     {foreach(Control control in owner.Controls) {yield return control;foreach(Control nested in Controls(control)) yield return nested;}}
     private static void SaveWindowBitmap(InstallerWindow window, string fileName)
@@ -383,9 +426,16 @@ internal static class InstallerTests
                 "ErrRecoveryFailed","ErrApplyRestored","ErrRevertRestored","ErrFileMismatch","ErrReparse","ErrAccessDenied","ErrOptAccessDenied",
                 "ErrOptFailed","ErrNotIstaDir","ErrNetworkDrive","ErrUnsupportedStructure","ErrBusy","ErrPowerShell","ErrGeneric",
                 "ErrPkgPathEmpty","ErrPkgPathInvalid","ErrPkgNotFound","ErrPkgReparse","ErrPkgEmpty","ErrPkgTooLarge","ErrPkgReadFail",
-                "ErrPkgUnknownFormat","ErrPkgPemInvalid","ErrPkgJsonInvalid","ErrPkgJsonSchema","ErrPkgIsRequest","ErrPkgVinConflict",
-                "ErrPkgVinMissing","ErrPkgVinMismatch","ErrPkgTokenVersion","ErrPkgTokenStatusOverall","ErrPkgFscInvalid","ErrPkgFscNeedCert","ErrPkgFscBadSig",
-                "WarnPkgNoFpXml","WarnPkgCertSoon","WarnPkgCertUnparsed",
+                "ErrPkgPemInvalid","ErrPkgUnknownFormat","ErrPkgJsonInvalid","ErrPkgJsonSchema","ErrPkgIsRequest","ErrPkgVinConflict",
+                "ErrPkgVinMissing","ErrPkgVinMismatch","ErrPkgSec4DiagVinMissing","ErrPkgSec4DiagCertMissing","ErrPkgSec4DiagChainEmpty",
+                "ErrPkgScVinMissing","ErrPkgScNoNcd","ErrPkgScItemInvalid","ErrPkgScTargetMissing","ErrPkgEcuValErrCode","ErrPkgEcuValNoItems",
+                "ErrPkgStatusFail","ErrPkgTokenVinMissing","ErrPkgTokenVersion","ErrPkgTokenStatusOverall","ErrPkgTokenNoPkg",
+                "ErrPkgTokenEmptyPkg","ErrPkgTokenItemInvalid","ErrPkgTokenMissingFeature","ErrPkgZipEmpty","ErrPkgZipTooMany",
+                "ErrPkgZipEntryPath","ErrPkgZipEntryTooLarge","ErrPkgZipTotalTooLarge","ErrPkgZipEmptyNcd","ErrPkgZipNoNcd",
+                "ErrPkgZipNoFiles","ErrPkgZipInvalid","ErrPkgZipBadUtf8","ErrPkgXmlInvalid","ErrPkgXmlAppMismatch","ErrPkgXmlUiMismatch",
+                "ErrPkgFscInvalid","ErrPkgFscTooShort","ErrPkgFscNeedCert","ErrPkgFscBadSig","ErrPkgCertInvalid",
+                "ErrPkgCertNotYetValid","ErrPkgCertExpired",
+                "WarnPkgScEmptyNcd","WarnPkgNonZeroOverall","WarnPkgNoFpXml","WarnPkgCertSoon","WarnPkgCertUnparsed",
                 "PkgLabelKind","PkgLabelValid","PkgLabelVin","PkgLabelItems","PkgLabelStatus","PkgLabelTargets",
                 "PkgLabelCert","PkgLabelErrors","PkgLabelWarnings","PkgValidYes","PkgValidNo","PkgVinMatch","PkgVinMismatch","PkgMoreCount",
                 "PkgKind_Unknown","PkgKind_SfaToken","PkgKind_KdsOffline","PkgKind_ProgrammingProtection","PkgKind_Sec4Diag",
@@ -524,6 +574,29 @@ internal static class InstallerTests
                             "Tab 3 CheckBoxes fit height without clipping in "+code);
                         if(code=="en-US") SaveWindowBitmap(window,"installer-tab-tools-en.png");
                         else if(code=="ja-JP") SaveWindowBitmap(window,"installer-tab-tools-ja.png");
+                    }
+
+                    string conflictJson="{\"vin17\":\"WBA12345678901234\",\"ecuValidationResponse\":{\"vin17\":\"WBA99999999999999\",\"bindings\":[{\"ecu\":\"IPB\"}]}}";
+                    window.SetToolsInputsForTest(conflictJson,"");
+                    window.TriggerTextInspectForTest();
+                    foreach(string code in new[] {"en-US","ja-JP","zh-CN"}) {
+                        langBtn.PerformClick();
+                        Check(!inspectResultBox.Text.Contains("{0}") && !inspectResultBox.Text.Contains("{1}") &&
+                            inspectResultBox.Text.Contains("WBA12345678901234") && inspectResultBox.Text.Contains("WBA99999999999999"),
+                            "Tab 3 renders ErrPkgVinConflict args without raw placeholders in "+code);
+                    }
+
+                    DateTime utcNow=DateTime.UtcNow;
+                    byte[] soonDer=BuildExpiringSoonCertDer(utcNow.AddDays(-5),utcNow.AddDays(3));
+                    string soonSec4Json="{\"vin17\":\"WBA12345678901234\",\"certificate\":\""+Convert.ToBase64String(soonDer)+"\",\"certificateChain\":[]}";
+                    window.SetToolsInputsForTest(soonSec4Json,"WBA12345678901234");
+                    window.TriggerTextInspectForTest();
+                    foreach(string code in new[] {"en-US","ja-JP","zh-CN"}) {
+                        langBtn.PerformClick();
+                        Check(!inspectResultBox.Text.Contains("{0}") && !inspectResultBox.Text.Contains("{1}") &&
+                            !inspectResultBox.Text.Contains("{2}") && inspectResultBox.Text.Contains("7") &&
+                            inspectResultBox.Text.Contains(utcNow.AddDays(3).ToString("yyyy-MM-dd",System.Globalization.CultureInfo.InvariantCulture)),
+                            "Tab 3 renders WarnPkgCertSoon 3 args without raw placeholders in "+code);
                     }
 
                     window.SelectTab(0);
