@@ -165,6 +165,28 @@ internal static class InstallerTests
         Check(!InstallerSettings.ValidateWatchDirectory("watchdir",true,out watchErr) && watchErr=="ErrWatchDirInvalid","ValidateWatchDirectory rejects relative paths");
         Check(!InstallerSettings.ValidateWatchDirectory("C:watchdir",true,out watchErr) && watchErr=="ErrWatchDirInvalid","ValidateWatchDirectory rejects drive-relative paths");
         Check(InstallerSettings.NormalizeWatchDirectory(@"E:\Watch\")==@"E:\Watch" && InstallerSettings.NormalizeWatchDirectory(@"E:\")==@"E:\","NormalizeWatchDirectory strips trailing separator while preserving drive root");
+        string missingWatchDir=Path.Combine(root,"nonexistent-watch-dir");
+        Check(!InstallerSettings.ValidateWatchDirectory(missingWatchDir,true,out watchErr) && watchErr=="ErrWatchDirMissing","ValidateWatchDirectory returns ErrWatchDirMissing when enabled for missing folder");
+        Check(InstallerSettings.ValidateWatchDirectory(missingWatchDir,false,out watchErr),"ValidateWatchDirectory allows missing folder when watch is disabled");
+        string realWatchTarget=Path.Combine(root,"real-watch-target");
+        Directory.CreateDirectory(realWatchTarget);
+        Check(InstallerSettings.ValidateWatchDirectory(realWatchTarget,true,out watchErr),"ValidateWatchDirectory accepts existing directory");
+        string juncWatch=Path.Combine(root,"junc-watch-dir");
+        using(Process jp=Process.Start(new ProcessStartInfo("cmd.exe","/c mklink /J \""+juncWatch+"\" \""+realWatchTarget+"\"") {CreateNoWindow=true,UseShellExecute=false})) {
+            jp.WaitForExit();
+            Check(jp.ExitCode==0,"created junction fixture for watch directory validation");
+        }
+        Check(!InstallerSettings.ValidateWatchDirectory(juncWatch,true,out watchErr) && watchErr=="ErrWatchDirReparse","ValidateWatchDirectory returns ErrWatchDirReparse for junction");
+
+        string legacyRoot=Fixture();
+        string legacyDir=Path.Combine(Bin(legacyRoot,".Bridge-SfaSettings-legacy"));
+        Directory.CreateDirectory(legacyDir);
+        File.WriteAllText(Path.Combine(legacyDir,"settings.json"),"{}");
+        string legacySnap=Snapshot(legacyRoot);
+        OperationResult legacyInspect=Run(legacyRoot,"Inspect");
+        OperationResult legacyApply=Run(legacyRoot,"Apply");
+        Check(!legacyInspect.ok && legacyInspect.messageKey=="ErrOtherPatch" && !legacyApply.ok && legacyApply.messageKey=="ErrOtherPatch" && Snapshot(legacyRoot)==legacySnap,
+            "legacy .Bridge-SfaSettings backup refuses before mutation with ErrOtherPatch");
     }
 
     private static void RewriteVehicle(string path,Action<ModuleDefinition> edit)
@@ -346,8 +368,65 @@ internal static class InstallerTests
             bitmap.Save(Path.Combine(root,fileName));
         }
     }
+    private static void VerifyCustomerCopyGate()
+    {
+        string saved=InstallerText.CurrentLanguage;
+        try {
+            string[] langs={"zh-CN","en-US","ja-JP"};
+            string[] allKeys={
+                "Title","TabPatch","TabOptimize","TabTools","Browse","Install","Restore","Checking","Applying","Reverting",
+                "ModApplied","ModNotPresent","ModUnsupported","OptEnetTitle","OptQuickTitle","OptDiagTitle","OptHygieneTitle",
+                "OptStateOn","OptStateOff","OptStatePartial","OptApply","OptRestore","OptReadyStatus","OptApplied","OptRestored",
+                "ToolWatchEnable","ToolAutoExport","ToolTimeout","ToolSaveSettings","ToolOpenDir","ToolSettingsSaved","ToolSettingsSaveFail",
+                "ErrWatchDirRequired","ErrWatchDirInvalid","ErrWatchDirMissing","ErrWatchDirReparse","ToolVerifyTitle","ToolOpenFile","ToolInspectPaste",
+                "VerifyPass","VerifyFail","VerifyEmpty","ErrIstaRunning","ErrOtherPatch","ErrBackupAcl","ErrBackupCorrupt","ErrIncompleteTx",
+                "ErrRecoveryFailed","ErrApplyRestored","ErrRevertRestored","ErrFileMismatch","ErrReparse","ErrAccessDenied","ErrOptAccessDenied",
+                "ErrOptFailed","ErrNotIstaDir","ErrNetworkDrive","ErrUnsupportedStructure","ErrBusy","ErrPowerShell","ErrGeneric",
+                "ErrPkgPathEmpty","ErrPkgPathInvalid","ErrPkgNotFound","ErrPkgReparse","ErrPkgEmpty","ErrPkgTooLarge","ErrPkgReadFail",
+                "ErrPkgUnknownFormat","ErrPkgPemInvalid","ErrPkgJsonInvalid","ErrPkgJsonSchema","ErrPkgIsRequest","ErrPkgVinConflict",
+                "ErrPkgVinMissing","ErrPkgVinMismatch","ErrPkgTokenVersion","ErrPkgTokenStatusOverall","ErrPkgFscInvalid","ErrPkgFscNeedCert","ErrPkgFscBadSig",
+                "WarnPkgNoFpXml","WarnPkgCertSoon","WarnPkgCertUnparsed",
+                "PkgLabelKind","PkgLabelValid","PkgLabelVin","PkgLabelItems","PkgLabelStatus","PkgLabelTargets",
+                "PkgLabelCert","PkgLabelErrors","PkgLabelWarnings","PkgValidYes","PkgValidNo","PkgVinMatch","PkgVinMismatch","PkgMoreCount",
+                "PkgKind_Unknown","PkgKind_SfaToken","PkgKind_KdsOffline","PkgKind_ProgrammingProtection","PkgKind_Sec4Diag",
+                "PkgKind_SecureCodingJson","PkgKind_SecureCodingNcdZip","PkgKind_EcuValidation","PkgKind_FscSwt","PkgKind_X509Certificate",
+                "PkgCert_NotApplicable","PkgCert_Valid","PkgCert_ExpiringSoon","PkgCert_Expired","PkgCert_Invalid"
+            };
+            string[] forbidden={
+                "バックエンド","Telemetry","telemetry","fallback","legacy","兼容层","内部异常","StackTrace",
+                "自动记录","备份原始值","backed up automatically","自動で安全にバックアップ","バックアップされます"
+            };
+            string[] buttonKeys={
+                "TabPatch","TabOptimize","TabTools","Browse","Install","Restore",
+                "OptApply","OptRestore","ToolSaveSettings","ToolOpenDir","ToolOpenFile","ToolInspectPaste"
+            };
+            foreach(string lang in langs) {
+                InstallerText.CurrentLanguage=lang;
+                foreach(string k in allKeys) {
+                    string val=InstallerText.Get(k,"__MISSING__");
+                    Check(val!="__MISSING__","InstallerText has localization for "+k+" in "+lang);
+                    for(int i=0;i<forbidden.Length;i++) {
+                        Check(val.IndexOf(forbidden[i],StringComparison.OrdinalIgnoreCase)<0,
+                            "Copy gate rejects '"+forbidden[i]+"' in "+k+" ("+lang+")");
+                    }
+                }
+                Check(InstallerText.Get("OptReadyStatus")=="","OptReadyStatus is empty in "+lang);
+                string ve=InstallerText.Get("VerifyEmpty");
+                Check(!ve.Contains("拖拽") && !ve.Contains("Drop ") && !ve.Contains("ドロップ") && !ve.Contains("貼り付け") && !ve.Contains("粘贴"),
+                    "VerifyEmpty omits tutorial drop-hint prose in "+lang);
+                foreach(string bk in buttonKeys) {
+                    string bv=InstallerText.Get(bk);
+                    Check(!bv.Contains("(") && !bv.Contains("（") && !bv.Contains("并") && !bv.Contains(" and ") && !bv.Contains("または"),
+                        "Button label concise without conjunctions/parens: "+bk+" ("+lang+")");
+                }
+            }
+        }
+        finally { InstallerText.CurrentLanguage=saved; }
+    }
+
     private static void UserInterface()
     {
+        VerifyCustomerCopyGate();
         string settingsPath=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),@"BridgeMobility\IstaManualAuth\settings.json");
         bool hadSettings=File.Exists(settingsPath);
         byte[] savedSettings=hadSettings?File.ReadAllBytes(settingsPath):null;
@@ -402,7 +481,6 @@ internal static class InstallerTests
                     langBtn.PerformClick();
                     Check(window.Text=="SFA安全认证补丁" && InstallerSettings.Load().Language=="zh-CN","文/A click 3 restores live Simplified Chinese and saves");
 
-                    // Tab 2: Optimize against mock registry
                     window.SelectTab(1);
                     Check(window.ActiveTabIndex==1,"SelectTab(1) switches to Optimize tab");
                     window.TriggerOptimizeApplyForTest();
@@ -411,13 +489,17 @@ internal static class InstallerTests
                     window.TriggerOptimizeRestoreForTest();
                     Check(mockStore.Data.Count==0 && !File.Exists(optBackupPath),"Optimize Restore reverts mock store cleanly and removes backup");
 
-                    // Tab 3: Tools pre-validator and settings
                     window.SelectTab(2);
                     Check(window.ActiveTabIndex==2,"SelectTab(2) switches to Tools tab");
+                    Check(!Controls(window).OfType<Label>().Any(l=>l.Text==InstallerSettings.ResolvedSettingsPath),
+                        "Tab 3 omits settingsPathLabel");
                     string sampleSfa="{\"VIN17\":\"WBA12345678901234\",\"MessageFormatVersion\":2,\"Status\":{\"Overall\":0,\"Detailed\":[]},\"TokenPackage\":[{\"Feature\":\"0x001A\",\"DiagnosisAddress\":\"0x12\",\"TokenId\":\"1\",\"TokenRaw\":\"0xAA\",\"SigningCert\":\"0xBB\"}]}";
                     window.SetToolsInputsForTest(sampleSfa,"WBA12345678901234");
                     window.TriggerTextInspectForTest();
                     Check(window.LastInspectReport!=null && window.LastInspectReport.IsValid,"Tools tab PackageInspector validates pasted SFA response");
+                    TextBox inspectResultBox=Controls(window).OfType<TextBox>().FirstOrDefault(t=>t.Multiline && t.ReadOnly);
+                    Check(inspectResultBox!=null && inspectResultBox.Text.Contains("SFA 整车/功能令牌"),
+                        "Tab 3 inspectResultBox renders localized package kind in zh-CN");
                     TextBox verifyBox=Controls(window).OfType<TextBox>().FirstOrDefault(t=>t.Multiline && !t.ReadOnly);
                     Label statusLbl=Controls(window).OfType<Label>().FirstOrDefault(l=>l.AutoEllipsis && l.TextAlign==ContentAlignment.MiddleLeft && l.Font.Bold);
                     Check(verifyBox!=null && verifyBox.MaxLength==0,"Tab 3 verifyInputBox allows unlimited paste length");
@@ -425,6 +507,9 @@ internal static class InstallerTests
                     window.TriggerSaveSettingsForTest();
                     SaveWindowBitmap(window,"installer-tab-tools.png");
                     SaveWindowBitmap(window,"installer-tab-tools-zh.png");
+                    Check(Controls(window).OfType<CheckBox>().Where(cb=>cb.Text==InstallerText.Get("ToolWatchEnable")||cb.Text==InstallerText.Get("ToolAutoExport"))
+                        .All(cb=>cb.Height>=26 && cb.Height>=TextRenderer.MeasureText(cb.Text,cb.Font).Height+4),
+                        "Tab 3 CheckBoxes fit height without clipping in zh-CN");
                     foreach(string code in new[] {"en-US","ja-JP","zh-CN"}) {
                         langBtn.PerformClick();
                         Button openFileBtn=Controls(window).OfType<Button>().FirstOrDefault(b=>b.Text==InstallerText.Get("ToolOpenFile"));
@@ -433,6 +518,10 @@ internal static class InstallerTests
                             TextRenderer.MeasureText(openFileBtn.Text,openFileBtn.Font).Width<=openFileBtn.ClientSize.Width &&
                             TextRenderer.MeasureText(inspectPasteBtn.Text,inspectPasteBtn.Font).Width<=inspectPasteBtn.ClientSize.Width,
                             "Tab 3 Verify File/Text buttons fit without clipping in "+code);
+                        Check(Controls(window).OfType<CheckBox>().Where(cb=>cb.Text==InstallerText.Get("ToolWatchEnable")||cb.Text==InstallerText.Get("ToolAutoExport")).Count()==2 &&
+                            Controls(window).OfType<CheckBox>().Where(cb=>cb.Text==InstallerText.Get("ToolWatchEnable")||cb.Text==InstallerText.Get("ToolAutoExport"))
+                            .All(cb=>cb.Height>=26 && cb.Height>=TextRenderer.MeasureText(cb.Text,cb.Font).Height+4),
+                            "Tab 3 CheckBoxes fit height without clipping in "+code);
                         if(code=="en-US") SaveWindowBitmap(window,"installer-tab-tools-en.png");
                         else if(code=="ja-JP") SaveWindowBitmap(window,"installer-tab-tools-ja.png");
                     }

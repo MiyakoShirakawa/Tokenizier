@@ -847,9 +847,7 @@ namespace Bridge.IstaManualAuth
 
         public static string ReceiveKdsOfflineReplyPath(object session)
         {
-            UserSettings settings = UserSettings.Load();
-            string watchDir = settings != null && settings.WatchEnabled ? settings.WatchDirectory : null;
-            return ExecuteKdsOfflineReplyPath(session, watchDir,
+            return ExecuteKdsOfflineReplyPath(session,
                 new CaptureStore(CaptureStore.DefaultRoot),
                 delegate(AuthRequest value, CaptureStore store, Func<string, PreparedReply> prepare) {
                     return Show(value, store, prepare, SessionCancellation(session));
@@ -857,7 +855,7 @@ namespace Bridge.IstaManualAuth
                 CaptureStore.DefaultRoot);
         }
 
-        internal static string ExecuteKdsOfflineReplyPath(object session, string watchDirectory, CaptureStore store, CaptureHandler capture, string stagingRoot)
+        internal static string ExecuteKdsOfflineReplyPath(object session, CaptureStore store, CaptureHandler capture, string stagingRoot)
         {
             try {
                 CancellationToken cancellation = SessionCancellation(session);
@@ -866,10 +864,6 @@ namespace Bridge.IstaManualAuth
                 string requestJson = "{\"vin17\":\"" + EscapeJsonText(vin17) + "\",\"flow\":\"KdsOffline\"}";
                 AuthRequest request = AuthRequest.FromKdsOffline(requestJson, vin17);
                 if (request == null) throw new InvalidOperationException(Strings.Get("ErrInvalidRequest"));
-
-                byte[] watchZip = TryCollectKdsOfflineFromDirectory(watchDirectory, request);
-                if (watchZip != null)
-                    return StageKdsReplyZip(stagingRoot, vin17, watchZip);
 
                 Action verify = delegate {
                     cancellation.ThrowIfCancellationRequested();
@@ -926,8 +920,6 @@ namespace Bridge.IstaManualAuth
                         File.Delete(fullZip);
                     }
                     catch (IOException) {
-                        // Native ComponentTheftProtectionHelper.ValidateResponseFile opens ZipFile.OpenRead(path).Entries
-                        // without disposing the ZipArchive, keeping the file handle open until finalization.
                         GC.Collect();
                         GC.WaitForPendingFinalizers();
                         GC.Collect();
@@ -1223,69 +1215,6 @@ namespace Bridge.IstaManualAuth
                 catch (Exception) { }
             }
             return collected.ToArray();
-        }
-
-        private static byte[] TryCollectKdsOfflineFromDirectory(string watchDirectory, AuthRequest request)
-        {
-            if (String.IsNullOrWhiteSpace(watchDirectory) || !Directory.Exists(watchDirectory))
-                return null;
-            try {
-                EnsureNoReparseAncestors(watchDirectory);
-                DirectoryInfo di = new DirectoryInfo(watchDirectory);
-                if ((di.Attributes & FileAttributes.ReparsePoint) != 0)
-                    return null;
-                string[] files = Directory.GetFiles(watchDirectory);
-                Array.Sort(files, StringComparer.OrdinalIgnoreCase);
-
-                int scannedZip = 0;
-                for (int i = 0; i < files.Length && scannedZip < 256; i++) {
-                    string path = files[i];
-                    if (!String.Equals(Path.GetExtension(path), ".zip", StringComparison.OrdinalIgnoreCase))
-                        continue;
-                    scannedZip++;
-                    FileInfo fi = new FileInfo(path);
-                    if (!fi.Exists || fi.Length == 0 || fi.Length > ReplyFileLoader.MaxPayloadBytes || (fi.Attributes & FileAttributes.ReparsePoint) != 0)
-                        continue;
-                    try {
-                        byte[] raw = File.ReadAllBytes(fi.FullName);
-                        return ReplyAdapter.ParseKdsOfflineArchive(request, raw, fi.Name);
-                    }
-                    catch (Exception) { }
-                }
-
-                System.Collections.Generic.Dictionary<string, byte[]> jsonEntries = new System.Collections.Generic.Dictionary<string, byte[]>(StringComparer.OrdinalIgnoreCase);
-                long totalJsonBytes = 0;
-                int scannedJson = 0;
-                for (int i = 0; i < files.Length && scannedJson < 256 && jsonEntries.Count < 64; i++) {
-                    string path = files[i];
-                    if (!String.Equals(Path.GetExtension(path), ".json", StringComparison.OrdinalIgnoreCase))
-                        continue;
-                    scannedJson++;
-                    FileInfo fi = new FileInfo(path);
-                    if (!fi.Exists || fi.Length == 0 || fi.Length > ReplyFileLoader.MaxPayloadBytes || (fi.Attributes & FileAttributes.ReparsePoint) != 0)
-                        continue;
-                    try {
-                        byte[] raw = File.ReadAllBytes(fi.FullName);
-                        if (WatchFolderMonitor.IsRequestSelfEchoBytes(raw, request))
-                            continue;
-                        string entryName;
-                        byte[] validated;
-                        if (!ReplyAdapter.TryValidateKdsJsonEntry(request, raw, fi.Name, out entryName, out validated))
-                            continue;
-                        if (jsonEntries.ContainsKey(entryName))
-                            continue;
-                        if (totalJsonBytes + validated.Length > ReplyFileLoader.MaxPayloadBytes)
-                            continue;
-                        totalJsonBytes += validated.Length;
-                        jsonEntries[entryName] = validated;
-                    }
-                    catch (Exception) { }
-                }
-                if (jsonEntries.Count > 0)
-                    return ReplyAdapter.PackKdsJsonEntriesZip(jsonEntries);
-            }
-            catch (Exception) { }
-            return null;
         }
 
         private static string StageKdsReplyZip(string stagingRoot, string vin17, byte[] cleanZip)

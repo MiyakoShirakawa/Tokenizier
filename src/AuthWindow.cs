@@ -549,6 +549,7 @@ namespace Bridge.IstaManualAuth
                         dialog.SelectedPath = settings.WatchDirectory;
                     if (dialog.ShowDialog() != System.Windows.Forms.DialogResult.OK) return;
                     string prevDir = settings.WatchDirectory;
+                    bool prevEnabled = settings.WatchEnabled;
                     settings.WatchDirectory = dialog.SelectedPath;
                     settings.WatchEnabled = true;
                     suppressWatchEvent = true;
@@ -558,8 +559,16 @@ namespace Bridge.IstaManualAuth
                     settings.Save();
                     if (!RefreshWatchMonitor()) {
                         settings.WatchDirectory = prevDir ?? String.Empty;
+                        settings.WatchEnabled = prevEnabled;
+                        suppressWatchEvent = true;
+                        try { watchCheckBox.IsChecked = prevEnabled; }
+                        finally { suppressWatchEvent = false; }
                         watchPathText.Text = String.IsNullOrWhiteSpace(settings.WatchDirectory) ? Strings.Get("WatchNotSet") : settings.WatchDirectory;
                         settings.Save();
+                        if (prevEnabled && !String.IsNullOrWhiteSpace(prevDir)) {
+                            RefreshWatchMonitor();
+                            SetStatusKey("StatusWatchFailed", true);
+                        }
                     }
                 }
             }
@@ -616,13 +625,21 @@ namespace Bridge.IstaManualAuth
                         if (test.TokenBytes != null) Array.Clear(test.TokenBytes, 0, test.TokenBytes.Length);
                         LoadCandidatesIntoReplyBox(new[] { candidate });
                         SetStatusKey("StatusWatchMatched", false);
-                        SaveReply(this, new RoutedEventArgs());
+                        if (!IsStagedKdsJsonCandidate(candidate))
+                            SaveReply(this, new RoutedEventArgs());
                         return;
                     }
                     catch (Exception) { }
                 }
                 SetStatusKey("StatusWatchRejected", false);
             });
+        }
+
+        private static bool IsStagedKdsJsonCandidate(string candidate)
+        {
+            return !String.IsNullOrEmpty(candidate)
+                && (candidate.StartsWith("{\"__bridgeBundle\":\"kdsjson\"", StringComparison.Ordinal)
+                    || candidate.StartsWith("{\"__bridgeBundle\":\"kdsfiles\"", StringComparison.Ordinal));
         }
 
         private void PasteReply(object sender, RoutedEventArgs e)
@@ -991,7 +1008,7 @@ namespace Bridge.IstaManualAuth
                 try { Marshal.Copy(chars, 0, locked, chars.Length); }
                 finally { GlobalUnlock(hGlobal); }
                 if (SetClipboardData(CfUnicodeText, hGlobal) == IntPtr.Zero) return false;
-                hGlobal = IntPtr.Zero; // Owned by Windows after SetClipboardData succeeds.
+                hGlobal = IntPtr.Zero;
                 return true;
             }
             finally {

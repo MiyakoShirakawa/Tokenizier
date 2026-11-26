@@ -362,7 +362,6 @@ internal static class PatchRoutesTests
 
     private static void RunPhase1RouteTests(ModuleDefinition module, StringBuilder dump)
     {
-        // SecureCoding
         var scLogic = Types(module.Types).Single(t => t.FullName == "BMW.Rheingold.Programming.Controller.SecureCoding.SecureCodingLogic");
         var calcNcd = scLogic.Methods.Single(m => m.Name == "CalculateAndSignNcd" && m.Parameters.Count == 1);
         Check(calcNcd.Body.Instructions.Any(i => Hook(i, "ReceiveSecureCodingReply")) &&
@@ -381,7 +380,6 @@ internal static class PatchRoutesTests
         var notifyQ = scAction.Body.Instructions.Single(i => Call(i, "NotifyQuestion"));
         Check(actHook.Offset < notifyQ.Offset, "RequestOnlineNcdCalculationAction exits cleanly on abort before NotifyQuestion retry popup");
 
-        // EcuValidation
         var evs = Types(module.Types).Single(t => t.FullName == "BMW.Rheingold.Programming.Common.ECUValidationService");
         var checkSrv = evs.Methods.Single(m => m.Name == "CheckECUValidationServer" && m.Parameters.Count == 0);
         Check(checkSrv.Body.Instructions.Any(i => Call(i, "get_SuccessResult")) &&
@@ -392,7 +390,6 @@ internal static class PatchRoutesTests
             !retrieveCerts.Body.Instructions.Any(i => Call(i, "GetBackendServiceUrl") || Call(i, "PostJsonRequestToServer")),
             "RetrieveCertificatesFromServer intercepts via EntryPoints.ReceiveEcuValidationReply");
 
-        // FscImport + IBAC preservation
         var fscSvc = Types(module.Types).Single(t => t.FullName == "BMW.Rheingold.Programming.Common.FscImportService");
         var dlRep = fscSvc.Methods.Single(m => m.Name == "DownloadRepFsc" && m.Parameters.Count == 0);
         var dlNew = fscSvc.Methods.Single(m => m.Name == "DownloadNewFsc" && m.Parameters.Count == 0);
@@ -438,7 +435,6 @@ internal static class PatchRoutesTests
             retActual.Body.ExceptionHandlers[0].TryStart.OpCode == OpCodes.Ldloc_2,
             "RetrieveActualSwtEnablingCodesState.Handle uses TryCollectRepFscFromWatch and keeps ldloc.2 inner catch TryStart");
 
-        // KdsOffline (Module 10)
         var kdsUi = Types(module.Types).Single(t => t.FullName == "BMW.Rheingold.Programming.Controller.KDS.ComponentTheftProtectionInteraction");
         var kdsLegacy = kdsUi.Methods.Single(m => m.Name == "ShowWindowAndRunKdsOffline" && m.Parameters.Count == 1);
         var kdsModern = kdsUi.Methods.Single(m => m.Name == "ShowWindowAndRunNewAndImprovedKdsOffline" && m.Parameters.Count == 3);
@@ -456,7 +452,6 @@ internal static class PatchRoutesTests
             kdsModern.Body.Instructions.Any(i => Call(i, "ComponentTheftProtectionOfflineNewAndImprovedProcessor")),
             "KdsOffline legacy and new-and-improved methods retain native offline processors");
 
-        // HddNavFsc (Module 11)
         var hdd = Types(module.Types).Single(t => t.FullName == "BMW.Rheingold.Programming.Controller.Hdd.HddFscHandler");
         var hddDl = hdd.Methods.Single(m => m.Name == "DownloadFsc" && m.Parameters.Count == 2);
         Check(hddDl.Body.Instructions.Any(i => Hook(i, "ReceiveHddCardFsc")) &&
@@ -477,14 +472,18 @@ internal static class PatchRoutesTests
             !hddFscs.Body.Instructions.Any(i => Call(i, "GetIFscProvidedList")),
             "HddFscHandler.GetNavigationFCSs reads WatchFolder offline without contacting backend");
 
-        // Sec4CN SP21 path covered via WriteSfaNewFeatureForVehicleAutomatic
         var progSvc = Types(module.Types).Single(t => t.FullName == "BMW.Rheingold.Programming.ProgrammingService");
         var sp21 = progSvc.Methods.Single(m => m.Name == "ImportSecureTokenForSec4CnSp21");
         Check(sp21.Body.Instructions.Any(i => Call(i, "WriteSfaNewFeatureForVehicleAutomatic")),
             "ImportSecureTokenForSec4CnSp21 routes through SecureTokenAuto-covered WriteSfaNewFeatureForVehicleAutomatic");
+        var executeIpb = progSvc.Methods.Single(m => m.Name == "ExecuteIPBEcuValidation");
+        var ipbHook = executeIpb.Body.Instructions.Single(i => Hook(i, "ConsumeEcuValidationAborted"));
+        var ipbBsp = executeIpb.Body.Instructions.Single(i => Call(i, "ExecuteEcuValidationViaBusinessServiceProgrammes"));
+        Check(ipbHook.Offset < ipbBsp.Offset,
+            "ExecuteIPBEcuValidation checks ConsumeEcuValidationAborted before BSP fallback");
 
         Dump(dump, calcNcd); Dump(dump, scState); Dump(dump, scAction);
-        Dump(dump, checkSrv); Dump(dump, retrieveCerts);
+        Dump(dump, checkSrv); Dump(dump, retrieveCerts); Dump(dump, executeIpb);
         Dump(dump, dlRep); Dump(dump, dlNew); Dump(dump, checkState); Dump(dump, fscStart);
         Dump(dump, getSingleFsc); Dump(dump, refreshRefFsc); Dump(dump, retActual);
         Dump(dump, kdsLegacy); Dump(dump, kdsModern); Dump(dump, hddDl); Dump(dump, hddMaps); Dump(dump, hddFscs);

@@ -259,7 +259,7 @@ namespace Bridge.SfaPatch
                 while (!String.IsNullOrEmpty(check) && !String.Equals(check, root, StringComparison.OrdinalIgnoreCase)) {
                     if (Directory.Exists(check) || File.Exists(check)) {
                         if ((File.GetAttributes(check) & FileAttributes.ReparsePoint) != 0) {
-                            errorKey = "ErrReparse";
+                            errorKey = "ErrWatchDirReparse";
                             return false;
                         }
                     }
@@ -273,6 +273,11 @@ namespace Bridge.SfaPatch
 
             if (File.Exists(full)) {
                 errorKey = "ErrWatchDirInvalid";
+                return false;
+            }
+
+            if (watchEnabled && !Directory.Exists(full)) {
+                errorKey = "ErrWatchDirMissing";
                 return false;
             }
 
@@ -483,7 +488,6 @@ namespace Bridge.SfaPatch
                             RedirectStandardOutput = true, RedirectStandardError = true, StandardOutputEncoding = Encoding.UTF8, StandardErrorEncoding = Encoding.UTF8,
                             WorkingDirectory = Environment.GetFolderPath(Environment.SpecialFolder.System)
                         };
-                        // PowerShell 7's inherited module path can hide the bundled Windows PowerShell commands.
                         start.EnvironmentVariables["PSModulePath"] = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.System), @"WindowsPowerShell\v1.0\Modules");
                         start.EnvironmentVariables["SFA_PATCH_CONTEXT"] = new JavaScriptSerializer().Serialize(new { Root = Root, PackagePath = workspace.Root, Action = action });
                         start.EnvironmentVariables["SFA_PATCH_ID"] = PayloadCatalog.PatchId;

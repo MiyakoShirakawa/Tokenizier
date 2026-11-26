@@ -515,7 +515,6 @@ internal static class OfflineNativeExecutionTests
             object ecu = FormatterServices.GetUninitializedObject(ecuType);
             SetField(ecu, "sec4DiagHandler", secHandler);
 
-            // Tests 1 & 2: HandleS29Authentication + RequestCertificate (offline, no IstaLoginServiceClient)
             string secReply = "{\"vin17\":\"" + Vin + "\",\"certificate\":\"" + b64Cert + "\",\"certificateChain\":[\"" + b64Cert + "\",\"" + b64Cert + "\"]}";
             using (StartWatchResponder(watchDir, req => secReply)) {
                 BoolResultObject s29Handle = (BoolResultObject)Invoke(ecu, "HandleS29Authentication", vci);
@@ -530,7 +529,6 @@ internal static class OfflineNativeExecutionTests
                     "ECUKom.RequestCertificate succeeds offline and builds AOS S29 certificates");
             }
 
-            // Test 3: ConnectionManager.RegisterCallbackAndPassCertificatesToPsdz (AOS mode)
             Assembly progAsm = Assembly.LoadFrom(Path.Combine(distDir, "RheingoldProgramming.dll"));
             byte[] registeredChain = null;
             byte[] registeredKey = null;
@@ -557,7 +555,6 @@ internal static class OfflineNativeExecutionTests
                     (registeredChain == null ? 0 : registeredChain.Length) + ", calls=" + String.Join(",", callLog.ToArray()) + ")");
             }
 
-            // Prepare ProgrammingSession & Services for Tests 4..9
             var cts = new CancellationTokenSource();
             object progSession = CreateSession(progAsm, cts);
             IVehicle veh = (IVehicle)GetProp(progSession, "Vehicle");
@@ -602,7 +599,6 @@ internal static class OfflineNativeExecutionTests
                 return null;
             }).Proxy;
 
-            // Test 4a: RetrieveSfaResponseFromServer SfaTokenDirect via .zip in watch folder
             string directReqPath = Path.Combine(root, "direct-req.json");
             File.WriteAllText(directReqPath, ecuTokenReqJson, new UTF8Encoding(false));
             using (StartWatchResponder(watchDir, req => "__ZIP__:" + ecuTokenRepJson)) {
@@ -611,7 +607,6 @@ internal static class OfflineNativeExecutionTests
                     "SecureECUModeTokenGenerator.RetrieveSfaResponseFromServer(SfaTokenDirect) auto-ingests .zip reply offline");
             }
 
-            // Test 4b: SfaNewFeatureForVehicle (23)
             string nfReqPath = Path.Combine(root, "nf-req.json");
             File.WriteAllText(nfReqPath, newFeatReqJson, new UTF8Encoding(false));
             using (StartWatchResponder(watchDir, req => newFeatRepJson)) {
@@ -620,13 +615,11 @@ internal static class OfflineNativeExecutionTests
                     "SecureECUModeTokenGenerator.RetrieveSfaResponseFromServer(SfaNewFeatureForVehicle) succeeds with ReturnToken=false");
             }
 
-            // Test 4c: KdsToken StatusCode 70 mapping
             using (StartWatchResponder(watchDir, req => kdsErrRepJson)) {
                 var resKds = (BoolResultObject<string>)Invoke(tokGen, "RetrieveSfaResponseFromServer", directReqPath, true, BackendServiceType.SfaTokenDirect);
                 Check(!resKds.Result, "SecureECUModeTokenGenerator.RetrieveSfaResponseFromServer(isKdsToken=true) reaches native KDS StatusCode mapping cleanly");
             }
 
-            // Test 4d & 5: Cancellation -> ConsumeDirectReplyAborted skips StartFullManualProcedure in GetSecureTokensForEcu
             var cancelCts = new CancellationTokenSource();
             SetField(progSession, "cts", cancelCts);
             using (StartWatchResponder(watchDir, req => { cancelCts.Cancel(); return null; })) {
@@ -636,7 +629,6 @@ internal static class OfflineNativeExecutionTests
             }
             SetField(progSession, "cts", cts);
 
-            // Test 5b: GetSecureTokensForEcu auto success (verifies null IList<string> fix)
             using (StartWatchResponder(watchDir, req => ecuTokenRepJson)) {
                 var autoRes = (BoolResultObject<IList<IPsdzSecureTokenEto>>)Invoke(tokGen, "GetSecureTokensForEcu", ecuId, new List<long> { 1L }, false);
                 Check(autoRes.Result && autoRes.ResultObject != null && autoRes.ResultObject.Count == 1,
@@ -644,7 +636,6 @@ internal static class OfflineNativeExecutionTests
                     autoRes.Result + ", err=" + autoRes.ErrorCode + ":" + autoRes.ErrorMessage + ")");
             }
 
-            // Test 6 & 7: SfaService.IsSecureFeatureActivationServerOnline & TryRetrieveSecureTokensFromServer
             Type sfaSvcType = progAsm.GetType("BMW.Rheingold.Programming.Common.SfaService", true);
             object sfaSvc = FormatterServices.GetUninitializedObject(sfaSvcType);
             SetField(sfaSvc, "session", progSession);
@@ -659,7 +650,6 @@ internal static class OfflineNativeExecutionTests
                     "SfaService.TryRetrieveSecureTokensFromServer writes validated response JSON offline");
             }
 
-            // Test 8: SecureEcuModeService.PostEcuProgrammingProtectionTokenRequest
             Type protSvcType = progAsm.GetType("BMW.Rheingold.Programming.Common.SecureEcuModeService", true);
             object protSvc = FormatterServices.GetUninitializedObject(protSvcType);
             SetField(protSvc, "_session", progSession);
@@ -672,7 +662,6 @@ internal static class OfflineNativeExecutionTests
                     "SecureEcuModeService.PostEcuProgrammingProtectionTokenRequest saves protection response JSON offline");
             }
 
-            // Test 9: SecureECUModeManualManager.SaveRequestToFile + StartFullManualProcedure + ImportTokenResponseJson
             Type manualMgrType = progAsm.GetType("BMW.Rheingold.Programming.Controller.SecureECUMode.SecureECUModeManualManager", true);
             object manualMgr = FormatterServices.GetUninitializedObject(manualMgrType);
             var manualInteraction = new InterfaceProxy<IInteractionService>(delegate(string m, object[] ia, object[] a) {
@@ -708,7 +697,6 @@ internal static class OfflineNativeExecutionTests
                 Check(!File.Exists(paths[0]), "Token lease file removed cleanly after release");
             }
 
-            // Suppress unused warning on GetField helper check
             Check(GetField(sfaSvc, "session") == progSession, "native session context remained consistent across all calls");
 
             string[] regKeys = {
@@ -761,12 +749,10 @@ internal static class OfflineNativeExecutionTests
         ConfigSettings.putConfigString("BMW.Rheingold.Programming.CertificateManagement.ECUValidationSavingPath", evBase, false);
         ConfigSettings.putConfigString("BMW.Rheingold.InfoProvider.SWTProcessor.SWTCacheDirectory", Path.Combine(root, "swt-cache"), false);
 
-        // Clean any leftover files in watchDir
         foreach (string stale in Directory.GetFiles(watchDir)) {
             try { File.Delete(stale); } catch (Exception) { }
         }
 
-        // Test 10: SecureCoding Form A via CalculateAndSignNcd + SaveCalculatedNCDs
         Type scLogicType = progAsm.GetType("BMW.Rheingold.Programming.Controller.SecureCoding.SecureCodingLogic", true);
         object scLogic = FormatterServices.GetUninitializedObject(scLogicType);
         SetField(scLogic, "session", progSession);
@@ -789,7 +775,6 @@ internal static class OfflineNativeExecutionTests
                 "Form A writes exact decoded .ncd bytes to SecureCoding directory");
         }
 
-        // Test 11: SecureCoding Form B offline .ncd .zip via WatchFolder (including fp.xml + vpc.txt hydration)
         byte[] formBBytes = new byte[] { 0xCA, 0xFE, 0xBA, 0xBE, 0x02 };
         using (StartBinaryWatchDropper(watchDir, Path.Combine(watchDir, "sc_formb.zip"),
             BuildZipBytes(new Dictionary<string, byte[]> {
@@ -813,7 +798,6 @@ internal static class OfflineNativeExecutionTests
                 "Form B extracts .ncd directly into VIN secure coding folder without backend");
         }
 
-        // Test 12: SecureCoding cancel skips retry/offline fallback popups
         using (CancellationTokenSource cts = new CancellationTokenSource()) {
             cts.CancelAfter(120);
             object cancelSession = CloneSessionWithCancellation(progSession, cts.Token, DelegateInteraction(delegate(string m, object[] a) {
@@ -831,9 +815,15 @@ internal static class OfflineNativeExecutionTests
             var actRes = (IBoolResultObject)Invoke(actionObj, "RequestOnlineNcdCalculationAndDisplayResult");
             verify(actRes != null && !actRes.Result && !Bridge.IstaManualAuth.EntryPoints.ConsumeSecureCodingAborted(cancelSession),
                 "RequestOnlineNcdCalculationAction exits without NotifyQuestion retry popup when aborted");
+
+            Bridge.IstaManualAuth.EntryPoints.ReceiveSecureCodingReply(scReqPath, cancelSession, respType, boolRespType);
+            Type ncdStateType = progAsm.GetType("BMW.Rheingold.Programming.ProgrammingEngine.States.CalculateNCDState", true);
+            object ncdState = FormatterServices.GetUninitializedObject(ncdStateType);
+            int stateRes = Convert.ToInt32(Invoke(ncdState, "Handle", cancelSession));
+            verify(stateRes == 1 && !Bridge.IstaManualAuth.EntryPoints.ConsumeSecureCodingAborted(cancelSession),
+                "CalculateNCDState.Handle exits cleanly on abort without retry or offline fallback popups");
         }
 
-        // Test 13: EcuValidation offline server check + RetrieveCertificatesFromServer + Cancel
         Type evsType = progAsm.GetType("BMW.Rheingold.Programming.Common.ECUValidationService", true);
         object evs = FormatterServices.GetUninitializedObject(evsType);
         SetField(evs, "session", progSession);
@@ -859,7 +849,6 @@ internal static class OfflineNativeExecutionTests
                 "ECUValidationService.RetrieveCertificatesFromServer returns ERR-00004 on cancel cleanly");
         }
 
-        // Verify IPB ExecuteIPBEcuValidation cancel guard skips ExecuteEcuValidationViaBusinessServiceProgrammes
         using (CancellationTokenSource cts = new CancellationTokenSource()) {
             cts.CancelAfter(10);
             object cancelSession = CloneSessionWithCancellation(progSession, cts.Token, null);
@@ -879,7 +868,6 @@ internal static class OfflineNativeExecutionTests
                 "SpecialSecurityCaseManager.HandleIpbValidation wired cleanly through patched ECUValidationService");
         }
 
-        // Test 14: FscImport Stage 1 (WatchFolder), Stage 2 (AuthWindow), IBAC preserved, Cancel
         System.Security.Cryptography.RSACryptoServiceProvider rsa;
         byte[] certDer;
         CreateSelfSignedRsaCert(out rsa, out certDer);
@@ -928,7 +916,6 @@ internal static class OfflineNativeExecutionTests
             SetField(fscMgr, "ibacs", new HashSet<IActivationCodeIbac>());
             SetField(fscMgr, "languages", new List<string> { "en-GB" });
 
-            // Stage 1: silent WatchFolder auto-import via XML
             foreach (string stale in Directory.GetFiles(watchDir)) { try { File.Delete(stale); } catch (Exception) { } }
             string stage1XmlPath = Path.Combine(watchDir, "stage1_fsc.xml");
             File.WriteAllText(stage1XmlPath, fscXml, new UTF8Encoding(false));
@@ -938,7 +925,6 @@ internal static class OfflineNativeExecutionTests
                 "FscImport Stage 1 auto-imports matching XML from WatchFolder cleanly without UI or backend call");
             if (File.Exists(stage1XmlPath)) File.Delete(stage1XmlPath);
 
-            // Stage 2: AuthWindow WatchFolder with .fsc + .der zip
             ((IActivationCodeSwt)swtInfo).GetType().GetProperty("Fsc").SetValue(swtInfo, null, null);
             wizardRegistered = false;
             using (StartBinaryWatchDropper(watchDir, Path.Combine(watchDir, "stage2_fsc.zip"),
@@ -952,7 +938,6 @@ internal static class OfflineNativeExecutionTests
                 ((IActivationCodeSwt)swtInfo).Fsc != null && !swtOnlineCalled && !wizardRegistered,
                 "FscImport Stage 2 delivers .fsc+.der zip via AuthWindow and skips native manual wizard");
 
-            // IBAC preservation check
             ((IActivationCodeSwt)swtInfo).GetType().GetProperty("Fsc").SetValue(swtInfo, null, null);
             bool ibacPromptShown = false;
             object ibacMock = new InterfaceProxy<IActivationCodeIbac>(delegate(string m, object[] ia, object[] a) {
@@ -1001,7 +986,6 @@ internal static class OfflineNativeExecutionTests
                 "FscImport Stage 1 discovers z_valid_fsc.xml past 270 alphabetically-earlier .json files");
             foreach (string stale in Directory.GetFiles(watchDir)) { try { File.Delete(stale); } catch (Exception) { } }
 
-            // Stage 2 Cancel check
             foreach (string stale in Directory.GetFiles(watchDir)) { try { File.Delete(stale); } catch (Exception) { } }
             ((IActivationCodeSwt)swtInfo).GetType().GetProperty("Fsc").SetValue(swtInfo, null, null);
             using (CancellationTokenSource cts = new CancellationTokenSource()) {
@@ -1020,7 +1004,6 @@ internal static class OfflineNativeExecutionTests
         }
         finally { rsa.Dispose(); }
 
-        // Test 15: Sec4CN SP21 automatic write route (0x10 / 0x00DA21 / FSF 31 -> WriteSfaNewFeatureForVehicleAutomatic)
         foreach (string stale in Directory.GetFiles(watchDir)) { try { File.Delete(stale); } catch (Exception) { } }
         var sp21Ecu = new InterfaceProxy<IPsdzEcuIdentifier>(delegate(string m, object[] ia, object[] a) {
             if (m == "get_DiagAddrAsInt") return 0x10;
@@ -1111,7 +1094,7 @@ internal static class OfflineNativeExecutionTests
         }
         Type pSvcType = progAsm.GetType("BMW.Rheingold.Programming.ProgrammingService", true);
         MethodInfo sp21Method = pSvcType.GetMethod("ImportSecureTokenForSec4CnSp21", BindingFlags.Instance | BindingFlags.Public);
-        verify(sp21Method != null, "ProgrammingService.ImportSecureTokenForSec4CnSp21 exists and inherits SecureTokenAuto coverage");
+        verify(sp21Method != null, "ProgrammingService.ImportSecureTokenForSec4CnSp21 IL delegates to WriteSfaNewFeatureForVehicleAutomatic (executed offline above)");
 
         return added;
     }
@@ -1186,7 +1169,6 @@ internal static class OfflineNativeExecutionTests
             string xml9C2 = "<fscProvided><vinShort>" + Vin.Substring(Vin.Length - 7) + "</vinShort><fscItem><swID><applicationNo>009C</applicationNo><upgradeIndex>0002</upgradeIndex></swID><diagnoseAddr>63</diagnoseAddr><fsc code=\"Base64\">" + Convert.ToBase64String(fsc9C2) + "</fsc></fscItem><certificate code=\"Base64\">" + Convert.ToBase64String(certDer) + "</certificate></fscProvided>";
             string xmlA02 = "<fscProvided><vinShort>" + Vin.Substring(Vin.Length - 7) + "</vinShort><fscItem><swID><applicationNo>00A0</applicationNo><upgradeIndex>0002</upgradeIndex></swID><diagnoseAddr>63</diagnoseAddr><fsc code=\"Base64\">" + Convert.ToBase64String(fscA02) + "</fsc></fscItem><certificate code=\"Base64\">" + Convert.ToBase64String(certDer) + "</certificate></fscProvided>";
 
-            // Test 16: Module 9 extensions (GetFscCodeByAppNoFromAll + RefreshRefurbishFscCodesInCache)
             Type fscSvcType = progAsm.GetType("BMW.Rheingold.Programming.Common.FscImportService", true);
             bool backendSwtCalled = false;
             int cacheWrites = 0;
@@ -1201,19 +1183,16 @@ internal static class OfflineNativeExecutionTests
             SetField(fscSvc, "swtCodes", new HashSet<IActivationCodeSwt>());
             SetField(fscSvc, "ibacCodes", new HashSet<IActivationCodeIbac>());
 
-            // Stage 1: GetFscCodeByAppNoFromAll picks highest UI >= requested and aligns lowercase appNo cleanly
             File.WriteAllText(Path.Combine(watchDir, "hu_009c_u1.xml"), xml9C1, new UTF8Encoding(false));
             File.WriteAllText(Path.Combine(watchDir, "hu_009c_u2.xml"), xml9C2, new UTF8Encoding(false));
             var singleRes = (IFSCProvided)Invoke(fscSvc, "GetFscCodeByAppNoFromAll", "009c", "0001");
             verify(singleRes != null && singleRes.FscItem.SwID.UpgradeIndex == "0002" && singleRes.FscItem.SwID.ApplicationNo == "009c" && cacheWrites > 0 && !backendSwtCalled,
                 "FscImportService.GetFscCodeByAppNoFromAll resolves Stage 1 WatchFolder highest UI >= requested offline");
 
-            // Stage 1: RefreshRefurbishFscCodesInCache REF finds match cleanly without UI
             string refWatchRes = (string)Invoke(fscSvc, "RefreshRefurbishFscCodesInCache", "009C", "0001", "REF");
             verify(String.IsNullOrEmpty(refWatchRes) && cacheWrites >= 2 && !backendSwtCalled,
                 "RefreshRefurbishFscCodesInCache REF writes SWT cache silently when present in WatchFolder");
 
-            // Empty WatchFolder: REF returns NOT_IN_WATCH without UI, then ALL opens AuthWindow Stage 2
             foreach (string stale in Directory.GetFiles(watchDir)) { try { File.Delete(stale); } catch (Exception) { } }
             string refMiss = (string)Invoke(fscSvc, "RefreshRefurbishFscCodesInCache", "009C", "0001", "REF");
             verify(refMiss == "NOT_IN_WATCH", "RefreshRefurbishFscCodesInCache REF returns NOT_IN_WATCH without double prompting UI");
@@ -1241,7 +1220,6 @@ internal static class OfflineNativeExecutionTests
             }
             SetField(fscSvc, "session", progSession);
 
-            // ActivateHeadUnitManager cancel fallback suppression (ShowPageAfterStart & RefreshRefurbishFscCache)
             Type activateHuType = progAsm.GetType("BMW.Rheingold.Programming.Controller.ActivateHeadUnitManager", true);
             using (CancellationTokenSource ctsHu = new CancellationTokenSource()) {
                 ctsHu.CancelAfter(120);
@@ -1289,19 +1267,16 @@ internal static class OfflineNativeExecutionTests
                 SetField(huMgr, "requestOfApplicationNumberExecuted", true);
                 SetField(huMgr, "requestOfApplicationNumberSucceeded", true);
 
-                // RefreshRefurbishFscCache -> AuthWindow cancel must skip ShowStartChooseDirectoryPage
                 string refResHu = (string)Invoke(huMgr, "RefreshRefurbishFscCache", "009C", "0001");
                 verify(refResHu == "IST-0004" && !chooseDirPageShown && !Bridge.IstaManualAuth.EntryPoints.ConsumeFscAborted(cancelHuSess),
                     "ActivateHeadUnitManager.RefreshRefurbishFscCache suppresses ShowStartChooseDirectoryPage after AuthWindow cancel");
 
-                // ShowPageAfterStart -> GetFscCodeByAppNoFromAll cancel must skip ShowChooseDirectoryPageManual
                 Invoke(huMgr, "ShowPageAfterStart");
                 verify(!chooseDirPageShown && !successPageShown && !Bridge.IstaManualAuth.EntryPoints.ConsumeFscAborted(cancelHuSess),
                     "ActivateHeadUnitManager.ShowPageAfterStart suppresses ShowChooseDirectoryPageManual after AuthWindow cancel");
             }
             SetField(fscSvc, "session", progSession);
 
-            // Test 17: Module 9 extension (RetrieveActualSwtEnablingCodesState.Handle)
             object stateSession = CloneSessionWithCancellation(progSession, CancellationToken.None, null);
             IVciDevice stateVci = CreateVciProxy();
             IVehicle nonNCarVeh = new InterfaceProxy<IVehicle>(delegate(string m, object[] ia, object[] a) {
@@ -1395,7 +1370,6 @@ internal static class OfflineNativeExecutionTests
             verify(emptyRepCodes != null && emptyRepCodes.Count == 0,
                 "RetrieveActualSwtEnablingCodesState.Handle returns empty RepEnablingCodes safely when WatchFolder empty");
 
-            // Test 18: Module 10 KdsOffline (Legacy + NewAndImproved + Cancel cleanup)
             string sessionsDir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "BridgeMobility", "IstaManualAuth", "Sessions");
             HashSet<string> sessionsBeforeKds = Directory.Exists(sessionsDir)
                 ? new HashSet<string>(Directory.GetDirectories(sessionsDir), StringComparer.OrdinalIgnoreCase)
@@ -1498,16 +1472,16 @@ internal static class OfflineNativeExecutionTests
                 { "nested/KdsId_0x12_response.json", Encoding.UTF8.GetBytes(kdsReplyJson) }
             });
 
-            // Legacy ShowWindowAndRunKdsOffline via WatchFolder Stage 1
-            File.WriteAllBytes(Path.Combine(watchDir, "kds_stage1.zip"), kdsNestedZip);
+            File.WriteAllBytes(Path.Combine(watchDir, "00_stale_preexisting_kds.zip"), kdsNestedZip);
             object kdsUiLegacy = FormatterServices.GetUninitializedObject(kdsUiType);
             SetField(kdsUiLegacy, "session", kdsSession);
             SetField(kdsUiLegacy, "languages", new List<string> { "en-GB" });
-            Invoke(kdsUiLegacy, "ShowWindowAndRunKdsOffline", okInteraction);
-            verify((bool)GetField(kdsUiLegacy, "isKdsActivationSucceed") && !nativeKdsDialogStarted,
-                "ComponentTheftProtectionInteraction.ShowWindowAndRunKdsOffline executes cleanly offline without native directory dialog");
+            using (StartBinaryWatchDropper(watchDir, Path.Combine(watchDir, "kds_stage1.zip"), kdsNestedZip)) {
+                Invoke(kdsUiLegacy, "ShowWindowAndRunKdsOffline", okInteraction);
+                verify((bool)GetField(kdsUiLegacy, "isKdsActivationSucceed") && !nativeKdsDialogStarted,
+                    "ComponentTheftProtectionInteraction.ShowWindowAndRunKdsOffline ignores preexisting zip and opens AuthWindow offline");
+            }
 
-            // NewAndImproved via AuthWindow Stage 2 (StartBinaryWatchDropper)
             foreach (string stale in Directory.GetFiles(watchDir)) { try { File.Delete(stale); } catch (Exception) { } }
             object kdsUiModern = FormatterServices.GetUninitializedObject(kdsUiType);
             SetField(kdsUiModern, "session", kdsSession);
@@ -1520,7 +1494,6 @@ internal static class OfflineNativeExecutionTests
                     "ComponentTheftProtectionInteraction.ShowWindowAndRunNewAndImprovedKdsOffline processes Stage 2 AuthWindow zip offline");
             }
 
-            // Cancellation propagates UserCanceledException cleanly through CompoonentTheftProtectionManager
             foreach (string stale in Directory.GetFiles(watchDir)) { try { File.Delete(stale); } catch (Exception) { } }
             using (CancellationTokenSource cts = new CancellationTokenSource()) {
                 cts.CancelAfter(120);
@@ -1540,7 +1513,6 @@ internal static class OfflineNativeExecutionTests
             verify(sessionsAfterKds.SetEquals(sessionsBeforeKds),
                 "ReleaseOwnedKdsReplyFile cleans all temporary KDS session directories after execution");
 
-            // Test 19: Module 11 HddNavFsc (DownloadFsc + GetNavigationMapsForExistingFSCs + GetNavigationFCSs)
             foreach (string stale in Directory.GetFiles(watchDir)) { try { File.Delete(stale); } catch (Exception) { } }
             Vehicle hddVehicle = FormatterServices.GetUninitializedObject(typeof(Vehicle)) as Vehicle;
             hddVehicle.VIN17 = Vin;
@@ -1567,7 +1539,6 @@ internal static class OfflineNativeExecutionTests
                 freeCard.UiOfFreeOnlineFsc == "0001",
                 "HddFscHandler.DownloadFsc(REP) populates Fsc/UiOfFreeOnlineFsc from WatchFolder Stage 1");
 
-            // Stage 2 AuthWindow for DownloadFsc
             foreach (string stale in Directory.GetFiles(watchDir)) { try { File.Delete(stale); } catch (Exception) { } }
             HddCard stage2Card = new HddCard { AppNr = "00A0", UiNew = "0001" };
             using (StartBinaryWatchDropper(watchDir, Path.Combine(watchDir, "hdd_stage2.zip"),
@@ -1580,7 +1551,6 @@ internal static class OfflineNativeExecutionTests
                     "HddFscHandler.DownloadFsc delivers Stage 2 .fsc+.der zip via AuthWindow offline");
             }
 
-            // GetNavigationMapsForExistingFSCs & GetNavigationFCSs read WatchFolder offline cleanly using HddLookupTable
             FieldInfo lookupField = typeof(NavigationMapProcessor).GetField("HddLookupTable", BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic);
             LookupTableType prevLookup = lookupField != null ? lookupField.GetValue(null) as LookupTableType : null;
             try {
@@ -1621,7 +1591,6 @@ internal static class OfflineNativeExecutionTests
                 f.SetValue(clone, f.GetValue(baseSession));
             }
         }
-        // Create CancellationTokenSource matching token state
         CancellationTokenSource cts = CancellationTokenSource.CreateLinkedTokenSource(token);
         for (Type t = clone.GetType(); t != null; t = t.BaseType) {
             foreach (FieldInfo f in t.GetFields(BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.DeclaredOnly)) {

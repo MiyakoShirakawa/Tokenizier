@@ -427,7 +427,7 @@ namespace Bridge.IstaManualAuth
         private static JsonObject ReadObject(string s, ref int index, int depth)
         {
             if (depth > MaxDepth) throw new JsonFormatException("JSON nesting exceeds maximum depth.");
-            index++; // '{'
+            index++;
             JsonObject obj = new JsonObject();
             SkipWhitespace(s, ref index);
             if (index < s.Length && s[index] == '}') { index++; return obj; }
@@ -451,7 +451,7 @@ namespace Bridge.IstaManualAuth
         private static JsonArray ReadArray(string s, ref int index, int depth)
         {
             if (depth > MaxDepth) throw new JsonFormatException("JSON nesting exceeds maximum depth.");
-            index++; // '['
+            index++;
             JsonArray arr = new JsonArray();
             SkipWhitespace(s, ref index);
             if (index < s.Length && s[index] == ']') { index++; return arr; }
@@ -467,7 +467,7 @@ namespace Bridge.IstaManualAuth
 
         private static string ReadString(string s, ref int index)
         {
-            index++; // '"'
+            index++;
             StringBuilder sb = new StringBuilder();
             while (index < s.Length) {
                 char c = s[index++];

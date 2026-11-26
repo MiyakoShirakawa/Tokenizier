@@ -61,6 +61,20 @@ namespace Bridge.IstaManualAuth
         }
     }
 
+    public sealed class InspectedNotice
+    {
+        public string Code { get; private set; }
+        public string[] Args { get; private set; }
+        public string DefaultMessage { get; private set; }
+
+        public InspectedNotice(string code, string defaultMessage, params string[] args)
+        {
+            Code = code ?? string.Empty;
+            DefaultMessage = defaultMessage ?? string.Empty;
+            Args = args ?? new string[0];
+        }
+    }
+
     public sealed class InspectedPackageReport
     {
         public bool IsValid { get; internal set; }
@@ -76,6 +90,8 @@ namespace Bridge.IstaManualAuth
         public IList<InspectedCertInfo> Certificates { get; private set; }
         public IList<string> Errors { get; private set; }
         public IList<string> Warnings { get; private set; }
+        public IList<InspectedNotice> ErrorItems { get; private set; }
+        public IList<InspectedNotice> WarningItems { get; private set; }
         public string SummaryText { get; internal set; }
 
         public InspectedPackageReport()
@@ -87,6 +103,8 @@ namespace Bridge.IstaManualAuth
             Certificates = new List<InspectedCertInfo>();
             Errors = new List<string>();
             Warnings = new List<string>();
+            ErrorItems = new List<InspectedNotice>();
+            WarningItems = new List<InspectedNotice>();
             SummaryText = string.Empty;
         }
     }
@@ -102,13 +120,25 @@ namespace Bridge.IstaManualAuth
             return InspectFile(path, expectedVin, DateTime.UtcNow);
         }
 
+        private static void AddError(InspectedPackageReport report, string code, string defaultMessage, params string[] args)
+        {
+            report.Errors.Add(defaultMessage);
+            report.ErrorItems.Add(new InspectedNotice(code, defaultMessage, args));
+        }
+
+        private static void AddWarning(InspectedPackageReport report, string code, string defaultMessage, params string[] args)
+        {
+            report.Warnings.Add(defaultMessage);
+            report.WarningItems.Add(new InspectedNotice(code, defaultMessage, args));
+        }
+
         public static InspectedPackageReport InspectFile(string path, string expectedVin, DateTime utcNow)
         {
             InspectedPackageReport report = new InspectedPackageReport();
             report.SourceName = SafeGetFileName(path);
 
             if (String.IsNullOrWhiteSpace(path)) {
-                report.Errors.Add("File path is empty.");
+                AddError(report, "ErrPkgPathEmpty", "File path is empty.");
                 return FinalizeReport(report, expectedVin);
             }
 
@@ -117,13 +147,13 @@ namespace Bridge.IstaManualAuth
                 fullPath = Path.GetFullPath(path);
             }
             catch (Exception ex) {
-                report.Errors.Add("Invalid file path: " + ex.Message);
+                AddError(report, "ErrPkgPathInvalid", "Invalid file path: " + ex.Message);
                 return FinalizeReport(report, expectedVin);
             }
             report.SourceName = SafeGetFileName(fullPath);
 
             if (!File.Exists(fullPath)) {
-                report.Errors.Add("File not found: " + fullPath);
+                AddError(report, "ErrPkgNotFound", "File not found: " + fullPath, report.SourceName);
                 return FinalizeReport(report, expectedVin);
             }
 
@@ -131,7 +161,7 @@ namespace Bridge.IstaManualAuth
                 EnsureNoReparseAncestors(fullPath);
             }
             catch (Exception ex) {
-                report.Errors.Add(ex.Message);
+                AddError(report, "ErrPkgReparse", ex.Message);
                 return FinalizeReport(report, expectedVin);
             }
 
@@ -139,11 +169,11 @@ namespace Bridge.IstaManualAuth
             try {
                 FileInfo info = new FileInfo(fullPath);
                 if (info.Length <= 0) {
-                    report.Errors.Add("File is empty.");
+                    AddError(report, "ErrPkgEmpty", "File is empty.");
                     return FinalizeReport(report, expectedVin);
                 }
                 if (info.Length > MaxPayloadBytes) {
-                    report.Errors.Add("File exceeds maximum allowed size (16 MB).");
+                    AddError(report, "ErrPkgTooLarge", "File exceeds maximum allowed size (16 MB).");
                     return FinalizeReport(report, expectedVin);
                 }
                 using (FileStream fs = new FileStream(fullPath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite)) {
@@ -151,7 +181,7 @@ namespace Bridge.IstaManualAuth
                 }
             }
             catch (Exception ex) {
-                report.Errors.Add("Failed to read file: " + ex.Message);
+                AddError(report, "ErrPkgReadFail", "Failed to read file: " + ex.Message);
                 return FinalizeReport(report, expectedVin);
             }
 
@@ -169,12 +199,12 @@ namespace Bridge.IstaManualAuth
             report.SourceName = String.IsNullOrEmpty(sourceName) ? "clipboard.txt" : sourceName;
 
             if (String.IsNullOrWhiteSpace(text)) {
-                report.Errors.Add("Input text is empty.");
+                AddError(report, "ErrPkgEmpty", "Input text is empty.");
                 return FinalizeReport(report, expectedVin);
             }
 
             if (Encoding.UTF8.GetByteCount(text) > MaxPayloadBytes) {
-                report.Errors.Add("Input text exceeds maximum allowed size (16 MB).");
+                AddError(report, "ErrPkgTooLarge", "Input text exceeds maximum allowed size (16 MB).");
                 return FinalizeReport(report, expectedVin);
             }
 
@@ -192,7 +222,7 @@ namespace Bridge.IstaManualAuth
                 if (!TryDecodePemCertificate(trimmed, out der)) {
                     report.Kind = InspectedPackageKind.X509Certificate;
                     report.CertValidity = CertValidityState.Invalid;
-                    report.Errors.Add("Invalid PEM certificate payload.");
+                    AddError(report, "ErrPkgPemInvalid", "Invalid PEM certificate payload.");
                     return FinalizeReport(report, expectedVin);
                 }
                 InspectX509Bytes(der, "PEM", report, utcNow);
@@ -204,7 +234,7 @@ namespace Bridge.IstaManualAuth
                 return InspectBytes(decoded, report.SourceName, expectedVin, utcNow);
             }
 
-            report.Errors.Add("Unrecognized text format. Expected JSON, XML, PEM, or Base64 payload.");
+            AddError(report, "ErrPkgUnknownFormat", "Unrecognized text format. Expected JSON, XML, PEM, or Base64 payload.");
             return FinalizeReport(report, expectedVin);
         }
 
@@ -219,11 +249,11 @@ namespace Bridge.IstaManualAuth
             report.SourceName = sourceName ?? string.Empty;
 
             if (bytes == null || bytes.Length == 0) {
-                report.Errors.Add("Input payload is empty.");
+                AddError(report, "ErrPkgEmpty", "Input payload is empty.");
                 return FinalizeReport(report, expectedVin);
             }
             if (bytes.Length > MaxPayloadBytes) {
-                report.Errors.Add("Input payload exceeds maximum allowed size (16 MB).");
+                AddError(report, "ErrPkgTooLarge", "Input payload exceeds maximum allowed size (16 MB).");
                 return FinalizeReport(report, expectedVin);
             }
 
@@ -248,7 +278,13 @@ namespace Bridge.IstaManualAuth
             }
 
             if (LooksLikeBinaryFsc(bytes) || String.Equals(ext, ".fsc", StringComparison.OrdinalIgnoreCase)) {
-                InspectBinaryFsc(bytes, report);
+                byte[] unsignedData;
+                byte[] sig;
+                int appNo, upgIdx;
+                InspectBinaryFsc(bytes, report, out appNo, out upgIdx, out unsignedData, out sig);
+                if (report.Errors.Count == 0) {
+                    AddError(report, "ErrPkgFscNeedCert", "Standalone binary .fsc requires a companion certificate (.der/.cer/.crt).");
+                }
                 return FinalizeReport(report, expectedVin);
             }
 
@@ -257,7 +293,7 @@ namespace Bridge.IstaManualAuth
                 return FinalizeReport(report, expectedVin);
             }
 
-            report.Errors.Add("Unsupported or unrecognized binary payload.");
+            AddError(report, "ErrPkgUnknownFormat", "Unsupported or unrecognized binary payload.");
             return FinalizeReport(report, expectedVin);
         }
 
@@ -268,11 +304,11 @@ namespace Bridge.IstaManualAuth
                 root = StrictJson.ParseObject(jsonText);
             }
             catch (JsonFormatException ex) {
-                report.Errors.Add("Invalid JSON: " + ex.Message);
+                AddError(report, "ErrPkgJsonInvalid", "Invalid JSON: " + ex.Message);
                 return;
             }
             catch (Exception ex) {
-                report.Errors.Add("JSON parse failure: " + ex.Message);
+                AddError(report, "ErrPkgJsonInvalid", "JSON parse failure: " + ex.Message);
                 return;
             }
 
@@ -286,32 +322,28 @@ namespace Bridge.IstaManualAuth
                 if (String.IsNullOrEmpty(report.Vin)) {
                     report.Vin = vin;
                 } else if (!VinMatches(report.Vin, vin)) {
-                    report.Errors.Add("Conflicting VIN17 values across entries: " + report.Vin + " vs " + vin);
+                    AddError(report, "ErrPkgVinConflict", "Conflicting VIN17 values across entries: " + report.Vin + " vs " + vin, report.Vin, vin);
                 }
             }
 
-            // Sec4Diag response (certificate / certificateChain)
             if (HasAnyKeyIgnoreCase(root, "certificate", "certificateChain")) {
                 if (report.Kind == InspectedPackageKind.Unknown) report.Kind = InspectedPackageKind.Sec4Diag;
                 InspectSec4DiagObject(root, report, utcNow);
                 return;
             }
 
-            // Secure Coding 2.0 SCB response (signedNcd / BTLD-SGBM-NO / CAFD-SGBM-ID)
             if (HasAnyKeyIgnoreCase(root, "signedNcd", "ncdList", "scbResult")) {
                 if (report.Kind == InspectedPackageKind.Unknown) report.Kind = InspectedPackageKind.SecureCodingJson;
                 InspectSecureCodingObject(root, report);
                 return;
             }
 
-            // ECU validation response
             if (HasAnyKeyIgnoreCase(root, "certificates", "ecuCertificates", "certificateBindings", "ecuBindings", "validationResults", "ecuValidation", "bindings", "certList", "keypacks", "ecuValidationResponse")) {
                 if (report.Kind == InspectedPackageKind.Unknown) report.Kind = InspectedPackageKind.EcuValidation;
                 InspectEcuValidationObject(root, report, utcNow);
                 return;
             }
 
-            // KDS offline JSON inside KDS archive/entry without TokenPackage wrapper
             if (HasAnyKeyIgnoreCase(root, "TokenPackage", "SfaPackage", "Protection", "SecureEcuMode", "UnlockedUntil")) {
                 bool isKds = LooksLikeKdsObject(root, entryPrefix);
                 bool isSem = HasAnyKeyIgnoreCase(root, "Protection", "SecureEcuMode", "UnlockedUntil") ||
@@ -336,20 +368,19 @@ namespace Bridge.IstaManualAuth
                 return;
             }
 
-            // Detect request payloads pasted by mistake
             if (HasAnyKeyIgnoreCase(root, "TokenRequests", "certReqProfile", "publicKey", "calculateNcd", "ncdRequest", "calcEcuData", "ecuValidationRequest", "needed")
                 || String.Equals(GetStringIgnoreCase(root, "flow"), "KdsOffline", StringComparison.OrdinalIgnoreCase)) {
-                report.Errors.Add("This appears to be a request file rather than a response package.");
+                AddError(report, "ErrPkgIsRequest", "This appears to be a request file rather than a response package.");
                 return;
             }
 
-            report.Errors.Add("JSON payload does not match any supported offline response schema.");
+            AddError(report, "ErrPkgJsonSchema", "JSON payload does not match any supported offline response schema.");
         }
 
         private static void InspectSec4DiagObject(JsonObject root, InspectedPackageReport report, DateTime utcNow)
         {
             if (String.IsNullOrEmpty(report.Vin)) {
-                report.Errors.Add("Sec4Diag response is missing vin17.");
+                AddError(report, "ErrPkgSec4DiagVinMissing", "Sec4Diag response is missing vin17.");
             }
 
             string certB64 = GetStringIgnoreCase(root, "certificate");
@@ -357,7 +388,7 @@ namespace Bridge.IstaManualAuth
                 AddBase64Certificate(certB64, "certificate", report, utcNow);
                 report.ItemCount++;
             } else {
-                report.Errors.Add("Sec4Diag response is missing certificate.");
+                AddError(report, "ErrPkgSec4DiagCertMissing", "Sec4Diag response is missing certificate.");
             }
 
             JsonArray chain = GetValueIgnoreCase(root, "certificateChain") as JsonArray;
@@ -365,7 +396,7 @@ namespace Bridge.IstaManualAuth
                 for (int i = 0; i < chain.Count; i++) {
                     string entryB64 = chain[i] != null ? chain[i].AsString() : null;
                     if (String.IsNullOrWhiteSpace(entryB64)) {
-                        report.Errors.Add(String.Format(CultureInfo.InvariantCulture, "Empty entry at certificateChain[{0}].", i));
+                        AddError(report, "ErrPkgSec4DiagChainEmpty", String.Format(CultureInfo.InvariantCulture, "Empty entry at certificateChain[{0}].", i), i.ToString(CultureInfo.InvariantCulture));
                     } else {
                         AddBase64Certificate(entryB64, String.Format(CultureInfo.InvariantCulture, "certificateChain[{0}]", i), report, utcNow);
                         report.ItemCount++;
@@ -377,21 +408,21 @@ namespace Bridge.IstaManualAuth
         private static void InspectSecureCodingObject(JsonObject root, InspectedPackageReport report)
         {
             if (String.IsNullOrEmpty(report.Vin)) {
-                report.Errors.Add("SecureCoding SCB response is missing VIN17.");
+                AddError(report, "ErrPkgScVinMissing", "SecureCoding SCB response is missing VIN17.");
             }
             InspectStatusField(root, report, true);
 
             JsonArray arr = GetValueIgnoreCase(root, "signedNcd") as JsonArray;
             if (arr == null) arr = GetValueIgnoreCase(root, "ncdList") as JsonArray;
             if (arr == null || arr.Count == 0) {
-                report.Errors.Add("SecureCoding response contains no signedNcd entries.");
+                AddError(report, "ErrPkgScNoNcd", "SecureCoding response contains no signedNcd entries.");
                 return;
             }
 
             for (int i = 0; i < arr.Count; i++) {
                 JsonObject item = arr[i] as JsonObject;
                 if (item == null) {
-                    report.Errors.Add(String.Format(CultureInfo.InvariantCulture, "signedNcd[{0}] is not a JSON object.", i));
+                    AddError(report, "ErrPkgScItemInvalid", String.Format(CultureInfo.InvariantCulture, "signedNcd[{0}] is not a JSON object.", i), i.ToString(CultureInfo.InvariantCulture));
                     continue;
                 }
                 string btld = GetStringIgnoreCase(item, "BTLD-SGBM-NO");
@@ -403,10 +434,10 @@ namespace Bridge.IstaManualAuth
                 if (String.IsNullOrEmpty(ncdData)) ncdData = GetStringIgnoreCase(item, "data");
 
                 if (String.IsNullOrEmpty(cafd) && String.IsNullOrEmpty(btld)) {
-                    report.Errors.Add(String.Format(CultureInfo.InvariantCulture, "signedNcd[{0}] lacks BTLD-SGBM-NO and CAFD-SGBM-ID.", i));
+                    AddError(report, "ErrPkgScTargetMissing", String.Format(CultureInfo.InvariantCulture, "signedNcd[{0}] lacks BTLD-SGBM-NO and CAFD-SGBM-ID.", i), i.ToString(CultureInfo.InvariantCulture));
                 }
                 if (String.IsNullOrWhiteSpace(ncdData)) {
-                    report.Warnings.Add(String.Format(CultureInfo.InvariantCulture, "signedNcd[{0}] has empty ncd payload.", i));
+                    AddWarning(report, "WarnPkgScEmptyNcd", String.Format(CultureInfo.InvariantCulture, "signedNcd[{0}] has empty ncd payload.", i), i.ToString(CultureInfo.InvariantCulture));
                 }
                 string label = !String.IsNullOrEmpty(cafd) ? cafd : btld;
                 if (!String.IsNullOrEmpty(btld) && !String.IsNullOrEmpty(cafd)) label = btld + " / " + cafd;
@@ -425,7 +456,7 @@ namespace Bridge.IstaManualAuth
                 if (!String.IsNullOrEmpty(innerVin)) {
                     if (String.IsNullOrEmpty(report.Vin)) report.Vin = innerVin;
                     else if (!VinMatches(report.Vin, innerVin))
-                        report.Errors.Add("Conflicting VIN17 in ecuValidationResponse: " + report.Vin + " vs " + innerVin);
+                        AddError(report, "ErrPkgVinConflict", "Conflicting VIN17 in ecuValidationResponse: " + report.Vin + " vs " + innerVin, report.Vin, innerVin);
                 }
             }
 
@@ -434,7 +465,7 @@ namespace Bridge.IstaManualAuth
             if (String.IsNullOrEmpty(errCode) && nested != null) errCode = ReadScalarString(GetValueIgnoreCase(nested, "errorCode"));
             if (String.IsNullOrEmpty(errMsg) && nested != null) errMsg = ReadScalarString(GetValueIgnoreCase(nested, "errorMessage"));
             if (!String.IsNullOrEmpty(errCode) && !String.Equals(errCode.Trim(), "0", StringComparison.OrdinalIgnoreCase)) {
-                report.Errors.Add("ECU validation returned errorCode=" + errCode + (String.IsNullOrEmpty(errMsg) ? string.Empty : (" (" + errMsg + ")")));
+                AddError(report, "ErrPkgEcuValErrCode", "ECU validation returned errorCode=" + errCode + (String.IsNullOrEmpty(errMsg) ? string.Empty : (" (" + errMsg + ")")), errCode);
             }
             InspectStatusField(root, report, false);
             if (nested != null) InspectStatusField(nested, report, false);
@@ -443,7 +474,7 @@ namespace Bridge.IstaManualAuth
             if (list == null && target != root) list = FindFirstEcuValidationArray(root);
 
             if (list == null || list.Count == 0) {
-                report.Errors.Add("ECU validation response contains no certificate/binding entries.");
+                AddError(report, "ErrPkgEcuValNoItems", "ECU validation response contains no certificate/binding entries.");
                 return;
             }
 
@@ -494,8 +525,8 @@ namespace Bridge.IstaManualAuth
                            || String.Equals(trimmed, "OK", StringComparison.OrdinalIgnoreCase)
                            || String.Equals(trimmed, "0", StringComparison.OrdinalIgnoreCase));
                     if (!ok) {
-                        report.Errors.Add("Response returned failure status code=" + trimmed
-                            + (String.IsNullOrWhiteSpace(errMsg) ? string.Empty : (" (" + errMsg + ")")));
+                        AddError(report, "ErrPkgStatusFail", "Response returned failure status code=" + trimmed
+                            + (String.IsNullOrWhiteSpace(errMsg) ? string.Empty : (" (" + errMsg + ")")), trimmed);
                     }
                 }
                 return;
@@ -517,7 +548,7 @@ namespace Bridge.IstaManualAuth
                            || String.Equals(trimmed, "0200", StringComparison.OrdinalIgnoreCase)
                            || String.Equals(trimmed, "0", StringComparison.OrdinalIgnoreCase));
                     if (!ok) {
-                        report.Errors.Add("Response returned failure status=" + trimmed);
+                        AddError(report, "ErrPkgStatusFail", "Response returned failure status=" + trimmed, trimmed);
                     }
                 }
             }
@@ -526,34 +557,26 @@ namespace Bridge.IstaManualAuth
         private static void InspectTokenPackageObject(JsonObject root, InspectedPackageReport report)
         {
             if (String.IsNullOrEmpty(report.Vin)) {
-                report.Errors.Add("Token response is missing VIN17.");
+                AddError(report, "ErrPkgTokenVinMissing", "Token response is missing VIN17.");
             }
 
             JsonNode verNode = GetValueIgnoreCase(root, "MessageFormatVersion");
-            if (verNode != null && verNode.AsInt64().HasValue) {
-                report.FormatVersion = (int)verNode.AsInt64().Value;
+            long? verNum = verNode != null ? verNode.AsInt64() : null;
+            if (!verNum.HasValue || (verNum.Value != 1 && verNum.Value != 2)) {
+                AddError(report, "ErrPkgTokenVersion", "Token response requires integer MessageFormatVersion (1 or 2).");
+            } else {
+                report.FormatVersion = (int)verNum.Value;
             }
 
             JsonObject statusObj = GetValueIgnoreCase(root, "Status") as JsonObject;
-            if (statusObj != null) {
-                JsonNode overallNode = GetValueIgnoreCase(statusObj, "Overall");
-                long parsedOverall = 0;
-                bool hasOverall = false;
-                if (overallNode != null && overallNode.AsInt64().HasValue) {
-                    parsedOverall = overallNode.AsInt64().Value;
-                    hasOverall = true;
-                } else if (overallNode != null) {
-                    string overallStr = ReadScalarString(overallNode);
-                    if (!String.IsNullOrWhiteSpace(overallStr) &&
-                        Int64.TryParse(overallStr.Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out parsedOverall)) {
-                        hasOverall = true;
-                    }
-                }
-                if (hasOverall) {
-                    report.OverallStatus = "Overall=" + parsedOverall.ToString(CultureInfo.InvariantCulture);
-                    if (parsedOverall != 0) {
-                        report.Warnings.Add("Nonzero status Overall=" + parsedOverall.ToString(CultureInfo.InvariantCulture));
-                    }
+            JsonNode overallNode = statusObj != null ? GetValueIgnoreCase(statusObj, "Overall") : null;
+            long? overallNum = overallNode != null ? overallNode.AsInt64() : null;
+            if (statusObj == null || !overallNum.HasValue) {
+                AddError(report, "ErrPkgTokenStatusOverall", "Token response requires Status object with integer Overall.");
+            } else {
+                report.OverallStatus = "Overall=" + overallNum.Value.ToString(CultureInfo.InvariantCulture);
+                if (overallNum.Value != 0) {
+                    AddWarning(report, "WarnPkgNonZeroOverall", "Nonzero status Overall=" + overallNum.Value.ToString(CultureInfo.InvariantCulture), overallNum.Value.ToString(CultureInfo.InvariantCulture));
                 }
             }
 
@@ -566,25 +589,25 @@ namespace Bridge.IstaManualAuth
                     if (!String.IsNullOrEmpty(target)) report.TargetIds.Add(target);
                     return;
                 }
-                report.Errors.Add("Response is missing TokenPackage array.");
+                AddError(report, "ErrPkgTokenNoPkg", "Response is missing TokenPackage array.");
                 return;
             }
 
             if (pkg.Count == 0) {
-                report.Errors.Add("TokenPackage array is empty.");
+                AddError(report, "ErrPkgTokenEmptyPkg", "TokenPackage array is empty.");
                 return;
             }
 
             for (int i = 0; i < pkg.Count; i++) {
                 JsonObject tok = pkg[i] as JsonObject;
                 if (tok == null) {
-                    report.Errors.Add(String.Format(CultureInfo.InvariantCulture, "TokenPackage[{0}] is not a JSON object.", i));
+                    AddError(report, "ErrPkgTokenItemInvalid", String.Format(CultureInfo.InvariantCulture, "TokenPackage[{0}] is not a JSON object.", i), i.ToString(CultureInfo.InvariantCulture));
                     continue;
                 }
                 string feat = GetFirstNonEmptyString(tok, "Feature", "FeatureId");
                 string addr = ReadAddressString(tok, "DiagnosisAddress", "DiagAddr");
                 if (String.IsNullOrEmpty(feat)) {
-                    report.Errors.Add(String.Format(CultureInfo.InvariantCulture, "TokenPackage[{0}] is missing Feature.", i));
+                    AddError(report, "ErrPkgTokenMissingFeature", String.Format(CultureInfo.InvariantCulture, "TokenPackage[{0}] is missing Feature.", i), i.ToString(CultureInfo.InvariantCulture));
                 }
                 if (!String.IsNullOrEmpty(addr) || !String.IsNullOrEmpty(feat)) {
                     report.TargetIds.Add((String.IsNullOrEmpty(addr) ? "Vehicle" : addr) + ":" + (String.IsNullOrEmpty(feat) ? "?" : feat));
@@ -614,17 +637,19 @@ namespace Bridge.IstaManualAuth
             try {
                 using (ZipArchive archive = new ZipArchive(ms, ZipArchiveMode.Read, false)) {
                     if (archive.Entries.Count == 0) {
-                        report.Errors.Add("ZIP archive is empty.");
+                        AddError(report, "ErrPkgZipEmpty", "ZIP archive is empty.");
                         return;
                     }
                     if (archive.Entries.Count > MaxZipEntries) {
-                        report.Errors.Add(String.Format(CultureInfo.InvariantCulture, "ZIP archive exceeds maximum entry count ({0}).", MaxZipEntries));
+                        AddError(report, "ErrPkgZipTooMany", String.Format(CultureInfo.InvariantCulture, "ZIP archive exceeds maximum entry count ({0}).", MaxZipEntries), MaxZipEntries.ToString(CultureInfo.InvariantCulture));
                         return;
                     }
 
                     long totalBytes = 0;
                     List<string> jsonEntries = new List<string>();
                     List<string> ncdEntries = new List<string>();
+                    List<KeyValuePair<byte[], byte[]>> zipFscPayloads = new List<KeyValuePair<byte[], byte[]>>();
+                    List<byte[]> zipCerts = new List<byte[]>();
                     bool hasFpXml = false;
                     int fscCount = 0;
                     bool archiveHasNcd = false;
@@ -642,7 +667,7 @@ namespace Bridge.IstaManualAuth
 
                         string pathError;
                         if (!TryValidateSafeZipEntryPath(normalizedPath, out pathError)) {
-                            report.Errors.Add(pathError + " (" + normalizedPath + ")");
+                            AddError(report, "ErrPkgZipEntryPath", pathError + " (" + normalizedPath + ")", SafeGetFileName(normalizedPath));
                             return;
                         }
 
@@ -652,7 +677,7 @@ namespace Bridge.IstaManualAuth
                         }
 
                         if (entry.Length > MaxPayloadBytes) {
-                            report.Errors.Add("ZIP entry exceeds 16 MB limit: " + normalizedPath);
+                            AddError(report, "ErrPkgZipEntryTooLarge", "ZIP entry exceeds 16 MB limit: " + normalizedPath, SafeGetFileName(normalizedPath));
                             return;
                         }
 
@@ -664,7 +689,7 @@ namespace Bridge.IstaManualAuth
                             totalBytes += entryData.Length;
                         }
                         if (totalBytes > MaxPayloadBytes) {
-                            report.Errors.Add("ZIP total uncompressed size exceeds 16 MB limit.");
+                            AddError(report, "ErrPkgZipTotalTooLarge", "ZIP total uncompressed size exceeds 16 MB limit.");
                             return;
                         }
 
@@ -675,7 +700,7 @@ namespace Bridge.IstaManualAuth
                             report.Kind = InspectedPackageKind.SecureCodingNcdZip;
                             ExtractZipPathVin(normalizedPath, report);
                             if (entryData.Length == 0) {
-                                report.Errors.Add("Empty .ncd file in archive: " + normalizedPath);
+                                AddError(report, "ErrPkgZipEmptyNcd", "Empty .ncd file in archive: " + normalizedPath, fileName);
                             } else {
                                 ncdEntries.Add(fileName);
                                 report.TargetIds.Add(fileName);
@@ -697,32 +722,52 @@ namespace Bridge.IstaManualAuth
                         } else if (ext == ".fsc") {
                             fscCount++;
                             if (report.Kind == InspectedPackageKind.Unknown) report.Kind = InspectedPackageKind.FscSwt;
-                            InspectBinaryFsc(entryData, report);
+                            int binAppNo, binUpgIdx;
+                            byte[] unsignedData, sig;
+                            InspectBinaryFsc(entryData, report, out binAppNo, out binUpgIdx, out unsignedData, out sig);
+                            if (unsignedData != null && sig != null) {
+                                zipFscPayloads.Add(new KeyValuePair<byte[], byte[]>(unsignedData, sig));
+                            }
                         } else if (ext == ".cer" || ext == ".der" || ext == ".crt") {
                             if (report.Kind == InspectedPackageKind.Unknown) report.Kind = InspectedPackageKind.FscSwt;
-                            AddCertificateBytes(entryData, fileName, report, utcNow, false);
+                            if (AddCertificateBytes(entryData, fileName, report, utcNow, false)) {
+                                zipCerts.Add(entryData);
+                            }
+                        }
+                    }
+
+                    if (zipFscPayloads.Count > 0) {
+                        if (zipCerts.Count == 0) {
+                            AddError(report, "ErrPkgFscNeedCert", "Binary .fsc in archive requires a companion certificate (.der/.cer/.crt).");
+                        } else {
+                            for (int i = 0; i < zipFscPayloads.Count; i++) {
+                                if (!MatchesAnyFscCert(zipFscPayloads[i].Key, zipFscPayloads[i].Value, zipCerts)) {
+                                    AddError(report, "ErrPkgFscBadSig", "FSC RSA-MD5 signature failed verification against archive certificate.");
+                                    break;
+                                }
+                            }
                         }
                     }
 
                     if (report.Kind == InspectedPackageKind.SecureCodingNcdZip) {
                         if (!hasFpXml) {
-                            report.Warnings.Add("Precomputed .ncd archive does not contain fp.xml.");
+                            AddWarning(report, "WarnPkgNoFpXml", "Precomputed .ncd archive does not contain fp.xml.");
                         }
                         if (ncdEntries.Count == 0 && report.Errors.Count == 0) {
-                            report.Errors.Add("Archive contains no valid .ncd payloads.");
+                            AddError(report, "ErrPkgZipNoNcd", "Archive contains no valid .ncd payloads.");
                         }
                     } else if (jsonEntries.Count > 1 && report.Kind == InspectedPackageKind.SfaToken) {
                         report.Kind = InspectedPackageKind.KdsOffline;
                     } else if (jsonEntries.Count == 0 && ncdEntries.Count == 0 && fscCount == 0 && report.Certificates.Count == 0 && report.Errors.Count == 0) {
-                        report.Errors.Add("ZIP archive contains no recognized response files.");
+                        AddError(report, "ErrPkgZipNoFiles", "ZIP archive contains no recognized response files.");
                     }
                 }
             }
             catch (InvalidDataException ex) {
-                report.Errors.Add("Invalid ZIP archive: " + ex.Message);
+                AddError(report, "ErrPkgZipInvalid", "Invalid ZIP archive: " + ex.Message);
             }
             catch (ArgumentException ex) {
-                report.Errors.Add("Invalid ZIP entry path: " + ex.Message);
+                AddError(report, "ErrPkgZipEntryPath", "Invalid ZIP entry path: " + ex.Message, string.Empty);
             }
             finally {
                 ms.Dispose();
@@ -738,7 +783,7 @@ namespace Bridge.IstaManualAuth
                 obj = StrictJson.ParseObject(text);
             }
             catch (Exception ex) {
-                report.Errors.Add("Invalid JSON in " + entryPath + ": " + ex.Message);
+                AddError(report, "ErrPkgJsonInvalid", "Invalid JSON in " + entryPath + ": " + ex.Message);
                 return;
             }
             InspectJsonObject(obj, report, utcNow, entryPath);
@@ -755,7 +800,7 @@ namespace Bridge.IstaManualAuth
                 }
             }
             catch (Exception ex) {
-                report.Errors.Add("Invalid or unsafe XML in " + entryPath + ": " + ex.Message);
+                AddError(report, "ErrPkgXmlInvalid", "Invalid or unsafe XML in " + entryPath + ": " + ex.Message);
             }
         }
 
@@ -770,6 +815,8 @@ namespace Bridge.IstaManualAuth
             string lastUpgIdx = null;
             int foundFscNodes = 0;
             List<string> xmlTargets = new List<string>();
+            List<KeyValuePair<byte[], byte[]>> xmlFscs = new List<KeyValuePair<byte[], byte[]>>();
+            List<byte[]> xmlCerts = new List<byte[]>();
 
             try {
                 string currentElement = null;
@@ -809,25 +856,31 @@ namespace Bridge.IstaManualAuth
                                     if (TryDecodeBase64(val, out fscBytes) && fscBytes.Length > 0) {
                                         foundFscNodes++;
                                         int binAppNo, binUpgIdx;
-                                        InspectBinaryFsc(fscBytes, report, out binAppNo, out binUpgIdx);
+                                        byte[] unsignedData, sig;
+                                        InspectBinaryFsc(fscBytes, report, out binAppNo, out binUpgIdx, out unsignedData, out sig);
+                                        if (unsignedData != null && sig != null) {
+                                            xmlFscs.Add(new KeyValuePair<byte[], byte[]>(unsignedData, sig));
+                                        }
                                         if (binAppNo >= 0 && !String.IsNullOrEmpty(lastAppNo)) {
                                             int xmlApp;
                                             if (TryParseHexInt(lastAppNo, out xmlApp) && xmlApp != binAppNo) {
-                                                report.Errors.Add(String.Format(CultureInfo.InvariantCulture,
-                                                    "XML applicationNo ({0}) does not match binary <fsc> AppNo (0x{1:X4}).", lastAppNo, binAppNo));
+                                                AddError(report, "ErrPkgXmlAppMismatch", String.Format(CultureInfo.InvariantCulture,
+                                                    "XML applicationNo ({0}) does not match binary <fsc> AppNo (0x{1:X4}).", lastAppNo, binAppNo),
+                                                    lastAppNo, String.Format(CultureInfo.InvariantCulture, "0x{0:X4}", binAppNo));
                                             }
                                         }
                                         if (binUpgIdx >= 0 && !String.IsNullOrEmpty(lastUpgIdx)) {
                                             int xmlUpg;
                                             if (TryParseHexInt(lastUpgIdx, out xmlUpg) && xmlUpg != binUpgIdx) {
-                                                report.Errors.Add(String.Format(CultureInfo.InvariantCulture,
-                                                    "XML upgradeIndex ({0}) does not match binary <fsc> UpgradeIndex (0x{1:X4}).", lastUpgIdx, binUpgIdx));
+                                                AddError(report, "ErrPkgXmlUiMismatch", String.Format(CultureInfo.InvariantCulture,
+                                                    "XML upgradeIndex ({0}) does not match binary <fsc> UpgradeIndex (0x{1:X4}).", lastUpgIdx, binUpgIdx),
+                                                    lastUpgIdx, String.Format(CultureInfo.InvariantCulture, "0x{0:X4}", binUpgIdx));
                                             }
                                         }
                                         lastAppNo = null;
                                         lastUpgIdx = null;
                                     } else {
-                                        report.Errors.Add("Invalid or empty Base64 in <fsc> element.");
+                                        AddError(report, "ErrPkgFscInvalid", "Invalid or empty Base64 in <fsc> element.");
                                     }
                                 } else if (String.Equals(elemName, "fscCert", StringComparison.OrdinalIgnoreCase) ||
                                            String.Equals(elemName, "sigCert", StringComparison.OrdinalIgnoreCase) ||
@@ -835,10 +888,12 @@ namespace Bridge.IstaManualAuth
                                     if (!String.IsNullOrEmpty(val)) {
                                         byte[] certBytes;
                                         if (TryDecodeBase64(val, out certBytes) && certBytes.Length > 0) {
-                                            AddCertificateBytes(certBytes, elemName, report, utcNow, false);
+                                            if (AddCertificateBytes(certBytes, elemName, report, utcNow, false)) {
+                                                xmlCerts.Add(certBytes);
+                                            }
                                         } else {
                                             report.CertValidity = MergeCertState(report.CertValidity, CertValidityState.Invalid);
-                                            report.Errors.Add("Invalid Base64 certificate in <" + elemName + "> element.");
+                                            AddError(report, "ErrPkgCertInvalid", "Invalid Base64 certificate in <" + elemName + "> element.", elemName);
                                         }
                                     }
                                 }
@@ -848,11 +903,11 @@ namespace Bridge.IstaManualAuth
                 }
             }
             catch (XmlException ex) {
-                report.Errors.Add("XML rejected (syntax or prohibited DTD): " + ex.Message);
+                AddError(report, "ErrPkgXmlInvalid", "XML rejected (syntax or prohibited DTD): " + ex.Message);
                 return;
             }
             catch (Exception ex) {
-                report.Errors.Add("XML inspection failed: " + ex.Message);
+                AddError(report, "ErrPkgXmlInvalid", "XML inspection failed: " + ex.Message);
                 return;
             }
 
@@ -860,10 +915,19 @@ namespace Bridge.IstaManualAuth
             for (int i = 0; i < xmlTargets.Count; i++) {
                 if (!report.TargetIds.Contains(xmlTargets[i])) report.TargetIds.Add(xmlTargets[i]);
             }
-            if (foundFscNodes == 0) report.ItemCount += xmlTargets.Count;
 
-            if (report.ItemCount == 0 && foundFscNodes == 0 && report.Errors.Count == 0) {
-                report.Errors.Add("XML does not contain recognized FSC/SWT elements (applicationNo or fsc).");
+            if (foundFscNodes == 0) {
+                AddError(report, "ErrPkgFscInvalid", "XML does not contain a valid <fsc> element.");
+                return;
+            }
+
+            if (xmlFscs.Count > 0 && xmlCerts.Count > 0) {
+                for (int i = 0; i < xmlFscs.Count; i++) {
+                    if (!MatchesAnyFscCert(xmlFscs[i].Key, xmlFscs[i].Value, xmlCerts)) {
+                        AddError(report, "ErrPkgFscBadSig", "FSC RSA-MD5 signature failed verification against XML certificate.");
+                        break;
+                    }
+                }
             }
         }
 
@@ -874,7 +938,7 @@ namespace Bridge.IstaManualAuth
             if (String.IsNullOrEmpty(report.Vin)) {
                 report.Vin = clean;
             } else if (!VinMatches(report.Vin, clean)) {
-                report.Errors.Add("Conflicting VIN in XML: " + report.Vin + " vs " + clean);
+                AddError(report, "ErrPkgVinConflict", "Conflicting VIN in XML: " + report.Vin + " vs " + clean, report.Vin, clean);
             } else if (clean.Length > report.Vin.Length) {
                 report.Vin = clean;
             }
@@ -898,23 +962,18 @@ namespace Bridge.IstaManualAuth
             upgIdx = null;
         }
 
-        private static void InspectBinaryFsc(byte[] data, InspectedPackageReport report)
-        {
-            int ignoredAppNo;
-            int ignoredUpgIdx;
-            InspectBinaryFsc(data, report, out ignoredAppNo, out ignoredUpgIdx);
-        }
-
-        private static void InspectBinaryFsc(byte[] data, InspectedPackageReport report, out int parsedAppNo, out int parsedUpgIdx)
+        private static void InspectBinaryFsc(byte[] data, InspectedPackageReport report, out int parsedAppNo, out int parsedUpgIdx, out byte[] unsignedData, out byte[] signature)
         {
             parsedAppNo = -1;
             parsedUpgIdx = -1;
+            unsignedData = null;
+            signature = null;
             if (report.Kind == InspectedPackageKind.Unknown) report.Kind = InspectedPackageKind.FscSwt;
             const int MinimalSize = 179;
             const int SignatureSize = 128;
 
             if (data == null || data.Length < MinimalSize) {
-                report.Errors.Add("Binary FSC payload is shorter than minimum valid size (179 bytes).");
+                AddError(report, "ErrPkgFscTooShort", "Binary FSC payload is shorter than minimum valid size (179 bytes).");
                 return;
             }
 
@@ -929,20 +988,20 @@ namespace Bridge.IstaManualAuth
             else if (reqIdType == 1) reqIdLen = 2;
             else if (reqIdType == 2) reqIdLen = 5;
             else {
-                report.Errors.Add("Binary FSC has unsupported request ID type.");
+                AddError(report, "ErrPkgFscInvalid", "Binary FSC has unsupported request ID type.");
                 return;
             }
 
             pos = 23 + reqIdLen;
             if (pos >= data.Length) {
-                report.Errors.Add("Binary FSC truncated before VIN field.");
+                AddError(report, "ErrPkgFscInvalid", "Binary FSC truncated before VIN field.");
                 return;
             }
 
             byte individType = data[pos++];
             int vinLen = individType == 0 ? 0 : (individType == 1 ? 7 : (individType == 2 ? 17 : -1));
             if (vinLen < 0 || pos + vinLen >= data.Length) {
-                report.Errors.Add("Binary FSC has invalid individualization/VIN block.");
+                AddError(report, "ErrPkgFscInvalid", "Binary FSC has invalid individualization/VIN block.");
                 return;
             }
 
@@ -952,30 +1011,30 @@ namespace Bridge.IstaManualAuth
             while (pos < data.Length && data[pos] != 0) {
                 pos++;
                 if (pos >= data.Length) {
-                    report.Errors.Add("Binary FSC truncated inside validity block.");
+                    AddError(report, "ErrPkgFscInvalid", "Binary FSC truncated inside validity block.");
                     return;
                 }
                 int condLen = data[pos++];
                 if (pos + condLen > data.Length) {
-                    report.Errors.Add("Binary FSC validity length out of bounds.");
+                    AddError(report, "ErrPkgFscInvalid", "Binary FSC validity length out of bounds.");
                     return;
                 }
                 pos += condLen;
             }
             if (pos >= data.Length) {
-                report.Errors.Add("Binary FSC missing validity terminator.");
+                AddError(report, "ErrPkgFscInvalid", "Binary FSC missing validity terminator.");
                 return;
             }
             pos++;
 
             if (pos + 8 + 14 > data.Length) {
-                report.Errors.Add("Binary FSC truncated before timestamp.");
+                AddError(report, "ErrPkgFscInvalid", "Binary FSC truncated before timestamp.");
                 return;
             }
             pos += 8;
             int timeLen = data[pos + 12] == 90 ? 14 : 18;
             if (pos + timeLen >= data.Length) {
-                report.Errors.Add("Binary FSC timestamp out of bounds.");
+                AddError(report, "ErrPkgFscInvalid", "Binary FSC timestamp out of bounds.");
                 return;
             }
             pos += timeLen;
@@ -983,38 +1042,70 @@ namespace Bridge.IstaManualAuth
             while (pos < data.Length && data[pos] != 0) {
                 int extHeaderLen = data[pos++] & 127;
                 if (pos + extHeaderLen >= data.Length) {
-                    report.Errors.Add("Binary FSC extension header out of bounds.");
+                    AddError(report, "ErrPkgFscInvalid", "Binary FSC extension header out of bounds.");
                     return;
                 }
                 pos += extHeaderLen;
                 int extDataLen = data[pos++];
                 if (pos + extDataLen > data.Length) {
-                    report.Errors.Add("Binary FSC extension data out of bounds.");
+                    AddError(report, "ErrPkgFscInvalid", "Binary FSC extension data out of bounds.");
                     return;
                 }
                 pos += extDataLen;
             }
             if (pos >= data.Length) {
-                report.Errors.Add("Binary FSC missing extension terminator.");
+                AddError(report, "ErrPkgFscInvalid", "Binary FSC missing extension terminator.");
                 return;
             }
             pos++;
 
             if (pos + SignatureSize != data.Length) {
-                report.Errors.Add("Binary FSC trailing RSA-MD5 signature length mismatch.");
+                AddError(report, "ErrPkgFscInvalid", "Binary FSC trailing RSA-MD5 signature length mismatch.");
                 return;
             }
+
+            signature = new byte[SignatureSize];
+            Buffer.BlockCopy(data, pos, signature, 0, SignatureSize);
+            unsignedData = new byte[pos];
+            Buffer.BlockCopy(data, 0, unsignedData, 0, pos);
 
             if (!String.IsNullOrEmpty(fscVin)) {
                 if (String.IsNullOrEmpty(report.Vin)) report.Vin = fscVin;
                 else if (!VinMatches(report.Vin, fscVin)) {
-                    report.Errors.Add("Conflicting VIN in binary FSC: " + report.Vin + " vs " + fscVin);
+                    AddError(report, "ErrPkgVinConflict", "Conflicting VIN in binary FSC: " + report.Vin + " vs " + fscVin, report.Vin, fscVin);
                 }
             }
 
             string id = String.Format(CultureInfo.InvariantCulture, "0x{0:X4}/0x{1:X4}", appNo, upgIdx);
             if (!report.TargetIds.Contains(id)) report.TargetIds.Add(id);
             report.ItemCount++;
+        }
+
+        private static bool MatchesAnyFscCert(byte[] unsignedData, byte[] signature, List<byte[]> certs)
+        {
+            for (int i = 0; i < certs.Count; i++) {
+                if (VerifyFscRsaMd5Signature(unsignedData, signature, certs[i])) return true;
+            }
+            return false;
+        }
+
+        private static bool VerifyFscRsaMd5Signature(byte[] unsignedData, byte[] signature, byte[] certBytes)
+        {
+            if (unsignedData == null || signature == null || certBytes == null || certBytes.Length == 0)
+                return false;
+            try {
+                using (X509Certificate2 cert = new X509Certificate2(certBytes)) {
+                    System.Security.Cryptography.RSACryptoServiceProvider rsa = cert.PublicKey != null
+                        ? (cert.PublicKey.Key as System.Security.Cryptography.RSACryptoServiceProvider)
+                        : null;
+                    if (rsa == null) return false;
+                    string md5Oid = System.Security.Cryptography.CryptoConfig.MapNameToOID("MD5");
+                    return rsa.VerifyData(unsignedData, md5Oid, signature);
+                }
+            }
+            catch (Exception) {
+                return false;
+            }
         }
 
         private static void InspectX509Bytes(byte[] derBytes, string role, InspectedPackageReport report, DateTime utcNow)
@@ -1028,14 +1119,14 @@ namespace Bridge.IstaManualAuth
         {
             byte[] raw;
             if (!TryDecodeBase64(base64, out raw) || raw.Length == 0) {
-                report.Errors.Add("Invalid Base64 certificate in " + role + ".");
+                AddError(report, "ErrPkgCertInvalid", "Invalid Base64 certificate in " + role + ".", role);
                 report.CertValidity = MergeCertState(report.CertValidity, CertValidityState.Invalid);
                 return;
             }
             AddCertificateBytes(raw, role, report, utcNow, false);
         }
 
-        private static void AddCertificateBytes(byte[] raw, string role, InspectedPackageReport report, DateTime utcNow, bool warnOnlyOnFailure)
+        private static bool AddCertificateBytes(byte[] raw, string role, InspectedPackageReport report, DateTime utcNow, bool warnOnlyOnFailure)
         {
             try {
                 using (X509Certificate2 cert = new X509Certificate2(raw)) {
@@ -1044,25 +1135,30 @@ namespace Bridge.IstaManualAuth
                     CertValidityState state;
                     if (utcNow < notBefore) {
                         state = CertValidityState.Expired;
-                        report.Errors.Add(String.Format(CultureInfo.InvariantCulture, "Certificate '{0}' is not yet valid (NotBefore={1:yyyy-MM-dd}).", role, notBefore));
+                        AddError(report, "ErrPkgCertNotYetValid", String.Format(CultureInfo.InvariantCulture, "Certificate '{0}' is not yet valid (NotBefore={1:yyyy-MM-dd}).", role, notBefore),
+                            role, notBefore.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture));
                     } else if (utcNow > notAfter) {
                         state = CertValidityState.Expired;
-                        report.Errors.Add(String.Format(CultureInfo.InvariantCulture, "Certificate '{0}' expired (NotAfter={1:yyyy-MM-dd}).", role, notAfter));
+                        AddError(report, "ErrPkgCertExpired", String.Format(CultureInfo.InvariantCulture, "Certificate '{0}' expired (NotAfter={1:yyyy-MM-dd}).", role, notAfter),
+                            role, notAfter.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture));
                     } else if ((notAfter - utcNow).TotalDays <= ExpiryWarningDays) {
                         state = CertValidityState.ExpiringSoon;
-                        report.Warnings.Add(String.Format(CultureInfo.InvariantCulture, "Certificate '{0}' expires within {1} days ({2:yyyy-MM-dd}).", role, ExpiryWarningDays, notAfter));
+                        AddWarning(report, "WarnPkgCertSoon", String.Format(CultureInfo.InvariantCulture, "Certificate '{0}' expires within {1} days ({2:yyyy-MM-dd}).", role, ExpiryWarningDays, notAfter),
+                            role, notAfter.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture));
                     } else {
                         state = CertValidityState.Valid;
                     }
 
                     report.Certificates.Add(new InspectedCertInfo(role, cert.Subject, cert.Issuer, notBefore, notAfter, state, cert.Thumbprint));
                     report.CertValidity = MergeCertState(report.CertValidity, state);
+                    return true;
                 }
             }
             catch (Exception ex) {
                 report.CertValidity = MergeCertState(report.CertValidity, CertValidityState.Invalid);
-                if (warnOnlyOnFailure) report.Warnings.Add("Could not parse X.509 certificate in " + role + ": " + ex.Message);
-                else report.Errors.Add("Invalid X.509 certificate in " + role + ": " + ex.Message);
+                if (warnOnlyOnFailure) AddWarning(report, "WarnPkgCertUnparsed", "Could not parse X.509 certificate in " + role + ": " + ex.Message, role);
+                else AddError(report, "ErrPkgCertInvalid", "Invalid X.509 certificate in " + role + ": " + ex.Message, role);
+                return false;
             }
         }
 
@@ -1081,12 +1177,12 @@ namespace Bridge.IstaManualAuth
             if (!String.IsNullOrEmpty(cleanExpected)) {
                 if (String.IsNullOrEmpty(report.Vin)) {
                     report.VinMatched = false;
-                    report.Errors.Add("Expected VIN '" + cleanExpected + "' could not be verified because payload contains no VIN.");
+                    AddError(report, "ErrPkgVinMissing", "Expected VIN '" + cleanExpected + "' could not be verified because payload contains no VIN.", cleanExpected);
                 } else {
                     bool match = VinMatches(cleanExpected, report.Vin);
                     report.VinMatched = match;
                     if (!match) {
-                        report.Errors.Add("VIN mismatch: expected " + cleanExpected + ", found " + report.Vin + ".");
+                        AddError(report, "ErrPkgVinMismatch", "VIN mismatch: expected " + cleanExpected + ", found " + report.Vin + ".", cleanExpected, report.Vin);
                     }
                 }
             }
@@ -1255,11 +1351,11 @@ namespace Bridge.IstaManualAuth
                 return true;
             }
             catch (DecoderFallbackException) {
-                report.Errors.Add("Invalid UTF-8 encoding in " + entryPath + ".");
+                AddError(report, "ErrPkgZipBadUtf8", "Invalid UTF-8 encoding in " + entryPath + ".");
                 return false;
             }
             catch (ArgumentException ex) {
-                report.Errors.Add("Invalid UTF-8 encoding in " + entryPath + ": " + ex.Message);
+                AddError(report, "ErrPkgZipBadUtf8", "Invalid UTF-8 encoding in " + entryPath + ": " + ex.Message);
                 return false;
             }
         }
@@ -1275,7 +1371,7 @@ namespace Bridge.IstaManualAuth
                 if (String.IsNullOrEmpty(report.Vin)) {
                     report.Vin = upper;
                 } else if (!VinMatches(report.Vin, upper)) {
-                    report.Errors.Add("Conflicting VIN17 in archive path: " + report.Vin + " vs " + upper);
+                    AddError(report, "ErrPkgVinConflict", "Conflicting VIN17 in archive path: " + report.Vin + " vs " + upper);
                 }
             }
         }

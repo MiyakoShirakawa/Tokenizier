@@ -100,14 +100,14 @@ namespace Bridge.SfaPatch
                 case "OptEnetTitle": zh = "ENET 网线编程解锁"; en = "Enable ENET Programming"; ja = "ENET ケーブルプログラミング有効化"; break;
                 case "OptQuickTitle": zh = "显示隐藏安全与 FSC 入口"; en = "Show Hidden Security & FSC Actions"; ja = "非表示の安全・FSC メニュー表示"; break;
                 case "OptDiagTitle": zh = "显示隐藏诊断与未知故障码"; en = "Show Hidden Diag & Unknown DTCs"; ja = "隠し診断項目・未知故障コード表示"; break;
-                case "OptHygieneTitle": zh = "纯离线降噪与停止后台上报"; en = "Offline Speedup & Mute Telemetry"; ja = "オフライン軽量化・バックエンド抑止"; break;
+                case "OptHygieneTitle": zh = "纯离线提速与关闭诊断上报"; en = "Offline Speedup, Mute Reports"; ja = "オフライン高速化・送信抑止"; break;
                 case "OptStateOn": zh = "✓ 已启用"; en = "✓ Active"; ja = "✓ 有効"; break;
                 case "OptStateOff": zh = "— 未启用"; en = "— Inactive"; ja = "— 未適用"; break;
                 case "OptStatePartial": zh = "! 部分启用"; en = "! Partial"; ja = "! 一部適用"; break;
                 case "OptApply": zh = "应用优化"; en = "Apply Selected"; ja = "選択を適用"; break;
                 case "OptRestore": zh = "还原默认"; en = "Restore Original"; ja = "元に戻す"; break;
                 case "OptKeyCount": zh = "{0} 项"; en = "{0} keys"; ja = "{0} 項目"; break;
-                case "OptReadyStatus": zh = "勾选后应用优化（已自动记录原始值备份）"; en = "Select groups to apply (original values backed up automatically)"; ja = "項目を選択して適用（元値は自動で安全にバックアップされます）"; break;
+                case "OptReadyStatus": zh = ""; en = ""; ja = ""; break;
                 case "OptApplied": zh = "已应用 {0} 项注册表优化。"; en = "Applied {0} registry optimizations."; ja = "{0} 件の最適化を適用しました。"; break;
                 case "OptRestored": zh = "已还原 {0} 项原始注册表设置。"; en = "Restored {0} original registry values."; ja = "{0} 件の元のレジストリ設定を復元しました。"; break;
 
@@ -121,13 +121,15 @@ namespace Bridge.SfaPatch
                 case "ToolSettingsSaveFail": zh = "✗ 保存失败"; en = "✗ Save failed"; ja = "✗ 保存失敗"; break;
                 case "ErrWatchDirRequired": zh = "启用自动交付时请先选择监听目录。"; en = "Select a watch folder before enabling."; ja = "有効化するには監視フォルダを指定してください。"; break;
                 case "ErrWatchDirInvalid": zh = "监听目录不能是网络路径、磁盘根目录或系统目录。"; en = "Watch folder cannot be network, drive root, or system directory."; ja = "ネットワーク・ドライブ直下・システムフォルダは指定できません。"; break;
+                case "ErrWatchDirMissing": zh = "指定的监听目录不存在，请先创建或重新选择。"; en = "The specified watch folder does not exist."; ja = "指定された監視フォルダが存在しません。"; break;
+                case "ErrWatchDirReparse": zh = "监听目录不能是符号链接或联接，请选择实际目录。"; en = "Watch folder cannot be a symbolic link or junction."; ja = "監視フォルダにリンクやジャンクションは指定できません。"; break;
 
                 case "ToolVerifyTitle": zh = "离线包事前校验"; en = "Offline Reply Pre-Validator"; ja = "応答パッケージ事前検証"; break;
                 case "ToolOpenFile": zh = "选择文件"; en = "Open File"; ja = "ファイル選択"; break;
                 case "ToolInspectPaste": zh = "校验文本"; en = "Validate Text"; ja = "テキスト検証"; break;
                 case "VerifyPass": zh = "✓ 校验通过"; en = "✓ VALID"; ja = "✓ 検証合格"; break;
                 case "VerifyFail": zh = "✗ 校验未通过"; en = "✗ INVALID"; ja = "✗ 検証エラー"; break;
-                case "VerifyEmpty": zh = "拖拽 .json/.zip/.xml/.fsc/.cer 至下方，或粘贴文本后点击校验"; en = "Drop .json/.zip/.xml/.fsc/.cer here or paste text above"; ja = "ファイル(.json/.zip/.xml/.fsc/.cer)をドロップまたは貼り付けて検証"; break;
+                case "VerifyEmpty": zh = "尚未选择验证内容"; en = "No package selected"; ja = "検証対象が未選択です"; break;
                 case "VerifyFileFilter": zh = "离线包文件 (*.json;*.zip;*.xml;*.fsc;*.der;*.cer)|*.json;*.zip;*.xml;*.fsc;*.der;*.cer|所有文件 (*.*)|*.*"; en = "Offline Packages (*.json;*.zip;*.xml;*.fsc;*.der;*.cer)|*.json;*.zip;*.xml;*.fsc;*.der;*.cer|All Files (*.*)|*.*"; ja = "応答パッケージ (*.json;*.zip;*.xml;*.fsc;*.der;*.cer)|*.json;*.zip;*.xml;*.fsc;*.der;*.cer|すべてのファイル (*.*)|*.*"; break;
 
                 case "StatusReady": zh = "就绪"; en = "Ready"; ja = "適用可能"; break;
@@ -149,11 +151,106 @@ namespace Bridge.SfaPatch
                 case "ErrFileMismatch": zh = "文件版本或内容不匹配，已停止操作。"; en = "File mismatch; operation stopped."; ja = "ファイルが一致しないため停止しました。"; break;
                 case "ErrReparse": zh = "安装路径包含不受支持的链接，请使用 ISTA 的实际目录。"; en = "Unsupported link in path; use actual ISTA folder."; ja = "パスにリンクが含まれています。実際のフォルダを指定してください。"; break;
                 case "ErrAccessDenied": zh = "无法写入目标位置，请以管理员身份运行并检查权限。"; en = "Access denied; check permissions."; ja = "書き込み権限がありません。管理者権限を確認してください。"; break;
+                case "ErrOptAccessDenied": zh = "没有注册表写入权限，请以管理员身份运行。"; en = "Registry write permission denied; run as administrator."; ja = "レジストリへの書き込み権限がありません。管理者権限で実行してください。"; break;
+                case "ErrOptFailed": zh = "未能写入或恢复系统配置。"; en = "Could not apply or restore system settings."; ja = "システム設定の適用または復元に失敗しました。"; break;
                 case "ErrNotIstaDir": zh = "请选择包含 TesterGUI 文件夹的 ISTA 根目录。"; en = "Please select an ISTA root folder containing TesterGUI."; ja = "TesterGUI を含む ISTA ルートを選択してください。"; break;
                 case "ErrNetworkDrive": zh = "不支持网络路径或映射盘，请选择本地磁盘上的 ISTA 目录。"; en = "Network paths are not supported. Select a local ISTA directory."; ja = "ネットワークパスは非対応です。ローカルディスクの ISTA フォルダを選択してください。"; break;
                 case "ErrUnsupportedStructure": zh = "无法识别此版本的认证接入点，文件未修改。"; en = "Unsupported ISTA version structure; no files changed."; ja = "このバージョンの構成に対応していません（ファイル未変更）。"; break;
                 case "ErrBusy": zh = "另一项补丁操作正在进行，请稍后重试。"; en = "Another patch operation is running."; ja = "別のパッチ処理が実行中です。"; break;
                 case "ErrPowerShell": zh = "无法运行安装检查，请确认 Windows PowerShell 可用。"; en = "Cannot run installer check; verify Windows PowerShell."; ja = "確認スクリプトを実行できません。"; break;
+                case "ErrGeneric": zh = "操作未完成。"; en = "Operation did not complete."; ja = "操作を完了できませんでした。"; break;
+
+                case "PkgKind_Unknown": zh = "未识别类型"; en = "Unknown"; ja = "不明な形式"; break;
+                case "PkgKind_SfaToken": zh = "SFA 整车/功能令牌"; en = "SFA Token Package"; ja = "SFA トークンパッケージ"; break;
+                case "PkgKind_ProgrammingProtection": zh = "编程保护令牌"; en = "Programming Protection"; ja = "保護トークン"; break;
+                case "PkgKind_Sec4Diag": zh = "Sec4Diag 诊断证书"; en = "Sec4Diag Certificate"; ja = "Sec4Diag 診断証明書"; break;
+                case "PkgKind_SecureCodingJson": zh = "安全设码 SCB 响应"; en = "Secure Coding SCB JSON"; ja = "セキュアコーディング SCB JSON"; break;
+                case "PkgKind_SecureCodingNcdZip": zh = "安全设码离线 NCD 包"; en = "Precomputed NCD ZIP"; ja = "事前計算 NCD ZIP"; break;
+                case "PkgKind_EcuValidation": zh = "ECU 模块证书响应"; en = "ECU Cert Validation"; ja = "ECU 証明書検証応答"; break;
+                case "PkgKind_FscSwt": zh = "FSC / SWT 激活码"; en = "FSC / SWT Activation"; ja = "FSC / SWT 有効化コード"; break;
+                case "PkgKind_KdsOffline": zh = "KDS 离线防盗响应"; en = "KDS Offline"; ja = "KDS オフライン応答"; break;
+                case "PkgKind_X509Certificate": zh = "X.509 数字证书"; en = "X.509 Certificate"; ja = "X.509 証明書"; break;
+
+                case "PkgCert_NotApplicable": zh = "无"; en = "None"; ja = "なし"; break;
+                case "PkgCert_Valid": zh = "有效"; en = "Valid"; ja = "有効"; break;
+                case "PkgCert_ExpiringSoon": zh = "即将过期"; en = "Expiring Soon"; ja = "期限間近"; break;
+                case "PkgCert_Expired": zh = "已过期"; en = "Expired"; ja = "期限切れ"; break;
+                case "PkgCert_Invalid": zh = "格式无效"; en = "Invalid"; ja = "不正"; break;
+
+                case "PkgLabelKind": zh = "类型"; en = "Type"; ja = "種別"; break;
+                case "PkgLabelValid": zh = "状态"; en = "Status"; ja = "判定"; break;
+                case "PkgLabelVin": zh = "VIN"; en = "VIN"; ja = "VIN"; break;
+                case "PkgLabelItems": zh = "条目数"; en = "Items"; ja = "件数"; break;
+                case "PkgLabelStatus": zh = "返回状态"; en = "Result"; ja = "結果"; break;
+                case "PkgLabelTargets": zh = "目标范围"; en = "Targets"; ja = "対象"; break;
+                case "PkgLabelCert": zh = "证书"; en = "Certificates"; ja = "証明書"; break;
+                case "PkgLabelErrors": zh = "错误"; en = "Errors"; ja = "エラー"; break;
+                case "PkgLabelWarnings": zh = "提示"; en = "Warnings"; ja = "注意"; break;
+                case "PkgValidYes": zh = "通过"; en = "Valid"; ja = "合格"; break;
+                case "PkgValidNo": zh = "未通过"; en = "Invalid"; ja = "不合格"; break;
+                case "PkgVinMatch": zh = "一致"; en = "Match"; ja = "一致"; break;
+                case "PkgVinMismatch": zh = "不匹配"; en = "Mismatch"; ja = "不一致"; break;
+                case "PkgMoreCount": zh = "（另 {0} 项）"; en = " (+{0} more)"; ja = "（他 {0} 件）"; break;
+
+                case "ErrPkgPathEmpty": zh = "未指定文件路径。"; en = "File path is empty."; ja = "ファイルパスが空です。"; break;
+                case "ErrPkgPathInvalid": zh = "文件路径无效。"; en = "File path is invalid."; ja = "ファイルパスが正しくありません。"; break;
+                case "ErrPkgNotFound": zh = "找不到指定文件。"; en = "File not found."; ja = "ファイルが見つかりません。"; break;
+                case "ErrPkgReparse": zh = "不支持通过符号链接或联接路径读取文件。"; en = "Cannot inspect files through symbolic links or junctions."; ja = "リンクやジャンクション経由のファイルは検証できません。"; break;
+                case "ErrPkgEmpty": zh = "输入内容为空。"; en = "Input content is empty."; ja = "入力内容が空です。"; break;
+                case "ErrPkgTooLarge": zh = "文件或文本超过 16 MB 上限。"; en = "Payload exceeds the 16 MB limit."; ja = "サイズが 16 MB 上限を超えています。"; break;
+                case "ErrPkgReadFail": zh = "无法读取文件，请检查占用或权限。"; en = "Could not read file; check permissions."; ja = "ファイルを読み取れません。権限やロック状態を確認してください。"; break;
+                case "ErrPkgPemInvalid": zh = "PEM 证书内容无效。"; en = "Invalid PEM certificate."; ja = "PEM 証明書の形式が正しくありません。"; break;
+                case "ErrPkgUnknownFormat": zh = "无法识别的内容格式，请提供有效响应文件。"; en = "Unrecognized format; provide a valid response file."; ja = "対応していない形式です。有効な応答データを指定してください。"; break;
+                case "ErrPkgJsonInvalid": zh = "JSON 格式无效，请确认内容完整无误。"; en = "Invalid JSON syntax; verify full content."; ja = "JSON 構文が不正です。データを確認してください。"; break;
+                case "ErrPkgJsonSchema": zh = "该 JSON 不符合任何支持的离线响应结构。"; en = "JSON does not match any supported offline response schema."; ja = "対応するオフライン応答データ形式ではありません。"; break;
+                case "ErrPkgIsRequest": zh = "这是请求文件，不是服务器下发的响应数据包。"; en = "This is a request file, not a response package."; ja = "これは応答データではなく要求ファイルです。"; break;
+                case "ErrPkgVinConflict": zh = "包内存在不一致的车架号：{0} 与 {1}。"; en = "Conflicting VIN17 values found: {0} vs {1}."; ja = "パッケージ内の車台番号が矛盾しています：{0} / {1}。"; break;
+                case "ErrPkgVinMissing": zh = "需要核对车架号 {0}，但数据包内未包含车架号。"; en = "Expected VIN {0}, but the package contains no VIN."; ja = "車台番号 {0} の確認が必要ですが、データ内に含まれていません。"; break;
+                case "ErrPkgVinMismatch": zh = "车架号不匹配：预期 {0}，包内为 {1}。"; en = "VIN mismatch: expected {0}, found {1}."; ja = "車台番号が一致しません（指定：{0}、データ内：{1}）。"; break;
+                case "ErrPkgSec4DiagVinMissing": zh = "Sec4Diag 响应缺少 vin17 字段。"; en = "Sec4Diag response is missing vin17."; ja = "Sec4Diag 応答に vin17 がありません。"; break;
+                case "ErrPkgSec4DiagCertMissing": zh = "Sec4Diag 响应缺少证书内容。"; en = "Sec4Diag response is missing certificate data."; ja = "Sec4Diag 応答に証明書データがありません。"; break;
+                case "ErrPkgSec4DiagChainEmpty": zh = "证书链第 {0} 项为空。"; en = "Certificate chain entry #{0} is empty."; ja = "証明書チェーンの {0} 番目が空です。"; break;
+                case "ErrPkgScVinMissing": zh = "安全设码响应缺少 VIN17。"; en = "SecureCoding response is missing VIN17."; ja = "セキュアコーディング応答に VIN17 がありません。"; break;
+                case "ErrPkgScNoNcd": zh = "安全设码响应缺少 signedNcd 数据。"; en = "SecureCoding response contains no signedNcd items."; ja = "セキュアコーディング応答に signedNcd データがありません。"; break;
+                case "ErrPkgScItemInvalid": zh = "signedNcd 第 {0} 项格式无效。"; en = "signedNcd[{0}] is invalid."; ja = "signedNcd[{0}] の形式が不正です。"; break;
+                case "ErrPkgScTargetMissing": zh = "signedNcd 第 {0} 项缺少模块标识。"; en = "signedNcd[{0}] lacks module identifiers."; ja = "signedNcd[{0}] にモジュール識別子がありません。"; break;
+                case "ErrPkgEcuValErrCode": zh = "ECU 证书响应返回错误码 {0}。"; en = "ECU validation returned error code {0}."; ja = "ECU 証明書応答がエラーコード {0} を返しました。"; break;
+                case "ErrPkgEcuValNoItems": zh = "ECU 证书响应内没有证书或绑定项。"; en = "ECU validation response contains no certificates or bindings."; ja = "ECU 証明書応答に証明書・バインディング情報がありません。"; break;
+                case "ErrPkgStatusFail": zh = "数据包状态标记为失败（{0}）。"; en = "Package status indicates failure ({0})."; ja = "パッケージ状態が失敗を示しています（{0}）。"; break;
+                case "ErrPkgTokenVinMissing": zh = "令牌响应缺少 VIN17。"; en = "Token response is missing VIN17."; ja = "トークン応答に VIN17 がありません。"; break;
+                case "ErrPkgTokenVersion": zh = "令牌响应缺少整数格式的 MessageFormatVersion（1 或 2）。"; en = "Token response requires integer MessageFormatVersion (1 or 2)."; ja = "トークン応答には整数の MessageFormatVersion（1 または 2）が必要です。"; break;
+                case "ErrPkgTokenStatusOverall": zh = "令牌响应缺少整数形式的 Status.Overall。"; en = "Token response requires Status with integer Overall."; ja = "トークン応答には整数 Overall を含む Status が必要です。"; break;
+                case "ErrPkgTokenNoPkg": zh = "令牌响应缺少 TokenPackage 数组。"; en = "Token response is missing TokenPackage array."; ja = "トークン応答に TokenPackage 配列がありません。"; break;
+                case "ErrPkgTokenEmptyPkg": zh = "TokenPackage 数组为空。"; en = "TokenPackage array is empty."; ja = "TokenPackage 配列が空です。"; break;
+                case "ErrPkgTokenItemInvalid": zh = "TokenPackage 第 {0} 项格式无效。"; en = "TokenPackage[{0}] is invalid."; ja = "TokenPackage[{0}] の形式が不正です。"; break;
+                case "ErrPkgTokenMissingFeature": zh = "TokenPackage 第 {0} 项缺少 Feature 字段。"; en = "TokenPackage[{0}] is missing Feature."; ja = "TokenPackage[{0}] に Feature がありません。"; break;
+                case "ErrPkgZipEmpty": zh = "ZIP 压缩包内没有文件。"; en = "ZIP archive is empty."; ja = "ZIP アーカイブが空です。"; break;
+                case "ErrPkgZipTooMany": zh = "ZIP 压缩包条目数超出上限（最多 {0} 项）。"; en = "ZIP archive exceeds maximum entry count ({0})."; ja = "ZIP 内のファイル数が上限（{0} 件）を超えています。"; break;
+                case "ErrPkgZipEntryPath": zh = "压缩包内存在不安全或无效的路径名（{0}）。"; en = "ZIP archive contains an unsafe or invalid path ({0})."; ja = "ZIP 内に不正なパス（{0}）が含まれています。"; break;
+                case "ErrPkgZipEntryTooLarge": zh = "压缩包内单个文件超出 16 MB 上限（{0}）。"; en = "ZIP entry exceeds the 16 MB limit ({0})."; ja = "ZIP 内のファイル（{0}）が 16 MB 上限を超えています。"; break;
+                case "ErrPkgZipTotalTooLarge": zh = "压缩包解压总大小超出 16 MB 上限。"; en = "ZIP uncompressed total size exceeds the 16 MB limit."; ja = "ZIP 展開後の合計サイズが 16 MB 上限を超えています。"; break;
+                case "ErrPkgZipEmptyNcd": zh = "压缩包内的 NCD 文件为空（{0}）。"; en = "Empty .ncd file inside archive ({0})."; ja = "ZIP 内の NCD ファイルが空です（{0}）。"; break;
+                case "ErrPkgZipNoNcd": zh = "压缩包内没有有效的 NCD 文件。"; en = "Archive contains no valid .ncd files."; ja = "ZIP 内に有効な NCD ファイルがありません。"; break;
+                case "ErrPkgZipNoFiles": zh = "压缩包内未找到可识别的响应文件。"; en = "ZIP archive contains no recognized response files."; ja = "ZIP 内に認識可能な応答ファイルがありません。"; break;
+                case "ErrPkgZipInvalid": zh = "ZIP 压缩包已损坏或无法读取。"; en = "ZIP archive is corrupted or unreadable."; ja = "ZIP アーカイブが破損しているか読み取れません。"; break;
+                case "ErrPkgZipBadUtf8": zh = "压缩包内文本编码不是有效的 UTF-8。"; en = "Archive text entry is not valid UTF-8."; ja = "ZIP 内のテキストが正しい UTF-8 ではありません。"; break;
+                case "ErrPkgXmlInvalid": zh = "XML 内容格式无效或包含禁止声明。"; en = "XML content is invalid or contains prohibited declarations."; ja = "XML 構文が不正または禁止された宣言を含んでいます。"; break;
+                case "ErrPkgXmlAppMismatch": zh = "XML 的 applicationNo（{0}）与内嵌 FSC（{1}）不一致。"; en = "XML applicationNo ({0}) does not match embedded FSC ({1})."; ja = "XML の applicationNo（{0}）が内包 FSC（{1}）と一致しません。"; break;
+                case "ErrPkgXmlUiMismatch": zh = "XML 的 upgradeIndex（{0}）与内嵌 FSC（{1}）不一致。"; en = "XML upgradeIndex ({0}) does not match embedded FSC ({1})."; ja = "XML の upgradeIndex（{0}）が内包 FSC（{1}）と一致しません。"; break;
+                case "ErrPkgFscInvalid": zh = "FSC 激活码数据结构不完整或无效。"; en = "FSC activation payload is malformed or missing <fsc> data."; ja = "FSC アクティベーションデータが不正または不足しています。"; break;
+                case "ErrPkgFscTooShort": zh = "二进制 FSC 长度不足（最小 179 字节）。"; en = "Binary FSC payload is shorter than minimum 179 bytes."; ja = "バイナリ FSC の長さが最小サイズ（179 バイト）未満です。"; break;
+                case "ErrPkgFscNeedCert": zh = "二进制 FSC 需要同包提供配套签名证书（.der/.cer/.crt）。"; en = "Binary .fsc requires a companion certificate (.der/.cer/.crt)."; ja = "バイナリ FSC には検証用証明書（.der/.cer/.crt）の同梱が必要です。"; break;
+                case "ErrPkgFscBadSig": zh = "FSC 的 RSA-MD5 签名未能通过证书校验。"; en = "FSC RSA-MD5 signature failed verification against the certificate."; ja = "FSC の RSA-MD5 署名が証明書で検証できませんでした。"; break;
+                case "ErrPkgCertInvalid": zh = "证书内容无效（{0}）。"; en = "Certificate data is invalid ({0})."; ja = "証明書データ（{0}）が不正です。"; break;
+                case "ErrPkgCertNotYetValid": zh = "证书“{0}”尚未生效（生效日 {1}）。"; en = "Certificate '{0}' is not yet valid (NotBefore {1})."; ja = "証明書「{0}」は有効期間前です（開始 {1}）。"; break;
+                case "ErrPkgCertExpired": zh = "证书“{0}”已过期（到期日 {1}）。"; en = "Certificate '{0}' has expired (NotAfter {1})."; ja = "証明書「{0}」は期限切れです（期限 {1}）。"; break;
+
+                case "WarnPkgScEmptyNcd": zh = "signedNcd 第 {0} 项数据为空。"; en = "signedNcd[{0}] contains empty ncd payload."; ja = "signedNcd[{0}] の NCD データが空です。"; break;
+                case "WarnPkgNonZeroOverall": zh = "返回状态 Overall={0}，部分项目可能未就绪。"; en = "Nonzero Overall={0}; some tokens may not apply."; ja = "ステータス Overall={0} のため一部適用されない可能性があります。"; break;
+                case "WarnPkgNoFpXml": zh = "NCD 压缩包缺少 fp.xml，部分车型可能需要车辆配置对照。"; en = "Precomputed NCD archive has no fp.xml."; ja = "NCD アーカイブに fp.xml が含まれていません。"; break;
+                case "WarnPkgCertSoon": zh = "证书“{0}”将在 {1} 天内过期（{2}）。"; en = "Certificate '{0}' expires within {1} days ({2})."; ja = "証明書「{0}」は {1} 日以内に期限切れとなります（{2}）。"; break;
+                case "WarnPkgCertUnparsed": zh = "未能解析部分证书信息（{0}）。"; en = "Could not inspect certificate details ({0})."; ja = "証明書情報（{0}）の一部を読み取れませんでした。"; break;
+
                 default: return fallback ?? key;
             }
             if (currentLang == "en-US") return en;
@@ -192,7 +289,6 @@ namespace Bridge.SfaPatch
         private readonly IstaOptimizer optimizer;
         private readonly ToolTip toolTip = new ToolTip();
 
-        // Header & Tab bar
         private readonly Label headerTitle;
         private readonly Button langToggle, headerClose;
         private readonly Button[] tabButtons = new Button[3];
@@ -200,7 +296,6 @@ namespace Bridge.SfaPatch
         private readonly Panel[] tabPanels = new Panel[3];
         private int activeTabIndex;
 
-        // Tab 1: Patch
         private readonly Label dirTitleLabel, versionLabel, status;
         private readonly TextBox pathBox;
         private readonly Button browse, install, restore;
@@ -211,7 +306,6 @@ namespace Bridge.SfaPatch
         private readonly List<Font> ownedFonts = new List<Font>();
         private string selectedRoot;
 
-        // Tab 2: Optimize
         private readonly Dictionary<OptimizationGroupId, CheckBox> optChecks = new Dictionary<OptimizationGroupId, CheckBox>();
         private readonly Dictionary<OptimizationGroupId, Label> optCounts = new Dictionary<OptimizationGroupId, Label>();
         private readonly Dictionary<OptimizationGroupId, Label> optStates = new Dictionary<OptimizationGroupId, Label>();
@@ -220,13 +314,11 @@ namespace Bridge.SfaPatch
         private string lastOptStatusKey = "OptReadyStatus";
         private int lastOptCount;
         private bool lastOptError;
-        private string lastOptRawError;
 
-        // Tab 3: Tools
         private readonly CheckBox chkWatchEnabled, chkAutoExport;
         private readonly TextBox watchDirBox;
         private readonly Button watchBrowseBtn, watchOpenBtn, settingsSaveBtn;
-        private readonly Label timeoutLabel, settingsPathLabel, settingsStatusLabel;
+        private readonly Label timeoutLabel, settingsStatusLabel;
         private readonly NumericUpDown timeoutInput;
         private string lastSettingsStatusKey;
         private bool lastSettingsError;
@@ -297,7 +389,6 @@ namespace Bridge.SfaPatch
             rootLayout.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
             Controls.Add(rootLayout);
 
-            // Row 0: Header
             Panel header = new Panel { Dock = DockStyle.Fill, BackColor = NavyHeader, Margin = Padding.Empty, Padding = Padding.Empty };
             TableLayoutPanel headerGrid = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 3, RowCount = 1, Margin = Padding.Empty, Padding = Padding.Empty };
             headerGrid.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
@@ -333,7 +424,6 @@ namespace Bridge.SfaPatch
             header.Controls.Add(headerGrid);
             rootLayout.Controls.Add(header, 0, 0);
 
-            // Row 1: Flat 3-Tab Bar
             Panel tabStripWrap = new Panel { Dock = DockStyle.Fill, BackColor = Color.White, Margin = Padding.Empty, Padding = Padding.Empty };
             TableLayoutPanel tabStrip = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 3, RowCount = 1, Margin = Padding.Empty, Padding = Padding.Empty, BackColor = Color.White };
             tabStrip.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
@@ -367,11 +457,9 @@ namespace Bridge.SfaPatch
             tabStripWrap.Controls.Add(tabStrip);
             rootLayout.Controls.Add(tabStripWrap, 0, 1);
 
-            // Row 2: Tab Host
             Panel tabHost = new Panel { Dock = DockStyle.Fill, BackColor = CanvasGray, Margin = Padding.Empty, Padding = Padding.Empty };
             rootLayout.Controls.Add(tabHost, 0, 2);
 
-            // === TAB 1: PATCH ===
             Panel patchRoot = new Panel { Dock = DockStyle.Fill, BackColor = CanvasGray, Margin = Padding.Empty };
             TableLayoutPanel patchLayout = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 2, Margin = Padding.Empty };
             patchLayout.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
@@ -451,7 +539,6 @@ namespace Bridge.SfaPatch
             tabPanels[0] = patchRoot;
             tabHost.Controls.Add(patchRoot);
 
-            // === TAB 2: OPTIMIZE ===
             Panel optRoot = new Panel { Dock = DockStyle.Fill, BackColor = CanvasGray, Visible = false, Margin = Padding.Empty };
             TableLayoutPanel optOuter = new TableLayoutPanel { Dock = DockStyle.Fill, Padding = new Padding(20, 16, 20, 14), Margin = Padding.Empty, ColumnCount = 1, RowCount = 4 };
             optOuter.RowStyles.Add(new RowStyle(SizeType.Absolute, 224));
@@ -515,24 +602,21 @@ namespace Bridge.SfaPatch
             tabPanels[1] = optRoot;
             tabHost.Controls.Add(optRoot);
 
-            // === TAB 3: TOOLS ===
             Panel toolsRoot = new Panel { Dock = DockStyle.Fill, BackColor = CanvasGray, Visible = false, Margin = Padding.Empty, AllowDrop = true };
             TableLayoutPanel toolsOuter = new TableLayoutPanel { Dock = DockStyle.Fill, Padding = new Padding(20, 12, 20, 14), Margin = Padding.Empty, ColumnCount = 1, RowCount = 3 };
-            toolsOuter.RowStyles.Add(new RowStyle(SizeType.Absolute, 178));
+            toolsOuter.RowStyles.Add(new RowStyle(SizeType.Absolute, 168));
             toolsOuter.RowStyles.Add(new RowStyle(SizeType.Absolute, 10));
             toolsOuter.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
 
-            // Upper Card: Watch Folder & Timeout settings
             Panel settingsCard = new Panel { Dock = DockStyle.Fill, BackColor = Color.White, Padding = new Padding(14, 10, 14, 8), Margin = Padding.Empty };
-            TableLayoutPanel settingsGrid = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 6, Margin = Padding.Empty };
-            settingsGrid.RowStyles.Add(new RowStyle(SizeType.Absolute, 24));
+            TableLayoutPanel settingsGrid = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 5, Margin = Padding.Empty };
+            settingsGrid.RowStyles.Add(new RowStyle(SizeType.Absolute, 28));
             settingsGrid.RowStyles.Add(new RowStyle(SizeType.Absolute, 32));
-            settingsGrid.RowStyles.Add(new RowStyle(SizeType.Absolute, 24));
-            settingsGrid.RowStyles.Add(new RowStyle(SizeType.Absolute, 32));
-            settingsGrid.RowStyles.Add(new RowStyle(SizeType.Absolute, 20));
-            settingsGrid.RowStyles.Add(new RowStyle(SizeType.Absolute, 24));
+            settingsGrid.RowStyles.Add(new RowStyle(SizeType.Absolute, 28));
+            settingsGrid.RowStyles.Add(new RowStyle(SizeType.Absolute, 34));
+            settingsGrid.RowStyles.Add(new RowStyle(SizeType.Absolute, 26));
 
-            chkWatchEnabled = new CheckBox { Dock = DockStyle.Fill, Font = MakeFont(Font, FontStyle.Bold), ForeColor = TextPrimary };
+            chkWatchEnabled = new CheckBox { Dock = DockStyle.Fill, Margin = Padding.Empty, Font = MakeFont(Font, FontStyle.Bold), ForeColor = TextPrimary };
             settingsGrid.Controls.Add(chkWatchEnabled, 0, 0);
 
             TableLayoutPanel watchRow = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 3, RowCount = 1, Margin = Padding.Empty };
@@ -554,7 +638,7 @@ namespace Bridge.SfaPatch
             watchRow.Controls.Add(watchOpenBtn, 2, 0);
             settingsGrid.Controls.Add(watchRow, 0, 1);
 
-            chkAutoExport = new CheckBox { Dock = DockStyle.Fill, ForeColor = TextPrimary };
+            chkAutoExport = new CheckBox { Dock = DockStyle.Fill, Margin = Padding.Empty, ForeColor = TextPrimary };
             settingsGrid.Controls.Add(chkAutoExport, 0, 2);
 
             TableLayoutPanel timeoutRow = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 4, RowCount = 1, Margin = Padding.Empty };
@@ -574,15 +658,12 @@ namespace Bridge.SfaPatch
             timeoutRow.Controls.Add(settingsSaveBtn, 3, 0);
             settingsGrid.Controls.Add(timeoutRow, 0, 3);
 
-            settingsPathLabel = new Label { Dock = DockStyle.Fill, ForeColor = TextMuted, Font = MakeFont(Font.FontFamily, 7.8f, FontStyle.Regular), TextAlign = ContentAlignment.MiddleLeft, AutoEllipsis = true };
             settingsStatusLabel = new Label { Dock = DockStyle.Fill, Font = MakeFont(Font, FontStyle.Bold), TextAlign = ContentAlignment.MiddleLeft, AutoEllipsis = true };
-            settingsGrid.Controls.Add(settingsPathLabel, 0, 4);
-            settingsGrid.Controls.Add(settingsStatusLabel, 0, 5);
+            settingsGrid.Controls.Add(settingsStatusLabel, 0, 4);
             settingsCard.Controls.Add(settingsGrid);
             toolsOuter.Controls.Add(settingsCard, 0, 0);
             toolsOuter.Controls.Add(new Panel { Dock = DockStyle.Fill, BackColor = CanvasGray }, 0, 1);
 
-            // Lower Card: PackageInspector Pre-Validator
             Panel verifyCard = new Panel { Dock = DockStyle.Fill, BackColor = Color.White, Padding = new Padding(14, 10, 14, 10), Margin = Padding.Empty, AllowDrop = true };
             TableLayoutPanel verifyGrid = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 4, Margin = Padding.Empty };
             verifyGrid.RowStyles.Add(new RowStyle(SizeType.Absolute, 24));
@@ -739,7 +820,6 @@ namespace Bridge.SfaPatch
             tabButtons[1].Text = InstallerText.Get("TabOptimize");
             tabButtons[2].Text = InstallerText.Get("TabTools");
 
-            // Tab 1
             dirTitleLabel.Text = InstallerText.Get("DirLabel");
             browse.Text = InstallerText.Get("Browse");
             notice.Text = InstallerText.Get("Notices");
@@ -758,7 +838,6 @@ namespace Bridge.SfaPatch
 
             RenderResult(LastResult);
 
-            // Tab 2
             optChecks[OptimizationGroupId.EnetProgramming].Text = InstallerText.Get("OptEnetTitle");
             optChecks[OptimizationGroupId.OfflineQuickActions].Text = InstallerText.Get("OptQuickTitle");
             optChecks[OptimizationGroupId.DiagnosticEnhancements].Text = InstallerText.Get("OptDiagTitle");
@@ -768,14 +847,12 @@ namespace Bridge.SfaPatch
             RefreshOptimizeStatus();
             RenderOptimizeFeedback();
 
-            // Tab 3
             chkWatchEnabled.Text = InstallerText.Get("ToolWatchEnable");
             watchBrowseBtn.Text = InstallerText.Get("Browse");
             watchOpenBtn.Text = InstallerText.Get("ToolOpenDir");
             chkAutoExport.Text = InstallerText.Get("ToolAutoExport");
             timeoutLabel.Text = InstallerText.Get("ToolTimeout");
             settingsSaveBtn.Text = InstallerText.Get("ToolSaveSettings");
-            settingsPathLabel.Text = InstallerSettings.ResolvedSettingsPath;
             RenderSettingsFeedback();
 
             verifyTitleLabel.Text = InstallerText.Get("ToolVerifyTitle");
@@ -823,7 +900,6 @@ namespace Bridge.SfaPatch
             if (timeout < 60) timeout = 60;
             if (timeout > 3600) timeout = 3600;
             timeoutInput.Value = timeout;
-            settingsPathLabel.Text = InstallerSettings.ResolvedSettingsPath;
         }
 
         private void BrowseWatchFolder()
@@ -853,7 +929,7 @@ namespace Bridge.SfaPatch
             string dir = InstallerSettings.NormalizeWatchDirectory(rawDir);
             watchDirBox.Text = dir;
             if (!Directory.Exists(dir)) {
-                lastSettingsStatusKey = "ErrWatchDirInvalid";
+                lastSettingsStatusKey = "ErrWatchDirMissing";
                 lastSettingsError = true;
                 RenderSettingsFeedback();
                 return;
@@ -941,7 +1017,6 @@ namespace Bridge.SfaPatch
                 lastOptStatusKey = "OptApplied";
                 lastOptCount = applied;
                 lastOptError = false;
-                lastOptRawError = null;
             }
             catch (Exception ex) {
                 CaptureOptimizeError(ex);
@@ -958,7 +1033,6 @@ namespace Bridge.SfaPatch
                 lastOptStatusKey = "OptRestored";
                 lastOptCount = restored;
                 lastOptError = false;
-                lastOptRawError = null;
             }
             catch (Exception ex) {
                 CaptureOptimizeError(ex);
@@ -970,27 +1044,17 @@ namespace Bridge.SfaPatch
         private void CaptureOptimizeError(Exception ex)
         {
             lastOptError = true;
-            lastOptRawError = null;
             if (ex is InvalidOperationException && ex.Message == "ErrIstaRunning") {
                 lastOptStatusKey = "ErrIstaRunning";
             } else if (ex is UnauthorizedAccessException || ex is Win32Exception || ex is System.Security.SecurityException) {
-                lastOptStatusKey = "ErrAccessDenied";
-            } else if (ex is IOException) {
-                lastOptStatusKey = "";
-                lastOptRawError = ex.Message;
+                lastOptStatusKey = "ErrOptAccessDenied";
             } else {
-                lastOptStatusKey = "";
-                lastOptRawError = ex.Message;
+                lastOptStatusKey = "ErrOptFailed";
             }
         }
 
         private void RenderOptimizeFeedback()
         {
-            if (!String.IsNullOrEmpty(lastOptRawError)) {
-                optStatus.Text = lastOptRawError;
-                optStatus.ForeColor = StatusRed;
-                return;
-            }
             if (lastOptStatusKey == "OptApplied" || lastOptStatusKey == "OptRestored") {
                 optStatus.Text = String.Format(CultureInfo.InvariantCulture, InstallerText.Get(lastOptStatusKey), lastOptCount);
                 optStatus.ForeColor = StatusGreen;
@@ -1034,10 +1098,10 @@ namespace Bridge.SfaPatch
             try {
                 lastInspectReport = PackageInspector.InspectFile(filePath, expectedVin);
             }
-            catch (Exception ex) {
+            catch (Exception) {
                 InspectedPackageReport err = new InspectedPackageReport();
-                err.Errors.Add(ex.Message);
-                err.SummaryText = "ERROR: " + ex.Message;
+                err.ErrorItems.Add(new InspectedNotice("ErrPkgReadFail", InstallerText.Get("ErrPkgReadFail")));
+                err.Errors.Add(InstallerText.Get("ErrPkgReadFail"));
                 lastInspectReport = err;
             }
             RenderInspectResult();
@@ -1049,10 +1113,10 @@ namespace Bridge.SfaPatch
             try {
                 lastInspectReport = PackageInspector.InspectText(verifyInputBox.Text, expectedVin);
             }
-            catch (Exception ex) {
+            catch (Exception) {
                 InspectedPackageReport err = new InspectedPackageReport();
-                err.Errors.Add(ex.Message);
-                err.SummaryText = "ERROR: " + ex.Message;
+                err.ErrorItems.Add(new InspectedNotice("ErrPkgReadFail", InstallerText.Get("ErrPkgReadFail")));
+                err.Errors.Add(InstallerText.Get("ErrPkgReadFail"));
                 lastInspectReport = err;
             }
             RenderInspectResult();
@@ -1068,7 +1132,81 @@ namespace Bridge.SfaPatch
             }
             verifyBadgeLabel.Text = InstallerText.Get(lastInspectReport.IsValid ? "VerifyPass" : "VerifyFail");
             verifyBadgeLabel.ForeColor = lastInspectReport.IsValid ? StatusGreen : StatusRed;
-            verifyResultBox.Text = lastInspectReport.SummaryText ?? "";
+
+            StringBuilder sb = new StringBuilder();
+            sb.Append(InstallerText.Get("PkgLabelKind")).Append(": ")
+              .Append(InstallerText.Get("PkgKind_" + lastInspectReport.Kind.ToString(), lastInspectReport.Kind.ToString()));
+            sb.Append(" | ").Append(InstallerText.Get("PkgLabelValid")).Append(": ")
+              .Append(InstallerText.Get(lastInspectReport.IsValid ? "PkgValidYes" : "PkgValidNo"));
+
+            if (!String.IsNullOrEmpty(lastInspectReport.Vin)) {
+                sb.AppendLine();
+                sb.Append(InstallerText.Get("PkgLabelVin")).Append(": ").Append(lastInspectReport.Vin);
+                if (lastInspectReport.VinMatched.HasValue) {
+                    sb.Append(" (").Append(InstallerText.Get(lastInspectReport.VinMatched.Value ? "PkgVinMatch" : "PkgVinMismatch")).Append(")");
+                }
+            }
+            if (lastInspectReport.ItemCount > 0) {
+                sb.AppendLine();
+                sb.Append(InstallerText.Get("PkgLabelItems")).Append(": ").Append(lastInspectReport.ItemCount.ToString(CultureInfo.InvariantCulture));
+            }
+            if (!String.IsNullOrEmpty(lastInspectReport.OverallStatus)) {
+                sb.Append(lastInspectReport.ItemCount > 0 ? " | " : Environment.NewLine);
+                sb.Append(InstallerText.Get("PkgLabelStatus")).Append(": ").Append(lastInspectReport.OverallStatus);
+            }
+            if (lastInspectReport.TargetIds.Count > 0) {
+                sb.AppendLine();
+                sb.Append(InstallerText.Get("PkgLabelTargets")).Append(": ");
+                int limit = Math.Min(12, lastInspectReport.TargetIds.Count);
+                for (int i = 0; i < limit; i++) {
+                    if (i > 0) sb.Append(", ");
+                    sb.Append(lastInspectReport.TargetIds[i]);
+                }
+                if (lastInspectReport.TargetIds.Count > limit) {
+                    sb.Append(String.Format(CultureInfo.InvariantCulture, InstallerText.Get("PkgMoreCount"), lastInspectReport.TargetIds.Count - limit));
+                }
+            }
+            if (lastInspectReport.Certificates.Count > 0) {
+                sb.AppendLine();
+                sb.Append(InstallerText.Get("PkgLabelCert")).Append(": ")
+                  .Append(InstallerText.Get("PkgCert_" + lastInspectReport.CertValidity.ToString(), lastInspectReport.CertValidity.ToString()));
+                for (int i = 0; i < lastInspectReport.Certificates.Count; i++) {
+                    InspectedCertInfo c = lastInspectReport.Certificates[i];
+                    sb.AppendLine();
+                    sb.Append("  [").Append(c.Role).Append("] ")
+                      .Append(InstallerText.Get("PkgCert_" + c.Validity.ToString(), c.Validity.ToString()))
+                      .Append(" ").Append(c.NotAfterUtc.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture));
+                }
+            }
+            for (int i = 0; i < lastInspectReport.ErrorItems.Count; i++) {
+                sb.AppendLine();
+                sb.Append(InstallerText.Get("PkgLabelErrors")).Append(": ").Append(FormatInspectedNotice(lastInspectReport.ErrorItems[i]));
+            }
+            for (int i = 0; i < lastInspectReport.WarningItems.Count; i++) {
+                sb.AppendLine();
+                sb.Append(InstallerText.Get("PkgLabelWarnings")).Append(": ").Append(FormatInspectedNotice(lastInspectReport.WarningItems[i]));
+            }
+            verifyResultBox.Text = sb.ToString();
+        }
+
+        private static string FormatInspectedNotice(InspectedNotice item)
+        {
+            if (item == null) return "";
+            string tpl = InstallerText.Get(item.Code, "");
+            if (String.IsNullOrEmpty(tpl) || tpl == item.Code) {
+                return InstallerText.Get("ErrPkgReadFail");
+            }
+            if (item.Args != null && item.Args.Length > 0 && tpl.IndexOf("{0}", StringComparison.Ordinal) >= 0) {
+                try {
+                    object[] objArgs = new object[item.Args.Length];
+                    for (int i = 0; i < item.Args.Length; i++) objArgs[i] = item.Args[i] ?? "";
+                    return String.Format(CultureInfo.InvariantCulture, tpl, objArgs);
+                }
+                catch (FormatException) {
+                    return tpl;
+                }
+            }
+            return tpl;
         }
 
         private Button FlatButton(string text, bool primary)
@@ -1139,7 +1277,12 @@ namespace Bridge.SfaPatch
             worker.RunWorkerCompleted += delegate(object sender, RunWorkerCompletedEventArgs e) {
                 Busy = false;
                 SetInteractiveButtonsEnabled(true);
-                LastResult = e.Error == null ? (OperationResult)e.Result : OperationResult.Failure(e.Error.Message);
+                if (e.Error == null) {
+                    LastResult = (OperationResult)e.Result;
+                } else {
+                    LastResult = OperationResult.Failure(InstallerText.Get("ErrGeneric"), "ErrGeneric");
+                    LastResult.error = e.Error.Message;
+                }
                 RenderResult(LastResult);
                 if (LastResult != null) {
                     install.Enabled = LastResult.canInstall;
@@ -1192,6 +1335,7 @@ namespace Bridge.SfaPatch
         private void ShowNotices()
         {
             using (Font titleFont = new Font(Font.FontFamily, 10.5f, FontStyle.Bold))
+            using (Font closeFont = new Font(Font.FontFamily, 11.5f, FontStyle.Bold))
             using (Font boxFont = new Font("Consolas", 9.5f))
             using (Form noticeForm = new Form {
                 FormBorderStyle = FormBorderStyle.None,
@@ -1225,7 +1369,19 @@ namespace Bridge.SfaPatch
                 bar.MouseDown += dragNotice;
                 bar.Controls.Add(barTitle, 0, 0);
 
-                Button barClose = HeaderButton("×", true);
+                Button barClose = new Button {
+                    Text = "×",
+                    Dock = DockStyle.Fill,
+                    FlatStyle = FlatStyle.Flat,
+                    ForeColor = Color.White,
+                    BackColor = NavyHeader,
+                    Margin = Padding.Empty,
+                    Font = closeFont,
+                    TabStop = false
+                };
+                barClose.FlatAppearance.BorderSize = 0;
+                barClose.FlatAppearance.MouseOverBackColor = StatusRed;
+                barClose.FlatAppearance.MouseDownBackColor = CloseDown;
                 barClose.Click += delegate { noticeForm.Close(); };
                 bar.Controls.Add(barClose, 1, 0);
                 grid.Controls.Add(bar, 0, 0);

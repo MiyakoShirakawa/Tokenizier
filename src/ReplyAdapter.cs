@@ -625,7 +625,9 @@ namespace Bridge.IstaManualAuth
 
         internal static SecureCodingReplyPayload ParseSecureCodingZip(AuthRequest request, byte[] zipBytes)
         {
-            if (zipBytes == null || zipBytes.Length == 0 || zipBytes.Length > WatchFolderMonitorMaxPayloadBytes())
+            if (zipBytes == null || zipBytes.Length == 0)
+                throw new InvalidOperationException(Strings.Get("ErrReplyIncomplete"));
+            if (zipBytes.Length > WatchFolderMonitorMaxPayloadBytes())
                 throw new InvalidOperationException(Strings.Get("ErrZipTooLarge"));
 
             Dictionary<string, byte[]> ncdFiles = new Dictionary<string, byte[]>(StringComparer.OrdinalIgnoreCase);
@@ -843,7 +845,9 @@ namespace Bridge.IstaManualAuth
                     byte[] raw;
                     try { raw = Convert.FromBase64String(b64); }
                     catch (FormatException) { throw new InvalidOperationException(Strings.Get("ErrReplyFormat")); }
-                    if (raw.Length == 0 || raw.Length > WatchFolderMonitorMaxPayloadBytes())
+                    if (raw.Length == 0)
+                        throw new InvalidOperationException(Strings.Get("ErrReplyIncomplete"));
+                    if (raw.Length > WatchFolderMonitorMaxPayloadBytes())
                         throw new InvalidOperationException(Strings.Get("ErrZipTooLarge"));
                     total += raw.Length;
                     if (total > WatchFolderMonitorMaxPayloadBytes() * 2L)
@@ -1259,9 +1263,11 @@ namespace Bridge.IstaManualAuth
             int extStart = pos;
             while (pos < data.Length && data[pos] != 0) {
                 if (pos + 1 >= data.Length) throw new InvalidOperationException(Strings.Get("ErrFscInvalid"));
-                pos += (data[pos++] & 127);
+                int extHdrLen = data[pos++] & 127;
+                pos += extHdrLen;
                 if (pos >= data.Length) throw new InvalidOperationException(Strings.Get("ErrFscInvalid"));
-                pos += data[pos++];
+                int extDataLen = data[pos++];
+                pos += extDataLen;
                 if (pos > data.Length) throw new InvalidOperationException(Strings.Get("ErrFscInvalid"));
             }
             if (pos >= data.Length) throw new InvalidOperationException(Strings.Get("ErrFscInvalid"));
@@ -1537,7 +1543,9 @@ namespace Bridge.IstaManualAuth
         private static byte[] ReadZipEntryBounded(System.IO.Compression.ZipArchiveEntry entry, ref long totalUncompressed)
         {
             long maxEntry = WatchFolderMonitorMaxPayloadBytes();
-            if (entry.Length <= 0 || entry.Length > maxEntry)
+            if (entry.Length == 0)
+                throw new InvalidOperationException(Strings.Get("ErrReplyIncomplete"));
+            if (entry.Length < 0 || entry.Length > maxEntry)
                 throw new InvalidOperationException(Strings.Get("ErrZipTooLarge"));
             using (System.IO.Stream stream = entry.Open())
             using (System.IO.MemoryStream ms = new System.IO.MemoryStream()) {

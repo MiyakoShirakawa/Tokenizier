@@ -91,11 +91,20 @@ internal static class PackageInspectorTests
         Check(!reqReport.IsValid && reqReport.Errors.Count > 0 && reqReport.Errors[0].Contains("request file"),
             "Request JSON is rejected with clear request-vs-response error");
 
-        // PR #5 P3: integer DiagnosisAddress on v1 token + additional request shapes
-        string v1IntAddr = "{\"VIN17\":\"" + TestVin + "\",\"MessageFormatVersion\":1,\"TokenPackage\":[{\"Feature\":\"0x001A\",\"DiagnosisAddress\":18}]}";
+        string v1IntAddr = "{\"VIN17\":\"" + TestVin + "\",\"MessageFormatVersion\":1,\"Status\":{\"Overall\":0,\"Detailed\":[]},\"TokenPackage\":[{\"Feature\":\"0x001A\",\"DiagnosisAddress\":18}]}";
         InspectedPackageReport rV1Int = PackageInspector.InspectText(v1IntAddr, TestVin, "sfa-v1.json", FixedNow);
         Check(rV1Int.IsValid && rV1Int.TargetIds.Contains("0x12:0x001A"),
             "TokenPackage integer DiagnosisAddress formats as hex target");
+
+        string badVer = "{\"VIN17\":\"" + TestVin + "\",\"MessageFormatVersion\":\"1\",\"Status\":{\"Overall\":0,\"Detailed\":[]},\"TokenPackage\":[{\"Feature\":\"0x001A\",\"DiagnosisAddress\":\"0x12\"}]}";
+        InspectedPackageReport rBadVer = PackageInspector.InspectText(badVer, TestVin, "bad-ver.json", FixedNow);
+        Check(!rBadVer.IsValid && rBadVer.ErrorItems.Any(e => e.Code == "ErrPkgTokenVersion"),
+            "TokenPackage rejects non-integer MessageFormatVersion");
+
+        string missingOverall = "{\"VIN17\":\"" + TestVin + "\",\"MessageFormatVersion\":2,\"TokenPackage\":[{\"Feature\":\"0x001A\",\"DiagnosisAddress\":\"0x12\"}]}";
+        InspectedPackageReport rMissingOverall = PackageInspector.InspectText(missingOverall, TestVin, "no-overall.json", FixedNow);
+        Check(!rMissingOverall.IsValid && rMissingOverall.ErrorItems.Any(e => e.Code == "ErrPkgTokenStatusOverall"),
+            "TokenPackage rejects missing Status.Overall");
 
         foreach (string reqSample in new[] {
             "{\"vin17\":\"" + TestVin + "\",\"calcEcuData\":{\"ecuData\":[]}}",
@@ -160,7 +169,6 @@ internal static class PackageInspectorTests
         InspectedPackageReport emptyNcd = PackageInspector.InspectFile(emptyNcdZip, null, FixedNow);
         Check(!emptyNcd.IsValid, "Empty .ncd entry inside ZIP is rejected");
 
-        // PR #5 P1/P2: SecureCoding object failure status + *fp*.xml wildcard + .ncd path VIN extraction
         string scFailObj = "{\"vin17\":\"" + TestVin + "\",\"status\":{\"code\":\"0300\",\"errorMessage\":\"fail\"},\"signedNcd\":[{\"BTLD-SGBM-NO\":\"b1\",\"CAFD-SGBM-ID\":\"c1\",\"ncd\":\"AQID\"}]}";
         InspectedPackageReport rScFailObj = PackageInspector.InspectText(scFailObj, TestVin, "scb-fail.json", FixedNow);
         Check(!rScFailObj.IsValid && rScFailObj.Errors.Any(e => e.Contains("0300")),
@@ -195,7 +203,6 @@ internal static class PackageInspectorTests
         Check(!rWrapErr.IsValid && rWrapErr.Kind == InspectedPackageKind.EcuValidation && rWrapErr.Errors.Any(e => e.Contains("500")),
             "EcuValidation rejects failure status.code inside ecuValidationResponse + certList");
 
-        // PR #5 Round 2 regressions: keypacks/nested ecuValidation, boolean/numeric status, string Overall, BOM+whitespace
         string bomSpaceJson = "\ufeff   {\"VIN17\":\"" + TestVin + "\",\"ecuValidation\":{\"keypacks\":[{\"diagAddress\":\"0x29\"}]}}";
         InspectedPackageReport rBomSpace = PackageInspector.InspectText(bomSpaceJson, TestVin, "keypacks.json", FixedNow);
         Check(rBomSpace.IsValid && rBomSpace.Kind == InspectedPackageKind.EcuValidation && rBomSpace.TargetIds.Contains("0x29"),
@@ -218,25 +225,68 @@ internal static class PackageInspectorTests
 
         string strOverall = "{\"VIN17\":\"" + TestVin + "\",\"MessageFormatVersion\":2,\"Status\":{\"Overall\":\"1\",\"Detailed\":[]},\"TokenPackage\":[{\"Feature\":\"0x001A\",\"DiagnosisAddress\":\"0x12\",\"TokenId\":\"1\",\"TokenRaw\":\"0xAA\",\"SigningCert\":\"0xBB\"}]}";
         InspectedPackageReport rStrOverall = PackageInspector.InspectText(strOverall, TestVin, "str-overall.json", FixedNow);
-        Check(rStrOverall.IsValid && rStrOverall.OverallStatus == "Overall=1" && rStrOverall.Warnings.Any(w => w.Contains("Overall=1")),
-            "PackageInspector parses string Status.Overall via Int64.TryParse");
+        Check(!rStrOverall.IsValid && rStrOverall.ErrorItems.Any(e => e.Code == "ErrPkgTokenStatusOverall"),
+            "PackageInspector rejects string Status.Overall");
+
+        string intOverall = "{\"VIN17\":\"" + TestVin + "\",\"MessageFormatVersion\":2,\"Status\":{\"Overall\":1,\"Detailed\":[]},\"TokenPackage\":[{\"Feature\":\"0x001A\",\"DiagnosisAddress\":\"0x12\",\"TokenId\":\"1\",\"TokenRaw\":\"0xAA\",\"SigningCert\":\"0xBB\"}]}";
+        InspectedPackageReport rIntOverall = PackageInspector.InspectText(intOverall, TestVin, "int-overall.json", FixedNow);
+        Check(rIntOverall.IsValid && rIntOverall.OverallStatus == "Overall=1" && rIntOverall.WarningItems.Any(w => w.Code == "WarnPkgNonZeroOverall"),
+            "PackageInspector warns on nonzero integer Status.Overall=1");
     }
 
     private static void RunFscAndXmlTests(string tempRoot)
     {
         RSACryptoServiceProvider rsa;
-        CreateSelfSignedCert("260101000000Z", "300101000000Z", out rsa);
+        byte[] fscCertBytes = CreateSelfSignedCert("260101000000Z", "300101000000Z", out rsa);
         byte[] fscBytes = BuildSignedFscBytes(0x001B, 0x0001, "8901234", rsa);
         string fscPath = Path.Combine(tempRoot, "001B0001.fsc");
         File.WriteAllBytes(fscPath, fscBytes);
         InspectedPackageReport binFsc = PackageInspector.InspectFile(fscPath, TestVin, FixedNow);
-        Check(binFsc.IsValid && binFsc.Kind == InspectedPackageKind.FscSwt && binFsc.VinMatched == true && binFsc.TargetIds.Contains("0x001B/0x0001"),
-            "Binary FSC parses AppNo/UpgradeIndex, VIN7, and 128-byte signature");
+        Check(!binFsc.IsValid && binFsc.Kind == InspectedPackageKind.FscSwt && binFsc.VinMatched == true &&
+              binFsc.TargetIds.Contains("0x001B/0x0001") && binFsc.ErrorItems.Any(e => e.Code == "ErrPkgFscNeedCert"),
+            "Standalone binary FSC parses header but fails without companion certificate");
 
-        string xmlFsc = "<fscContainer><vinShort>8901234</vinShort><applicationNo>001B</applicationNo><upgradeIndex>0001</upgradeIndex><fsc>" + Convert.ToBase64String(fscBytes) + "</fsc></fscContainer>";
+        string fscSignedZip = Path.Combine(tempRoot, "fsc-signed.zip");
+        CreateZip(fscSignedZip, new Dictionary<string, byte[]> {
+            { "001B0001.fsc", fscBytes },
+            { "fsc_cert.der", fscCertBytes }
+        });
+        InspectedPackageReport rFscSignedZip = PackageInspector.InspectFile(fscSignedZip, TestVin, FixedNow);
+        Check(rFscSignedZip.IsValid && rFscSignedZip.Kind == InspectedPackageKind.FscSwt &&
+              rFscSignedZip.TargetIds.Contains("0x001B/0x0001") && rFscSignedZip.CertValidity == CertValidityState.Valid,
+            "Binary FSC with valid companion cert in ZIP verifies RSA-MD5 signature and passes");
+
+        string fscNoCertZip = Path.Combine(tempRoot, "fsc-nocert.zip");
+        CreateZip(fscNoCertZip, new Dictionary<string, byte[]> {
+            { "001B0001.fsc", fscBytes }
+        });
+        InspectedPackageReport rFscNoCertZip = PackageInspector.InspectFile(fscNoCertZip, TestVin, FixedNow);
+        Check(!rFscNoCertZip.IsValid && rFscNoCertZip.ErrorItems.Any(e => e.Code == "ErrPkgFscNeedCert"),
+            "Binary FSC in ZIP without companion certificate fails with ErrPkgFscNeedCert");
+
+        byte[] badSigFsc = (byte[])fscBytes.Clone();
+        badSigFsc[badSigFsc.Length - 1] ^= 0xFF;
+        string fscBadSigZip = Path.Combine(tempRoot, "fsc-badsig.zip");
+        CreateZip(fscBadSigZip, new Dictionary<string, byte[]> {
+            { "001B0001.fsc", badSigFsc },
+            { "fsc_cert.der", fscCertBytes }
+        });
+        InspectedPackageReport rFscBadSigZip = PackageInspector.InspectFile(fscBadSigZip, TestVin, FixedNow);
+        Check(!rFscBadSigZip.IsValid && rFscBadSigZip.ErrorItems.Any(e => e.Code == "ErrPkgFscBadSig"),
+            "Tampered binary FSC signature in ZIP fails with ErrPkgFscBadSig");
+
+        string xmlFsc = "<fscContainer><vinShort>8901234</vinShort><applicationNo>001B</applicationNo><upgradeIndex>0001</upgradeIndex><fsc>" +
+                        Convert.ToBase64String(fscBytes) + "</fsc><certificate>" + Convert.ToBase64String(fscCertBytes) + "</certificate></fscContainer>";
         InspectedPackageReport xmlReport = PackageInspector.InspectText(xmlFsc, TestVin, "nav.xml", FixedNow);
-        Check(xmlReport.IsValid && xmlReport.Kind == InspectedPackageKind.FscSwt && xmlReport.ItemCount == 1 && xmlReport.TargetIds.Contains("AppNo=001B/UI=0001"),
-            "XML FSC parses vinShort and ApplicationNo/UpgradeIndex without double counting");
+        Check(xmlReport.IsValid && xmlReport.Kind == InspectedPackageKind.FscSwt && xmlReport.ItemCount == 1 &&
+              xmlReport.TargetIds.Contains("AppNo=001B/UI=0001") && xmlReport.CertValidity == CertValidityState.Valid,
+            "XML FSC with valid <fsc> and <certificate> verifies signature and parses target");
+
+        string xmlBadSig = "<fscContainer><vinShort>8901234</vinShort><applicationNo>001B</applicationNo><upgradeIndex>0001</upgradeIndex><fsc>" +
+                           Convert.ToBase64String(badSigFsc) + "</fsc><certificate>" + Convert.ToBase64String(fscCertBytes) + "</certificate></fscContainer>";
+        InspectedPackageReport rXmlBadSig = PackageInspector.InspectText(xmlBadSig, TestVin, "nav-badsig.xml", FixedNow);
+        Check(!rXmlBadSig.IsValid && rXmlBadSig.ErrorItems.Any(e => e.Code == "ErrPkgFscBadSig"),
+            "XML FSC with tampered RSA-MD5 signature fails with ErrPkgFscBadSig");
 
         string badFscB64Xml = "<fscContainer><vinShort>8901234</vinShort><applicationNo>001B</applicationNo><upgradeIndex>0001</upgradeIndex><fsc>!!!not-base64!!!</fsc></fscContainer>";
         InspectedPackageReport badFscXml = PackageInspector.InspectText(badFscB64Xml, TestVin, "badfsc.xml", FixedNow);
@@ -256,10 +306,19 @@ internal static class PackageInspectorTests
         Check(!rMismatchApp.IsValid && rMismatchApp.Errors.Any(e => e.Contains("does not match binary <fsc> AppNo")),
             "XML FSC rejects applicationNo mismatch against embedded binary <fsc>");
 
-        string multiXml = "<fscList><vin>" + TestVin + "</vin><entry><applicationNo>001B</applicationNo><upgradeIndex>0001</upgradeIndex></entry><entry><applicationNo>009C</applicationNo><upgradeIndex>0002</upgradeIndex></entry></fscList>";
+        string noFscXml = "<fscList><vin>" + TestVin + "</vin><entry><applicationNo>001B</applicationNo><upgradeIndex>0001</upgradeIndex></entry></fscList>";
+        InspectedPackageReport rNoFscXml = PackageInspector.InspectText(noFscXml, TestVin, "nofsc.xml", FixedNow);
+        Check(!rNoFscXml.IsValid && rNoFscXml.ErrorItems.Any(e => e.Code == "ErrPkgFscInvalid"),
+            "XML FSC without <fsc> element fails with ErrPkgFscInvalid");
+
+        byte[] secondFsc = BuildSignedFscBytes(0x009C, 0x0002, "8901234", rsa);
+        string multiXml = "<fscList><vin>" + TestVin + "</vin><certificate>" + Convert.ToBase64String(fscCertBytes) +
+                          "</certificate><entry><applicationNo>001B</applicationNo><upgradeIndex>0001</upgradeIndex><fsc>" + Convert.ToBase64String(fscBytes) +
+                          "</fsc></entry><entry><applicationNo>009C</applicationNo><upgradeIndex>0002</upgradeIndex><fsc>" + Convert.ToBase64String(secondFsc) + "</fsc></entry></fscList>";
         InspectedPackageReport multiReport = PackageInspector.InspectText(multiXml, TestVin, "multi.xml", FixedNow);
-        Check(multiReport.IsValid && multiReport.TargetIds.Contains("AppNo=001B/UI=0001") && multiReport.TargetIds.Contains("AppNo=009C/UI=0002") && multiReport.ItemCount == 2,
-            "Multi-entry XML FSC collects every ApplicationNo/UpgradeIndex pair");
+        Check(multiReport.IsValid && multiReport.TargetIds.Contains("AppNo=001B/UI=0001") &&
+              multiReport.TargetIds.Contains("AppNo=009C/UI=0002") && multiReport.ItemCount == 2,
+            "Multi-entry XML FSC with <fsc> payloads validates signatures and collects targets");
 
         byte[] crtBytes = CreateSelfSignedCert("260101000000Z", "300101000000Z", out rsa);
         InspectedPackageReport crtRep = PackageInspector.InspectBytes(crtBytes, "ca.crt", null, FixedNow);
@@ -268,17 +327,14 @@ internal static class PackageInspectorTests
 
     private static void RunSecurityBoundaryTests(string tempRoot)
     {
-        // Duplicate JSON keys rejected
         string dupJson = "{\"VIN17\":\"" + TestVin + "\",\"VIN17\":\"" + TestVin + "\",\"TokenPackage\":[{\"Feature\":\"0x1\"}]}";
         InspectedPackageReport rDup = PackageInspector.InspectText(dupJson, TestVin, "dup.json", FixedNow);
         Check(!rDup.IsValid, "Duplicate JSON key is rejected by StrictJson");
 
-        // XXE DTD rejected
         string xxeXml = "<?xml version=\"1.0\"?><!DOCTYPE foo [<!ENTITY xxe SYSTEM \"file:///c:/windows/win.ini\">]><fscContainer><vinShort>8901234</vinShort></fscContainer>";
         InspectedPackageReport rXxe = PackageInspector.InspectText(xxeXml, TestVin, "xxe.xml", FixedNow);
         Check(!rXxe.IsValid, "XML with DOCTYPE/XXE is prohibited");
 
-        // ZipSlip traversal rejected
         string zipSlip = Path.Combine(tempRoot, "zipslip.zip");
         CreateZip(zipSlip, new Dictionary<string, byte[]> {
             { "../../evil.json", Encoding.UTF8.GetBytes("{\"VIN17\":\"" + TestVin + "\"}") }
@@ -286,7 +342,6 @@ internal static class PackageInspectorTests
         InspectedPackageReport rSlip = PackageInspector.InspectFile(zipSlip, TestVin, FixedNow);
         Check(!rSlip.IsValid, "ZipSlip '..' path traversal entry is rejected");
 
-        // Invalid Windows path char in ZIP & invalid UTF-8 in ZIP rejected cleanly without exception
         string zipBadChar = Path.Combine(tempRoot, "badchar.zip");
         CreateZip(zipBadChar, new Dictionary<string, byte[]> {
             { "bad_entry.json", Encoding.UTF8.GetBytes("{}") }
@@ -315,7 +370,6 @@ internal static class PackageInspectorTests
         InspectedPackageReport rBadUtf8 = PackageInspector.InspectFile(zipBadUtf8, null, FixedNow);
         Check(!rBadUtf8.IsValid && rBadUtf8.Errors.Any(e => e.Contains("UTF-8")), "Invalid UTF-8 inside ZIP JSON is rejected strictly");
 
-        // ZIP entry count > 64 rejected
         string zipMany = Path.Combine(tempRoot, "toomany.zip");
         Dictionary<string, byte[]> many = new Dictionary<string, byte[]>();
         for (int i = 0; i < 65; i++) {

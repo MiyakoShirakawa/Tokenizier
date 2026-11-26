@@ -103,7 +103,6 @@ internal static class OptimizerTests
     private static void VerifyFirstTouchBackupIdempotentApplyAndLosslessRestore(string tempRoot)
     {
         MockRegistryStore store = new MockRegistryStore();
-        // Pre-existing keys of diverse value kinds
         store.Data["TesterGUI.HideUnknownFaults"] = RegistryValueSnapshot.Present(RegistryValueKind.String, "true");
         store.Data["FASTAEnabled"] = RegistryValueSnapshot.Present(RegistryValueKind.DWord, 1);
         store.Data["BMW.Rheingold.Logging.HouseKeeping.Enabled"] = RegistryValueSnapshot.Present(RegistryValueKind.String, "False");
@@ -123,13 +122,11 @@ internal static class OptimizerTests
         Check(object.Equals(store.Data["FASTAEnabled"].Value, "False"),
             "Target string value overwrites existing DWord in registry");
 
-        // Re-apply idempotency: must NOT overwrite original backup of FASTAEnabled = DWord(1)
         int applied2 = opt.ApplyGroups(new OptimizationGroupId[] {
             OptimizationGroupId.OfflineHygiene
         });
         Check(applied2 == 20, "Idempotent second apply succeeds without overwriting initial backup");
 
-        // Partial restore: DiagnosticEnhancements only
         int restoredDiag = opt.RestoreGroups(new OptimizationGroupId[] { OptimizationGroupId.DiagnosticEnhancements });
         Check(restoredDiag == 4, "Partial restore handles DiagnosticEnhancements (4 keys)");
         Check(object.Equals(store.Data["TesterGUI.HideUnknownFaults"].Value, "true"),
@@ -138,7 +135,6 @@ internal static class OptimizerTests
             "Previously absent DiagnosticEnhancements key deleted upon restore");
         Check(File.Exists(backupPath), "Remaining backups preserved after partial restore");
 
-        // Full restore
         int restoredAll = opt.RestoreAll();
         Check(restoredAll == 22, "RestoreAll restores remaining 22 backed-up keys");
         Check(!File.Exists(backupPath), "Backup file deleted once empty after RestoreAll");
@@ -149,7 +145,6 @@ internal static class OptimizerTests
         Check(object.Equals(store.Data["BMW.Rheingold.Logging.HouseKeeping.Enabled"].Value, "False"),
             "Original HouseKeeping=False restored losslessly");
 
-        // PR #5 P2/P3: AllowedKeySet filter + RegistryValueKind.None byte[] round-trip + ValidateWatchDirectory file check
         MockRegistryStore noneStore = new MockRegistryStore();
         byte[] noneBytes = new byte[] { 0xDE, 0xAD, 0xBE, 0xEF };
         noneStore.Data["FASTAEnabled"] = RegistryValueSnapshot.Present(RegistryValueKind.None, noneBytes);
@@ -182,7 +177,7 @@ internal static class OptimizerTests
     {
         MockRegistryStore store = new MockRegistryStore();
         store.Data["BMW.Rheingold.RheingoldSessionController.CircumventProgramingProhibitionPlus"] =
-            RegistryValueSnapshot.Present(RegistryValueKind.String, "true"); // lowercase match
+            RegistryValueSnapshot.Present(RegistryValueKind.String, "true");
 
         string backupPath = Path.Combine(tempRoot, "partial", "backup.json");
         IstaOptimizer opt = new IstaOptimizer(store, backupPath, delegate { return false; }, false);

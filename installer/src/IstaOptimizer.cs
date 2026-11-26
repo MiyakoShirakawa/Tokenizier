@@ -599,11 +599,9 @@ namespace Bridge.SfaPatch
         private static OptimizationEntry[] BuildCatalog()
         {
             return new OptimizationEntry[] {
-                // Group 1: EnetProgramming (2 keys)
                 new OptimizationEntry(OptimizationGroupId.EnetProgramming, "BMW.Rheingold.RheingoldSessionController.CircumventProgramingProhibitionPlus", "True"),
                 new OptimizationEntry(OptimizationGroupId.EnetProgramming, "BMW.Rheingold.RheingoldSessionController.CircumventProgramingProhibition", "True"),
 
-                // Group 2: OfflineQuickActions (15 keys)
                 new OptimizationEntry(OptimizationGroupId.OfflineQuickActions, "BMW.Rheingold.Programming.Security.SFA.DisplaySofortaktion", "True"),
                 new OptimizationEntry(OptimizationGroupId.OfflineQuickActions, "BMW.Rheingold.Programming.Security.SFA.DisplaySofortaktionManualActivation", "True"),
                 new OptimizationEntry(OptimizationGroupId.OfflineQuickActions, "BMW.Rheingold.Programming.Security.SFA.DisplaySofortaktionAutomaticActivation", "True"),
@@ -620,13 +618,11 @@ namespace Bridge.SfaPatch
                 new OptimizationEntry(OptimizationGroupId.OfflineQuickActions, "BMW.Rheingold.Programming.HDDUpdate.LocalFSCLoad.Enabled", "True"),
                 new OptimizationEntry(OptimizationGroupId.OfflineQuickActions, "BMW.Rheingold.Programming.NavFscManagement.Enabled", "True"),
 
-                // Group 3: DiagnosticEnhancements (4 keys)
                 new OptimizationEntry(OptimizationGroupId.DiagnosticEnhancements, "BMW.Rheingold.ISTAGUI.ShowHiddenDiagnosticObjects", "True"),
                 new OptimizationEntry(OptimizationGroupId.DiagnosticEnhancements, "TesterGUI.HideUnknownFaults", "False"),
                 new OptimizationEntry(OptimizationGroupId.DiagnosticEnhancements, "BMW.Rheingold.Diagnostics.TestPlan.ShowFullDiagnosticPath", "True"),
                 new OptimizationEntry(OptimizationGroupId.DiagnosticEnhancements, "BMW.Rheingold.NewFaultMemory.ExpertMode.Enabled", "True"),
 
-                // Group 4: OfflineHygiene (20 keys)
                 new OptimizationEntry(OptimizationGroupId.OfflineHygiene, "FASTAEnabled", "False"),
                 new OptimizationEntry(OptimizationGroupId.OfflineHygiene, "BMW.Rheingold.Programming.FASTAEnabled", "False"),
                 new OptimizationEntry(OptimizationGroupId.OfflineHygiene, "BMW.Rheingold.FastaData.Background.Enabled", "False"),
