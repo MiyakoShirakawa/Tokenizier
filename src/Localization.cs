@@ -135,6 +135,7 @@ namespace Bridge.IstaManualAuth
             t["KindSfaNewFeature"] = new Entry("SFA 新功能", "SFA Feature", "SFA 新機能");
             t["KindProtection"] = new Entry("编程保护", "Protection", "保護トークン");
             t["KindKds"] = new Entry("KDS 令牌", "KDS Token", "KDS トークン");
+            t["BadgeKdsOffline"] = new Entry("KDS 离线防盗", "KDS Offline", "KDS オフライン");
             t["KindSecureCoding"] = new Entry("安全设码", "Secure Coding", "セキュアコーディング");
             t["KindEcuValidation"] = new Entry("模块证书", "ECU Validation", "ECU 証明書");
             t["KindFscActivate"] = new Entry("FSC 激活码", "FSC / SWT", "FSC アクティベーション");

@@ -36,11 +36,46 @@ namespace Bridge.IstaManualAuth
             if (kind == "FscActivate")
                 return LoadFscCandidates(filePaths);
 
+            if (kind == "KdsOffline" && filePaths.Length > 1) {
+                List<KeyValuePair<string, byte[]>> packed = new List<KeyValuePair<string, byte[]>>();
+                HashSet<string> seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                long total = 0;
+                if (filePaths.Length > 64)
+                    throw new InvalidOperationException(Strings.Get("ErrZipTooLarge"));
+                for (int i = 0; i < filePaths.Length; i++) {
+                    FileInfo info = ValidateReadableFile(filePaths[i]);
+                    if (!String.Equals(Path.GetExtension(info.FullName), ".json", StringComparison.OrdinalIgnoreCase))
+                        throw new InvalidOperationException(Strings.Get("StatusImportFailed"));
+                    if (!seen.Add(info.Name))
+                        throw new InvalidOperationException(Strings.Get("StatusImportFailed"));
+                    byte[] bytes = File.ReadAllBytes(info.FullName);
+                    DecodeUtf8Strict(bytes);
+                    total += bytes.Length;
+                    if (total > MaxPayloadBytes)
+                        throw new InvalidOperationException(Strings.Get("ErrZipTooLarge"));
+                    packed.Add(new KeyValuePair<string, byte[]>(info.Name, bytes));
+                }
+                return new[] { BuildFileListBundle("kdsfiles", packed) };
+            }
+
             if (filePaths.Length > 1)
                 throw new InvalidOperationException(Strings.Get("StatusImportFailed"));
 
             string singlePath = ValidateReadableFile(filePaths[0]).FullName;
-            if (kind == "SecureCoding" && String.Equals(Path.GetExtension(singlePath), ".zip", StringComparison.OrdinalIgnoreCase)) {
+            string ext = Path.GetExtension(singlePath);
+            if (kind == "KdsOffline") {
+                if (String.Equals(ext, ".zip", StringComparison.OrdinalIgnoreCase)) {
+                    byte[] zipBytes = File.ReadAllBytes(singlePath);
+                    return new[] { BuildSingleZipBundle("kdszip", Path.GetFileName(singlePath), zipBytes) };
+                }
+                if (String.Equals(ext, ".json", StringComparison.OrdinalIgnoreCase)) {
+                    byte[] jsonBytes = File.ReadAllBytes(singlePath);
+                    DecodeUtf8Strict(jsonBytes);
+                    return new[] { BuildSingleZipBundle("kdsjson", Path.GetFileName(singlePath), jsonBytes) };
+                }
+                throw new InvalidOperationException(Strings.Get("StatusImportFailed"));
+            }
+            if (kind == "SecureCoding" && String.Equals(ext, ".zip", StringComparison.OrdinalIgnoreCase)) {
                 byte[] zipBytes = File.ReadAllBytes(singlePath);
                 if (ZipHasExtension(zipBytes, ".ncd")) {
                     string bundle = BuildSingleZipBundle("ncdzip", Path.GetFileName(singlePath), zipBytes);
@@ -365,7 +400,7 @@ namespace Bridge.IstaManualAuth
         {
             for (int attempt = 0; attempt < 5; attempt++) {
                 try {
-                    if (kind == "SecureCoding" || kind == "FscActivate")
+                    if (kind == "SecureCoding" || kind == "FscActivate" || kind == "KdsOffline")
                         return ReplyFileLoader.LoadCandidatesForKind(new[] { path }, kind);
                     return ReplyFileLoader.LoadCandidateTexts(path);
                 }
