@@ -1,0 +1,232 @@
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.IO;
+using Microsoft.Win32;
+using Bridge.SfaPatch;
+
+internal static class OptimizerTests
+{
+    private static int checks;
+
+    private sealed class MockRegistryStore : IRegistryStore
+    {
+        internal readonly Dictionary<string, RegistryValueSnapshot> Data =
+            new Dictionary<string, RegistryValueSnapshot>(StringComparer.OrdinalIgnoreCase);
+
+        public bool TryGetValue(string keyName, out RegistryValueSnapshot snapshot)
+        {
+            RegistryValueSnapshot found;
+            if (Data.TryGetValue(keyName, out found) && found != null && found.Existed) {
+                snapshot = RegistryValueSnapshot.Present(found.ValueKind, found.Value);
+                return true;
+            }
+            snapshot = RegistryValueSnapshot.Absent();
+            return false;
+        }
+
+        public void SetStringValue(string keyName, string value)
+        {
+            Data[keyName] = RegistryValueSnapshot.Present(RegistryValueKind.String, value);
+        }
+
+        public void RestoreValue(string keyName, RegistryValueSnapshot snapshot)
+        {
+            if (snapshot == null || !snapshot.Existed) {
+                Data.Remove(keyName);
+                return;
+            }
+            Data[keyName] = RegistryValueSnapshot.Present(snapshot.ValueKind, snapshot.Value);
+        }
+    }
+
+    private static void Check(bool condition, string label)
+    {
+        if (!condition) throw new Exception("FAIL: " + label);
+        checks++;
+        Console.WriteLine("PASS " + label);
+    }
+
+    internal static int Run(string baseTempDir)
+    {
+        checks = 0;
+        string tempRoot = Path.Combine(
+            baseTempDir,
+            "OptimizerTests-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(tempRoot);
+
+        try {
+            VerifyCatalogCounts();
+            VerifyFirstTouchBackupIdempotentApplyAndLosslessRestore(tempRoot);
+            VerifyPartialAndCaseInsensitiveStates(tempRoot);
+            VerifyIstaRunningProcessGuard(tempRoot);
+            VerifyReparsePointRejection(tempRoot);
+            Console.WriteLine("Total OptimizerTests checks passed: " + checks);
+            return checks;
+        }
+        finally {
+            try {
+                if (Directory.Exists(tempRoot)) Directory.Delete(tempRoot, true);
+            }
+            catch (Exception) { }
+        }
+    }
+
+    internal static int Main()
+    {
+        string baseDir = Directory.Exists("F:\\") ? "F:\\Temp" : Path.GetTempPath();
+        try {
+            Run(baseDir);
+            return 0;
+        }
+        catch (Exception ex) {
+            Console.WriteLine("EXCEPTION: " + ex.Message);
+            return 1;
+        }
+    }
+
+    private static void VerifyCatalogCounts()
+    {
+        Check(IstaOptimizer.Entries.Length == 41, "Catalog contains exact 41 active keys");
+        Check(IstaOptimizer.GetEntriesForGroup(OptimizationGroupId.EnetProgramming).Count == 2, "Group 1 EnetProgramming has 2 keys");
+        Check(IstaOptimizer.GetEntriesForGroup(OptimizationGroupId.OfflineQuickActions).Count == 15, "Group 2 OfflineQuickActions has 15 keys");
+        Check(IstaOptimizer.GetEntriesForGroup(OptimizationGroupId.DiagnosticEnhancements).Count == 4, "Group 3 DiagnosticEnhancements has 4 keys");
+        Check(IstaOptimizer.GetEntriesForGroup(OptimizationGroupId.OfflineHygiene).Count == 20, "Group 4 OfflineHygiene has 20 keys");
+
+        HashSet<string> unique = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        for (int i = 0; i < IstaOptimizer.Entries.Length; i++) {
+            unique.Add(IstaOptimizer.Entries[i].KeyName);
+        }
+        Check(unique.Count == 41, "All 41 catalog key names are unique");
+    }
+
+    private static void VerifyFirstTouchBackupIdempotentApplyAndLosslessRestore(string tempRoot)
+    {
+        MockRegistryStore store = new MockRegistryStore();
+        // Pre-existing keys of diverse value kinds
+        store.Data["TesterGUI.HideUnknownFaults"] = RegistryValueSnapshot.Present(RegistryValueKind.String, "true");
+        store.Data["FASTAEnabled"] = RegistryValueSnapshot.Present(RegistryValueKind.DWord, 1);
+        store.Data["BMW.Rheingold.Logging.HouseKeeping.Enabled"] = RegistryValueSnapshot.Present(RegistryValueKind.String, "False");
+
+        string backupPath = Path.Combine(tempRoot, "sub", "registry-optimization-backup.json");
+        IstaOptimizer opt = new IstaOptimizer(store, backupPath, delegate { return false; }, false);
+
+        int applied1 = opt.ApplyGroups(new OptimizationGroupId[] {
+            OptimizationGroupId.EnetProgramming,
+            OptimizationGroupId.DiagnosticEnhancements,
+            OptimizationGroupId.OfflineHygiene
+        });
+        Check(applied1 == 26, "First apply sets 2 + 4 + 20 = 26 keys");
+        Check(File.Exists(backupPath), "Backup JSON created cleanly");
+        Check(store.Data.ContainsKey("BMW.Rheingold.RheingoldSessionController.CircumventProgramingProhibitionPlus"),
+            "Newly added ENET key written to mock registry");
+        Check(object.Equals(store.Data["FASTAEnabled"].Value, "False"),
+            "Target string value overwrites existing DWord in registry");
+
+        // Re-apply idempotency: must NOT overwrite original backup of FASTAEnabled = DWord(1)
+        int applied2 = opt.ApplyGroups(new OptimizationGroupId[] {
+            OptimizationGroupId.OfflineHygiene
+        });
+        Check(applied2 == 20, "Idempotent second apply succeeds without overwriting initial backup");
+
+        // Partial restore: DiagnosticEnhancements only
+        int restoredDiag = opt.RestoreGroups(new OptimizationGroupId[] { OptimizationGroupId.DiagnosticEnhancements });
+        Check(restoredDiag == 4, "Partial restore handles DiagnosticEnhancements (4 keys)");
+        Check(object.Equals(store.Data["TesterGUI.HideUnknownFaults"].Value, "true"),
+            "Original pre-existing string value restored cleanly");
+        Check(!store.Data.ContainsKey("BMW.Rheingold.ISTAGUI.ShowHiddenDiagnosticObjects"),
+            "Previously absent DiagnosticEnhancements key deleted upon restore");
+        Check(File.Exists(backupPath), "Remaining backups preserved after partial restore");
+
+        // Full restore
+        int restoredAll = opt.RestoreAll();
+        Check(restoredAll == 22, "RestoreAll restores remaining 22 backed-up keys");
+        Check(!File.Exists(backupPath), "Backup file deleted once empty after RestoreAll");
+        Check(!store.Data.ContainsKey("BMW.Rheingold.RheingoldSessionController.CircumventProgramingProhibitionPlus"),
+            "Newly added key absent after full restore");
+        Check(store.Data["FASTAEnabled"].ValueKind == RegistryValueKind.DWord && object.Equals(store.Data["FASTAEnabled"].Value, 1),
+            "Original DWord(1) FASTAEnabled restored losslessly after idempotent re-apply");
+        Check(object.Equals(store.Data["BMW.Rheingold.Logging.HouseKeeping.Enabled"].Value, "False"),
+            "Original HouseKeeping=False restored losslessly");
+    }
+
+    private static void VerifyPartialAndCaseInsensitiveStates(string tempRoot)
+    {
+        MockRegistryStore store = new MockRegistryStore();
+        store.Data["BMW.Rheingold.RheingoldSessionController.CircumventProgramingProhibitionPlus"] =
+            RegistryValueSnapshot.Present(RegistryValueKind.String, "true"); // lowercase match
+
+        string backupPath = Path.Combine(tempRoot, "partial", "backup.json");
+        IstaOptimizer opt = new IstaOptimizer(store, backupPath, delegate { return false; }, false);
+        OptimizationGroupStatus[] statuses = opt.GetGroupStatuses();
+
+        Check(statuses[0].GroupId == OptimizationGroupId.EnetProgramming &&
+              statuses[0].State == OptimizationGroupState.Partial &&
+              statuses[0].MatchedCount == 1 &&
+              statuses[0].TotalCount == 2,
+            "1 of 2 lowercase-matching ENET keys yields Partial state");
+
+        store.Data["BMW.Rheingold.RheingoldSessionController.CircumventProgramingProhibition"] =
+            RegistryValueSnapshot.Present(RegistryValueKind.String, "TRUE");
+        statuses = opt.GetGroupStatuses();
+        Check(statuses[0].State == OptimizationGroupState.Enabled,
+            "2 of 2 case-insensitive ENET keys yields Enabled state");
+        Check(statuses[1].State == OptimizationGroupState.Disabled,
+            "Unmodified OfflineQuickActions yields Disabled state");
+    }
+
+    private static void VerifyIstaRunningProcessGuard(string tempRoot)
+    {
+        MockRegistryStore store = new MockRegistryStore();
+        string backupPath = Path.Combine(tempRoot, "running", "backup.json");
+        IstaOptimizer opt = new IstaOptimizer(store, backupPath, delegate { return true; }, false);
+
+        bool applyBlocked = false;
+        try {
+            opt.ApplyGroups(new OptimizationGroupId[] { OptimizationGroupId.EnetProgramming });
+        }
+        catch (InvalidOperationException ex) {
+            applyBlocked = String.Equals(ex.Message, "ErrIstaRunning", StringComparison.Ordinal);
+        }
+        Check(applyBlocked && store.Data.Count == 0 && !File.Exists(backupPath),
+            "ApplyGroups throws ErrIstaRunning and performs zero writes when ISTA is running");
+
+        bool restoreBlocked = false;
+        try {
+            opt.RestoreAll();
+        }
+        catch (InvalidOperationException ex) {
+            restoreBlocked = String.Equals(ex.Message, "ErrIstaRunning", StringComparison.Ordinal);
+        }
+        Check(restoreBlocked, "RestoreAll throws ErrIstaRunning when ISTA is running");
+    }
+
+    private static void VerifyReparsePointRejection(string tempRoot)
+    {
+        string targetDir = Path.Combine(tempRoot, "real-dir");
+        string junctionDir = Path.Combine(tempRoot, "junction-dir");
+        Directory.CreateDirectory(targetDir);
+
+        ProcessStartInfo psi = new ProcessStartInfo("cmd.exe", "/c mklink /J \"" + junctionDir + "\" \"" + targetDir + "\"");
+        psi.CreateNoWindow = true;
+        psi.UseShellExecute = false;
+        using (Process p = Process.Start(psi)) {
+            p.WaitForExit();
+            if (p.ExitCode != 0) throw new Exception("Failed to create test directory junction.");
+        }
+
+        MockRegistryStore store = new MockRegistryStore();
+        string backupViaJunction = Path.Combine(junctionDir, "registry-optimization-backup.json");
+        IstaOptimizer opt = new IstaOptimizer(store, backupViaJunction, delegate { return false; }, false);
+
+        bool blocked = false;
+        try {
+            opt.ApplyGroups(new OptimizationGroupId[] { OptimizationGroupId.EnetProgramming });
+        }
+        catch (IOException) {
+            blocked = true;
+        }
+        Check(blocked && store.Data.Count == 0,
+            "Reparse point (junction) in backup ancestor path is rejected before registry mutation");
+    }
+}

@@ -1,0 +1,1200 @@
+using System;
+using System.Collections.Generic;
+using System.Globalization;
+using System.IO;
+using System.IO.Compression;
+using System.Security.Cryptography.X509Certificates;
+using System.Text;
+using System.Xml;
+
+namespace Bridge.IstaManualAuth
+{
+    public enum InspectedPackageKind
+    {
+        Unknown = 0,
+        SfaToken = 1,
+        KdsOffline = 2,
+        ProgrammingProtection = 3,
+        Sec4Diag = 4,
+        SecureCodingJson = 5,
+        SecureCodingNcdZip = 6,
+        EcuValidation = 7,
+        FscSwt = 8,
+        X509Certificate = 9
+    }
+
+    public enum CertValidityState
+    {
+        NotApplicable = 0,
+        Valid = 1,
+        ExpiringSoon = 2,
+        Expired = 3,
+        Invalid = 4
+    }
+
+    public sealed class InspectedCertInfo
+    {
+        public string Role { get; private set; }
+        public string Subject { get; private set; }
+        public string Issuer { get; private set; }
+        public DateTime NotBeforeUtc { get; private set; }
+        public DateTime NotAfterUtc { get; private set; }
+        public CertValidityState Validity { get; private set; }
+        public string Thumbprint { get; private set; }
+
+        public InspectedCertInfo(
+            string role,
+            string subject,
+            string issuer,
+            DateTime notBeforeUtc,
+            DateTime notAfterUtc,
+            CertValidityState validity,
+            string thumbprint)
+        {
+            Role = role ?? string.Empty;
+            Subject = subject ?? string.Empty;
+            Issuer = issuer ?? string.Empty;
+            NotBeforeUtc = notBeforeUtc;
+            NotAfterUtc = notAfterUtc;
+            Validity = validity;
+            Thumbprint = thumbprint ?? string.Empty;
+        }
+    }
+
+    public sealed class InspectedPackageReport
+    {
+        public bool IsValid { get; internal set; }
+        public InspectedPackageKind Kind { get; internal set; }
+        public string SourceName { get; internal set; }
+        public string Vin { get; internal set; }
+        public bool? VinMatched { get; internal set; }
+        public int ItemCount { get; internal set; }
+        public int? FormatVersion { get; internal set; }
+        public string OverallStatus { get; internal set; }
+        public CertValidityState CertValidity { get; internal set; }
+        public IList<string> TargetIds { get; private set; }
+        public IList<InspectedCertInfo> Certificates { get; private set; }
+        public IList<string> Errors { get; private set; }
+        public IList<string> Warnings { get; private set; }
+        public string SummaryText { get; internal set; }
+
+        public InspectedPackageReport()
+        {
+            SourceName = string.Empty;
+            Vin = string.Empty;
+            OverallStatus = string.Empty;
+            TargetIds = new List<string>();
+            Certificates = new List<InspectedCertInfo>();
+            Errors = new List<string>();
+            Warnings = new List<string>();
+            SummaryText = string.Empty;
+        }
+    }
+
+    public static class PackageInspector
+    {
+        public const int MaxPayloadBytes = 16 * 1024 * 1024;
+        public const int MaxZipEntries = 64;
+        public const int ExpiryWarningDays = 7;
+
+        public static InspectedPackageReport InspectFile(string path, string expectedVin)
+        {
+            return InspectFile(path, expectedVin, DateTime.UtcNow);
+        }
+
+        public static InspectedPackageReport InspectFile(string path, string expectedVin, DateTime utcNow)
+        {
+            InspectedPackageReport report = new InspectedPackageReport();
+            report.SourceName = String.IsNullOrEmpty(path) ? string.Empty : Path.GetFileName(path);
+
+            if (String.IsNullOrWhiteSpace(path)) {
+                report.Errors.Add("File path is empty.");
+                return FinalizeReport(report, expectedVin);
+            }
+
+            string fullPath;
+            try {
+                fullPath = Path.GetFullPath(path);
+            }
+            catch (Exception ex) {
+                report.Errors.Add("Invalid file path: " + ex.Message);
+                return FinalizeReport(report, expectedVin);
+            }
+
+            if (!File.Exists(fullPath)) {
+                report.Errors.Add("File not found: " + fullPath);
+                return FinalizeReport(report, expectedVin);
+            }
+
+            try {
+                EnsureNoReparseAncestors(fullPath);
+            }
+            catch (Exception ex) {
+                report.Errors.Add(ex.Message);
+                return FinalizeReport(report, expectedVin);
+            }
+
+            byte[] bytes;
+            try {
+                FileInfo info = new FileInfo(fullPath);
+                if (info.Length <= 0) {
+                    report.Errors.Add("File is empty.");
+                    return FinalizeReport(report, expectedVin);
+                }
+                if (info.Length > MaxPayloadBytes) {
+                    report.Errors.Add("File exceeds maximum allowed size (16 MB).");
+                    return FinalizeReport(report, expectedVin);
+                }
+                using (FileStream fs = new FileStream(fullPath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite)) {
+                    bytes = ReadBoundedStream(fs, MaxPayloadBytes);
+                }
+            }
+            catch (Exception ex) {
+                report.Errors.Add("Failed to read file: " + ex.Message);
+                return FinalizeReport(report, expectedVin);
+            }
+
+            return InspectBytes(bytes, Path.GetFileName(fullPath), expectedVin, utcNow);
+        }
+
+        public static InspectedPackageReport InspectText(string text, string expectedVin)
+        {
+            return InspectText(text, expectedVin, "clipboard.txt", DateTime.UtcNow);
+        }
+
+        public static InspectedPackageReport InspectText(string text, string expectedVin, string sourceName, DateTime utcNow)
+        {
+            InspectedPackageReport report = new InspectedPackageReport();
+            report.SourceName = String.IsNullOrEmpty(sourceName) ? "clipboard.txt" : sourceName;
+
+            if (String.IsNullOrWhiteSpace(text)) {
+                report.Errors.Add("Input text is empty.");
+                return FinalizeReport(report, expectedVin);
+            }
+
+            if (Encoding.UTF8.GetByteCount(text) > MaxPayloadBytes) {
+                report.Errors.Add("Input text exceeds maximum allowed size (16 MB).");
+                return FinalizeReport(report, expectedVin);
+            }
+
+            string trimmed = text.Trim().TrimStart('\ufeff');
+            if (trimmed.StartsWith("{", StringComparison.Ordinal)) {
+                InspectJsonText(trimmed, report, utcNow);
+                return FinalizeReport(report, expectedVin);
+            }
+            if (trimmed.StartsWith("<", StringComparison.Ordinal)) {
+                InspectXmlText(trimmed, report, utcNow);
+                return FinalizeReport(report, expectedVin);
+            }
+            if (trimmed.StartsWith("-----BEGIN CERTIFICATE-----", StringComparison.OrdinalIgnoreCase)) {
+                byte[] der;
+                if (!TryDecodePemCertificate(trimmed, out der)) {
+                    report.Kind = InspectedPackageKind.X509Certificate;
+                    report.CertValidity = CertValidityState.Invalid;
+                    report.Errors.Add("Invalid PEM certificate payload.");
+                    return FinalizeReport(report, expectedVin);
+                }
+                InspectX509Bytes(der, "PEM", report, utcNow);
+                return FinalizeReport(report, expectedVin);
+            }
+
+            byte[] decoded;
+            if (TryDecodeBase64(trimmed, out decoded) && decoded.Length > 0 && decoded.Length <= MaxPayloadBytes) {
+                return InspectBytes(decoded, report.SourceName, expectedVin, utcNow);
+            }
+
+            report.Errors.Add("Unrecognized text format. Expected JSON, XML, PEM, or Base64 payload.");
+            return FinalizeReport(report, expectedVin);
+        }
+
+        public static InspectedPackageReport InspectBytes(byte[] bytes, string sourceName, string expectedVin)
+        {
+            return InspectBytes(bytes, sourceName, expectedVin, DateTime.UtcNow);
+        }
+
+        public static InspectedPackageReport InspectBytes(byte[] bytes, string sourceName, string expectedVin, DateTime utcNow)
+        {
+            InspectedPackageReport report = new InspectedPackageReport();
+            report.SourceName = sourceName ?? string.Empty;
+
+            if (bytes == null || bytes.Length == 0) {
+                report.Errors.Add("Input payload is empty.");
+                return FinalizeReport(report, expectedVin);
+            }
+            if (bytes.Length > MaxPayloadBytes) {
+                report.Errors.Add("Input payload exceeds maximum allowed size (16 MB).");
+                return FinalizeReport(report, expectedVin);
+            }
+
+            if (LooksLikeZip(bytes)) {
+                InspectZipBytes(bytes, report, utcNow);
+                return FinalizeReport(report, expectedVin);
+            }
+
+            string textCandidate;
+            if (TryDecodeUtf8MarkupOrJson(bytes, out textCandidate)) {
+                return InspectText(textCandidate, expectedVin, report.SourceName, utcNow);
+            }
+
+            string ext = Path.GetExtension(report.SourceName);
+            bool certHint = String.Equals(ext, ".cer", StringComparison.OrdinalIgnoreCase) ||
+                            String.Equals(ext, ".der", StringComparison.OrdinalIgnoreCase);
+
+            if (certHint) {
+                InspectX509Bytes(bytes, "Certificate", report, utcNow);
+                return FinalizeReport(report, expectedVin);
+            }
+
+            if (LooksLikeBinaryFsc(bytes) || String.Equals(ext, ".fsc", StringComparison.OrdinalIgnoreCase)) {
+                InspectBinaryFsc(bytes, report);
+                return FinalizeReport(report, expectedVin);
+            }
+
+            if (bytes[0] == 0x30) {
+                InspectX509Bytes(bytes, "Certificate", report, utcNow);
+                return FinalizeReport(report, expectedVin);
+            }
+
+            report.Errors.Add("Unsupported or unrecognized binary payload.");
+            return FinalizeReport(report, expectedVin);
+        }
+
+        private static void InspectJsonText(string jsonText, InspectedPackageReport report, DateTime utcNow)
+        {
+            JsonObject root;
+            try {
+                root = StrictJson.ParseObject(jsonText);
+            }
+            catch (JsonFormatException ex) {
+                report.Errors.Add("Invalid JSON: " + ex.Message);
+                return;
+            }
+            catch (Exception ex) {
+                report.Errors.Add("JSON parse failure: " + ex.Message);
+                return;
+            }
+
+            InspectJsonObject(root, report, utcNow, string.Empty);
+        }
+
+        private static void InspectJsonObject(JsonObject root, InspectedPackageReport report, DateTime utcNow, string entryPrefix)
+        {
+            string vin = ExtractFirstVin(root);
+            if (!String.IsNullOrEmpty(vin)) {
+                if (String.IsNullOrEmpty(report.Vin)) {
+                    report.Vin = vin;
+                } else if (!VinMatches(report.Vin, vin)) {
+                    report.Errors.Add("Conflicting VIN17 values across entries: " + report.Vin + " vs " + vin);
+                }
+            }
+
+            // Sec4Diag response (certificate / certificateChain)
+            if (HasAnyKeyIgnoreCase(root, "certificate", "certificateChain")) {
+                if (report.Kind == InspectedPackageKind.Unknown) report.Kind = InspectedPackageKind.Sec4Diag;
+                InspectSec4DiagObject(root, report, utcNow);
+                return;
+            }
+
+            // Secure Coding 2.0 SCB response (signedNcd / BTLD-SGBM-NO / CAFD-SGBM-ID)
+            if (HasAnyKeyIgnoreCase(root, "signedNcd", "ncdList", "scbResult")) {
+                if (report.Kind == InspectedPackageKind.Unknown) report.Kind = InspectedPackageKind.SecureCodingJson;
+                InspectSecureCodingObject(root, report);
+                return;
+            }
+
+            // ECU validation response
+            if (HasAnyKeyIgnoreCase(root, "certificates", "ecuCertificates", "certificateBindings", "ecuBindings", "validationResults", "ecuValidation")) {
+                if (report.Kind == InspectedPackageKind.Unknown) report.Kind = InspectedPackageKind.EcuValidation;
+                InspectEcuValidationObject(root, report, utcNow);
+                return;
+            }
+
+            // KDS offline JSON inside KDS archive/entry without TokenPackage wrapper
+            if (HasAnyKeyIgnoreCase(root, "TokenPackage", "SfaPackage", "Protection", "SecureEcuMode", "UnlockedUntil")) {
+                bool isKds = LooksLikeKdsObject(root, entryPrefix);
+                bool isSem = HasAnyKeyIgnoreCase(root, "Protection", "SecureEcuMode", "UnlockedUntil") ||
+                             entryPrefix.IndexOf("protection", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                             entryPrefix.IndexOf("sem", StringComparison.OrdinalIgnoreCase) >= 0;
+
+                if (report.Kind == InspectedPackageKind.Unknown) {
+                    if (isKds) report.Kind = InspectedPackageKind.KdsOffline;
+                    else if (isSem) report.Kind = InspectedPackageKind.ProgrammingProtection;
+                    else report.Kind = InspectedPackageKind.SfaToken;
+                }
+                InspectTokenPackageObject(root, report);
+                return;
+            }
+
+            if (LooksLikeKdsObject(root, entryPrefix) && !String.IsNullOrEmpty(vin)) {
+                if (report.Kind == InspectedPackageKind.Unknown) report.Kind = InspectedPackageKind.KdsOffline;
+                report.ItemCount++;
+                string ecuTarget = GetFirstNonEmptyString(root, "DiagnosisAddress", "DiagAddr", "EcuName", "KdsId");
+                if (!String.IsNullOrEmpty(ecuTarget)) report.TargetIds.Add(ecuTarget);
+                else if (!String.IsNullOrEmpty(entryPrefix)) report.TargetIds.Add(Path.GetFileName(entryPrefix));
+                return;
+            }
+
+            // Detect request payloads pasted by mistake
+            if (HasAnyKeyIgnoreCase(root, "TokenRequests", "certReqProfile", "publicKey", "calculateNcd", "ncdRequest")) {
+                report.Errors.Add("This appears to be a request file rather than a response package.");
+                return;
+            }
+
+            report.Errors.Add("JSON payload does not match any supported offline response schema.");
+        }
+
+        private static void InspectSec4DiagObject(JsonObject root, InspectedPackageReport report, DateTime utcNow)
+        {
+            if (String.IsNullOrEmpty(report.Vin)) {
+                report.Errors.Add("Sec4Diag response is missing vin17.");
+            }
+
+            string certB64 = GetStringIgnoreCase(root, "certificate");
+            if (!String.IsNullOrWhiteSpace(certB64)) {
+                AddBase64Certificate(certB64, "certificate", report, utcNow);
+                report.ItemCount++;
+            } else {
+                report.Errors.Add("Sec4Diag response is missing certificate.");
+            }
+
+            JsonArray chain = GetValueIgnoreCase(root, "certificateChain") as JsonArray;
+            if (chain != null) {
+                for (int i = 0; i < chain.Count; i++) {
+                    string entryB64 = chain[i] != null ? chain[i].AsString() : null;
+                    if (String.IsNullOrWhiteSpace(entryB64)) {
+                        report.Errors.Add(String.Format(CultureInfo.InvariantCulture, "Empty entry at certificateChain[{0}].", i));
+                    } else {
+                        AddBase64Certificate(entryB64, String.Format(CultureInfo.InvariantCulture, "certificateChain[{0}]", i), report, utcNow);
+                        report.ItemCount++;
+                    }
+                }
+            }
+        }
+
+        private static void InspectSecureCodingObject(JsonObject root, InspectedPackageReport report)
+        {
+            if (String.IsNullOrEmpty(report.Vin)) {
+                report.Errors.Add("SecureCoding SCB response is missing VIN17.");
+            }
+            string status = GetStringIgnoreCase(root, "status");
+            if (String.IsNullOrEmpty(status)) status = GetStringIgnoreCase(root, "overallStatus");
+            if (!String.IsNullOrEmpty(status)) report.OverallStatus = status;
+
+            JsonArray arr = GetValueIgnoreCase(root, "signedNcd") as JsonArray;
+            if (arr == null) arr = GetValueIgnoreCase(root, "ncdList") as JsonArray;
+            if (arr == null || arr.Count == 0) {
+                report.Errors.Add("SecureCoding response contains no signedNcd entries.");
+                return;
+            }
+
+            for (int i = 0; i < arr.Count; i++) {
+                JsonObject item = arr[i] as JsonObject;
+                if (item == null) {
+                    report.Errors.Add(String.Format(CultureInfo.InvariantCulture, "signedNcd[{0}] is not a JSON object.", i));
+                    continue;
+                }
+                string btld = GetStringIgnoreCase(item, "BTLD-SGBM-NO");
+                if (String.IsNullOrEmpty(btld)) btld = GetStringIgnoreCase(item, "btld");
+                string cafd = GetStringIgnoreCase(item, "CAFD-SGBM-ID");
+                if (String.IsNullOrEmpty(cafd)) cafd = GetStringIgnoreCase(item, "cafd");
+                string ncdData = GetStringIgnoreCase(item, "ncd");
+                if (String.IsNullOrEmpty(ncdData)) ncdData = GetStringIgnoreCase(item, "signedNcd");
+                if (String.IsNullOrEmpty(ncdData)) ncdData = GetStringIgnoreCase(item, "data");
+
+                if (String.IsNullOrEmpty(cafd) && String.IsNullOrEmpty(btld)) {
+                    report.Errors.Add(String.Format(CultureInfo.InvariantCulture, "signedNcd[{0}] lacks BTLD-SGBM-NO and CAFD-SGBM-ID.", i));
+                }
+                if (String.IsNullOrWhiteSpace(ncdData)) {
+                    report.Warnings.Add(String.Format(CultureInfo.InvariantCulture, "signedNcd[{0}] has empty ncd payload.", i));
+                }
+                string label = !String.IsNullOrEmpty(cafd) ? cafd : btld;
+                if (!String.IsNullOrEmpty(btld) && !String.IsNullOrEmpty(cafd)) label = btld + " / " + cafd;
+                if (!String.IsNullOrEmpty(label)) report.TargetIds.Add(label);
+                report.ItemCount++;
+            }
+        }
+
+        private static void InspectEcuValidationObject(JsonObject root, InspectedPackageReport report, DateTime utcNow)
+        {
+            string errCode = GetStringIgnoreCase(root, "errorCode");
+            string errMsg = GetStringIgnoreCase(root, "errorMessage");
+            string status = GetStringIgnoreCase(root, "status");
+            if (!String.IsNullOrEmpty(errCode) && !String.Equals(errCode, "0", StringComparison.OrdinalIgnoreCase)) {
+                report.Errors.Add("ECU validation returned errorCode=" + errCode + (String.IsNullOrEmpty(errMsg) ? string.Empty : (" (" + errMsg + ")")));
+            }
+            if (!String.IsNullOrEmpty(status)) report.OverallStatus = status;
+
+            JsonArray list = GetValueIgnoreCase(root, "certificates") as JsonArray;
+            if (list == null) list = GetValueIgnoreCase(root, "ecuCertificates") as JsonArray;
+            if (list == null) list = GetValueIgnoreCase(root, "certificateBindings") as JsonArray;
+            if (list == null) list = GetValueIgnoreCase(root, "ecuBindings") as JsonArray;
+            if (list == null) list = GetValueIgnoreCase(root, "validationResults") as JsonArray;
+
+            if (list == null || list.Count == 0) {
+                report.Errors.Add("ECU validation response contains no certificate/binding entries.");
+                return;
+            }
+
+            for (int i = 0; i < list.Count; i++) {
+                JsonObject item = list[i] as JsonObject;
+                if (item == null) continue;
+                report.ItemCount++;
+                string addr = GetFirstNonEmptyString(item, "diagAddress", "diagnosisAddress", "ecuAddress", "ecuId", "ecuName");
+                if (!String.IsNullOrEmpty(addr)) report.TargetIds.Add(addr);
+
+                string certB64 = GetFirstNonEmptyString(item, "certificate", "cert", "x509", "certificateData");
+                if (!String.IsNullOrWhiteSpace(certB64)) {
+                    byte[] raw;
+                    if (TryDecodeBase64(certB64, out raw) && raw.Length > 0 && raw[0] == 0x30) {
+                        AddCertificateBytes(raw, String.IsNullOrEmpty(addr) ? String.Format(CultureInfo.InvariantCulture, "ecu[{0}]", i) : addr, report, utcNow, true);
+                    }
+                }
+            }
+        }
+
+        private static void InspectTokenPackageObject(JsonObject root, InspectedPackageReport report)
+        {
+            if (String.IsNullOrEmpty(report.Vin)) {
+                report.Errors.Add("Token response is missing VIN17.");
+            }
+
+            JsonNode verNode = GetValueIgnoreCase(root, "MessageFormatVersion");
+            if (verNode != null && verNode.AsInt64().HasValue) {
+                report.FormatVersion = (int)verNode.AsInt64().Value;
+            }
+
+            JsonObject statusObj = GetValueIgnoreCase(root, "Status") as JsonObject;
+            if (statusObj != null) {
+                JsonNode overallNode = GetValueIgnoreCase(statusObj, "Overall");
+                if (overallNode != null && overallNode.AsInt64().HasValue) {
+                    long overall = overallNode.AsInt64().Value;
+                    report.OverallStatus = "Overall=" + overall.ToString(CultureInfo.InvariantCulture);
+                    if (overall != 0) {
+                        report.Warnings.Add("Nonzero status Overall=" + overall.ToString(CultureInfo.InvariantCulture));
+                    }
+                }
+            }
+
+            JsonArray pkg = GetValueIgnoreCase(root, "TokenPackage") as JsonArray;
+            if (pkg == null) pkg = GetValueIgnoreCase(root, "SfaPackage") as JsonArray;
+            if (pkg == null) {
+                if (HasAnyKeyIgnoreCase(root, "Protection", "SecureEcuMode", "UnlockedUntil")) {
+                    report.ItemCount++;
+                    string target = GetFirstNonEmptyString(root, "DiagnosisAddress", "DiagAddr", "Ecu");
+                    if (!String.IsNullOrEmpty(target)) report.TargetIds.Add(target);
+                    return;
+                }
+                report.Errors.Add("Response is missing TokenPackage array.");
+                return;
+            }
+
+            if (pkg.Count == 0) {
+                report.Errors.Add("TokenPackage array is empty.");
+                return;
+            }
+
+            for (int i = 0; i < pkg.Count; i++) {
+                JsonObject tok = pkg[i] as JsonObject;
+                if (tok == null) {
+                    report.Errors.Add(String.Format(CultureInfo.InvariantCulture, "TokenPackage[{0}] is not a JSON object.", i));
+                    continue;
+                }
+                string feat = GetFirstNonEmptyString(tok, "Feature", "FeatureId");
+                string addr = GetFirstNonEmptyString(tok, "DiagnosisAddress", "DiagAddr");
+                if (String.IsNullOrEmpty(feat)) {
+                    report.Errors.Add(String.Format(CultureInfo.InvariantCulture, "TokenPackage[{0}] is missing Feature.", i));
+                }
+                if (!String.IsNullOrEmpty(addr) || !String.IsNullOrEmpty(feat)) {
+                    report.TargetIds.Add((String.IsNullOrEmpty(addr) ? "Vehicle" : addr) + ":" + (String.IsNullOrEmpty(feat) ? "?" : feat));
+                }
+                report.ItemCount++;
+            }
+        }
+
+        private static void InspectZipBytes(byte[] bytes, InspectedPackageReport report, DateTime utcNow)
+        {
+            MemoryStream ms = new MemoryStream(bytes, false);
+            try {
+                using (ZipArchive archive = new ZipArchive(ms, ZipArchiveMode.Read, false)) {
+                    if (archive.Entries.Count == 0) {
+                        report.Errors.Add("ZIP archive is empty.");
+                        return;
+                    }
+                    if (archive.Entries.Count > MaxZipEntries) {
+                        report.Errors.Add(String.Format(CultureInfo.InvariantCulture, "ZIP archive exceeds maximum entry count ({0}).", MaxZipEntries));
+                        return;
+                    }
+
+                    long totalBytes = 0;
+                    List<string> jsonEntries = new List<string>();
+                    List<string> ncdEntries = new List<string>();
+                    bool hasFpXml = false;
+                    int fscCount = 0;
+
+                    for (int i = 0; i < archive.Entries.Count; i++) {
+                        ZipArchiveEntry entry = archive.Entries[i];
+                        string normalizedPath = entry.FullName;
+
+                        string pathError;
+                        if (!TryValidateSafeZipEntryPath(normalizedPath, out pathError)) {
+                            report.Errors.Add(pathError + " (" + normalizedPath + ")");
+                            return;
+                        }
+
+                        if (normalizedPath.EndsWith("/", StringComparison.Ordinal) ||
+                            normalizedPath.EndsWith("\\", StringComparison.Ordinal)) {
+                            continue;
+                        }
+
+                        if (entry.Length > MaxPayloadBytes) {
+                            report.Errors.Add("ZIP entry exceeds 16 MB limit: " + normalizedPath);
+                            return;
+                        }
+
+                        byte[] entryData;
+                        using (Stream es = entry.Open()) {
+                            long remaining = MaxPayloadBytes - totalBytes;
+                            if (remaining < 0) remaining = 0;
+                            entryData = ReadBoundedStream(es, (int)Math.Min(MaxPayloadBytes, remaining));
+                            totalBytes += entryData.Length;
+                        }
+                        if (totalBytes > MaxPayloadBytes) {
+                            report.Errors.Add("ZIP total uncompressed size exceeds 16 MB limit.");
+                            return;
+                        }
+
+                        string fileName = Path.GetFileName(normalizedPath);
+                        string ext = Path.GetExtension(fileName).ToLowerInvariant();
+
+                        if (ext == ".ncd") {
+                            report.Kind = InspectedPackageKind.SecureCodingNcdZip;
+                            if (entryData.Length == 0) {
+                                report.Errors.Add("Empty .ncd file in archive: " + normalizedPath);
+                            } else {
+                                ncdEntries.Add(fileName);
+                                report.TargetIds.Add(fileName);
+                                report.ItemCount++;
+                            }
+                        } else if (String.Equals(fileName, "fp.xml", StringComparison.OrdinalIgnoreCase)) {
+                            hasFpXml = true;
+                            ValidateXmlStructureOnly(entryData, normalizedPath, report);
+                        } else if (ext == ".json") {
+                            jsonEntries.Add(normalizedPath);
+                            InspectJsonEntryInZip(entryData, normalizedPath, report, utcNow);
+                        } else if (ext == ".xml") {
+                            fscCount++;
+                            if (report.Kind == InspectedPackageKind.Unknown) report.Kind = InspectedPackageKind.FscSwt;
+                            string xmlText = Encoding.UTF8.GetString(StripUtf8Bom(entryData));
+                            InspectXmlText(xmlText, report, utcNow);
+                        } else if (ext == ".fsc") {
+                            fscCount++;
+                            if (report.Kind == InspectedPackageKind.Unknown) report.Kind = InspectedPackageKind.FscSwt;
+                            InspectBinaryFsc(entryData, report);
+                        } else if (ext == ".cer" || ext == ".der" || ext == ".crt") {
+                            if (report.Kind == InspectedPackageKind.Unknown) report.Kind = InspectedPackageKind.FscSwt;
+                            AddCertificateBytes(entryData, fileName, report, utcNow, false);
+                        }
+                    }
+
+                    if (report.Kind == InspectedPackageKind.SecureCodingNcdZip) {
+                        if (!hasFpXml) {
+                            report.Warnings.Add("Precomputed .ncd archive does not contain fp.xml.");
+                        }
+                        if (ncdEntries.Count == 0 && report.Errors.Count == 0) {
+                            report.Errors.Add("Archive contains no valid .ncd payloads.");
+                        }
+                    } else if (jsonEntries.Count > 1 && report.Kind == InspectedPackageKind.SfaToken) {
+                        report.Kind = InspectedPackageKind.KdsOffline;
+                    } else if (jsonEntries.Count == 0 && ncdEntries.Count == 0 && fscCount == 0 && report.Certificates.Count == 0 && report.Errors.Count == 0) {
+                        report.Errors.Add("ZIP archive contains no recognized response files.");
+                    }
+                }
+            }
+            catch (InvalidDataException ex) {
+                report.Errors.Add("Invalid ZIP archive: " + ex.Message);
+            }
+            finally {
+                ms.Dispose();
+            }
+        }
+
+        private static void InspectJsonEntryInZip(byte[] entryData, string entryPath, InspectedPackageReport report, DateTime utcNow)
+        {
+            string text = Encoding.UTF8.GetString(StripUtf8Bom(entryData));
+            JsonObject obj;
+            try {
+                obj = StrictJson.ParseObject(text);
+            }
+            catch (Exception ex) {
+                report.Errors.Add("Invalid JSON in " + entryPath + ": " + ex.Message);
+                return;
+            }
+            InspectJsonObject(obj, report, utcNow, entryPath);
+        }
+
+        private static void ValidateXmlStructureOnly(byte[] xmlBytes, string entryPath, InspectedPackageReport report)
+        {
+            string xmlText = Encoding.UTF8.GetString(StripUtf8Bom(xmlBytes));
+            XmlReaderSettings settings = CreateSafeXmlSettings();
+            try {
+                using (XmlReader reader = XmlReader.Create(new StringReader(xmlText), settings)) {
+                    while (reader.Read()) { }
+                }
+            }
+            catch (Exception ex) {
+                report.Errors.Add("Invalid or unsafe XML in " + entryPath + ": " + ex.Message);
+            }
+        }
+
+        private static void InspectXmlText(string xmlText, InspectedPackageReport report, DateTime utcNow)
+        {
+            if (report.Kind == InspectedPackageKind.Unknown) report.Kind = InspectedPackageKind.FscSwt;
+
+            XmlReaderSettings settings = CreateSafeXmlSettings();
+            string appNo = null;
+            string upgIdx = null;
+            string vinFull = null;
+            string vinShort = null;
+            int foundFscNodes = 0;
+
+            try {
+                string currentElement = null;
+                StringBuilder textBuf = new StringBuilder();
+                using (XmlReader reader = XmlReader.Create(new StringReader(xmlText), settings)) {
+                    while (reader.Read()) {
+                        if (reader.NodeType == XmlNodeType.Element) {
+                            currentElement = reader.IsEmptyElement ? null : reader.LocalName;
+                            textBuf.Length = 0;
+                        } else if (reader.NodeType == XmlNodeType.Text || reader.NodeType == XmlNodeType.CDATA) {
+                            if (currentElement != null) textBuf.Append(reader.Value);
+                        } else if (reader.NodeType == XmlNodeType.EndElement) {
+                            if (currentElement != null) {
+                                string elemName = currentElement;
+                                string val = textBuf.ToString().Trim();
+                                currentElement = null;
+                                textBuf.Length = 0;
+
+                                if (String.Equals(elemName, "applicationNo", StringComparison.OrdinalIgnoreCase) ||
+                                    String.Equals(elemName, "appNo", StringComparison.OrdinalIgnoreCase)) {
+                                    FlushXmlFscTarget(ref appNo, ref upgIdx, foundFscNodes, report);
+                                    appNo = val;
+                                } else if (String.Equals(elemName, "upgradeIndex", StringComparison.OrdinalIgnoreCase)) {
+                                    upgIdx = val;
+                                    FlushXmlFscTarget(ref appNo, ref upgIdx, foundFscNodes, report);
+                                } else if (String.Equals(elemName, "vin", StringComparison.OrdinalIgnoreCase) ||
+                                           String.Equals(elemName, "vin17", StringComparison.OrdinalIgnoreCase) ||
+                                           String.Equals(elemName, "vinLong", StringComparison.OrdinalIgnoreCase)) {
+                                    if (!String.IsNullOrEmpty(val)) vinFull = val;
+                                } else if (String.Equals(elemName, "vinShort", StringComparison.OrdinalIgnoreCase) ||
+                                           String.Equals(elemName, "vin7", StringComparison.OrdinalIgnoreCase)) {
+                                    if (!String.IsNullOrEmpty(val)) vinShort = val;
+                                } else if (String.Equals(elemName, "fsc", StringComparison.OrdinalIgnoreCase)) {
+                                    byte[] fscBytes;
+                                    if (TryDecodeBase64(val, out fscBytes) && fscBytes.Length > 0) {
+                                        foundFscNodes++;
+                                        InspectBinaryFsc(fscBytes, report);
+                                    }
+                                } else if (String.Equals(elemName, "fscCert", StringComparison.OrdinalIgnoreCase) ||
+                                           String.Equals(elemName, "sigCert", StringComparison.OrdinalIgnoreCase) ||
+                                           String.Equals(elemName, "certificate", StringComparison.OrdinalIgnoreCase)) {
+                                    byte[] certBytes;
+                                    if (TryDecodeBase64(val, out certBytes) && certBytes.Length > 0) {
+                                        AddCertificateBytes(certBytes, elemName, report, utcNow, false);
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            catch (XmlException ex) {
+                report.Errors.Add("XML rejected (syntax or prohibited DTD): " + ex.Message);
+                return;
+            }
+            catch (Exception ex) {
+                report.Errors.Add("XML inspection failed: " + ex.Message);
+                return;
+            }
+
+            string xmlVin = !String.IsNullOrEmpty(vinFull) ? vinFull : vinShort;
+            if (!String.IsNullOrEmpty(xmlVin)) {
+                if (String.IsNullOrEmpty(report.Vin)) report.Vin = xmlVin;
+                else if (!VinMatches(report.Vin, xmlVin)) {
+                    report.Errors.Add("Conflicting VIN in XML: " + report.Vin + " vs " + xmlVin);
+                }
+            }
+
+            FlushXmlFscTarget(ref appNo, ref upgIdx, foundFscNodes, report);
+
+            if (report.ItemCount == 0 && foundFscNodes == 0 && report.Errors.Count == 0) {
+                report.Errors.Add("XML does not contain recognized FSC/SWT elements (applicationNo or fsc).");
+            }
+        }
+
+        private static void FlushXmlFscTarget(ref string appNo, ref string upgIdx, int foundFscNodes, InspectedPackageReport report)
+        {
+            if (String.IsNullOrEmpty(appNo)) return;
+            string id = "AppNo=" + appNo + (String.IsNullOrEmpty(upgIdx) ? string.Empty : ("/UI=" + upgIdx));
+            if (!report.TargetIds.Contains(id)) report.TargetIds.Add(id);
+            if (foundFscNodes == 0) report.ItemCount++;
+            appNo = null;
+            upgIdx = null;
+        }
+
+        private static void InspectBinaryFsc(byte[] data, InspectedPackageReport report)
+        {
+            if (report.Kind == InspectedPackageKind.Unknown) report.Kind = InspectedPackageKind.FscSwt;
+            const int MinimalSize = 179;
+            const int SignatureSize = 128;
+
+            if (data == null || data.Length < MinimalSize) {
+                report.Errors.Add("Binary FSC payload is shorter than minimum valid size (179 bytes).");
+                return;
+            }
+
+            int appNo = (data[2] << 8) | data[3];
+            int upgIdx = (data[4] << 8) | data[5];
+            int pos = 14;
+            byte reqIdType = data[pos];
+            int reqIdLen;
+            if (reqIdType == 0 || reqIdType == 3) reqIdLen = 4;
+            else if (reqIdType == 1) reqIdLen = 2;
+            else if (reqIdType == 2) reqIdLen = 5;
+            else {
+                report.Errors.Add("Binary FSC has unsupported request ID type.");
+                return;
+            }
+
+            pos = 23 + reqIdLen;
+            if (pos >= data.Length) {
+                report.Errors.Add("Binary FSC truncated before VIN field.");
+                return;
+            }
+
+            byte individType = data[pos++];
+            int vinLen = individType == 0 ? 0 : (individType == 1 ? 7 : (individType == 2 ? 17 : -1));
+            if (vinLen < 0 || pos + vinLen >= data.Length) {
+                report.Errors.Add("Binary FSC has invalid individualization/VIN block.");
+                return;
+            }
+
+            string fscVin = vinLen > 0 ? Encoding.ASCII.GetString(data, pos, vinLen).Trim('\0', ' ') : string.Empty;
+            pos += vinLen;
+
+            while (pos < data.Length && data[pos] != 0) {
+                pos++;
+                if (pos >= data.Length) {
+                    report.Errors.Add("Binary FSC truncated inside validity block.");
+                    return;
+                }
+                int condLen = data[pos++];
+                if (pos + condLen > data.Length) {
+                    report.Errors.Add("Binary FSC validity length out of bounds.");
+                    return;
+                }
+                pos += condLen;
+            }
+            if (pos >= data.Length) {
+                report.Errors.Add("Binary FSC missing validity terminator.");
+                return;
+            }
+            pos++;
+
+            if (pos + 8 + 14 > data.Length) {
+                report.Errors.Add("Binary FSC truncated before timestamp.");
+                return;
+            }
+            pos += 8;
+            int timeLen = data[pos + 12] == 90 ? 14 : 18;
+            if (pos + timeLen >= data.Length) {
+                report.Errors.Add("Binary FSC timestamp out of bounds.");
+                return;
+            }
+            pos += timeLen;
+
+            while (pos < data.Length && data[pos] != 0) {
+                int extHeaderLen = data[pos++] & 127;
+                if (pos + extHeaderLen >= data.Length) {
+                    report.Errors.Add("Binary FSC extension header out of bounds.");
+                    return;
+                }
+                pos += extHeaderLen;
+                int extDataLen = data[pos++];
+                if (pos + extDataLen > data.Length) {
+                    report.Errors.Add("Binary FSC extension data out of bounds.");
+                    return;
+                }
+                pos += extDataLen;
+            }
+            if (pos >= data.Length) {
+                report.Errors.Add("Binary FSC missing extension terminator.");
+                return;
+            }
+            pos++;
+
+            if (pos + SignatureSize != data.Length) {
+                report.Errors.Add("Binary FSC trailing RSA-MD5 signature length mismatch.");
+                return;
+            }
+
+            if (!String.IsNullOrEmpty(fscVin)) {
+                if (String.IsNullOrEmpty(report.Vin)) report.Vin = fscVin;
+                else if (!VinMatches(report.Vin, fscVin)) {
+                    report.Errors.Add("Conflicting VIN in binary FSC: " + report.Vin + " vs " + fscVin);
+                }
+            }
+
+            string id = String.Format(CultureInfo.InvariantCulture, "0x{0:X4}/0x{1:X4}", appNo, upgIdx);
+            if (!report.TargetIds.Contains(id)) report.TargetIds.Add(id);
+            report.ItemCount++;
+        }
+
+        private static void InspectX509Bytes(byte[] derBytes, string role, InspectedPackageReport report, DateTime utcNow)
+        {
+            report.Kind = InspectedPackageKind.X509Certificate;
+            AddCertificateBytes(derBytes, role, report, utcNow, false);
+            if (report.Certificates.Count > 0) report.ItemCount = report.Certificates.Count;
+        }
+
+        private static void AddBase64Certificate(string base64, string role, InspectedPackageReport report, DateTime utcNow)
+        {
+            byte[] raw;
+            if (!TryDecodeBase64(base64, out raw) || raw.Length == 0) {
+                report.Errors.Add("Invalid Base64 certificate in " + role + ".");
+                report.CertValidity = MergeCertState(report.CertValidity, CertValidityState.Invalid);
+                return;
+            }
+            AddCertificateBytes(raw, role, report, utcNow, false);
+        }
+
+        private static void AddCertificateBytes(byte[] raw, string role, InspectedPackageReport report, DateTime utcNow, bool warnOnlyOnFailure)
+        {
+            try {
+                using (X509Certificate2 cert = new X509Certificate2(raw)) {
+                    DateTime notBefore = cert.NotBefore.ToUniversalTime();
+                    DateTime notAfter = cert.NotAfter.ToUniversalTime();
+                    CertValidityState state;
+                    if (utcNow < notBefore) {
+                        state = CertValidityState.Expired;
+                        report.Errors.Add(String.Format(CultureInfo.InvariantCulture, "Certificate '{0}' is not yet valid (NotBefore={1:yyyy-MM-dd}).", role, notBefore));
+                    } else if (utcNow > notAfter) {
+                        state = CertValidityState.Expired;
+                        report.Errors.Add(String.Format(CultureInfo.InvariantCulture, "Certificate '{0}' expired (NotAfter={1:yyyy-MM-dd}).", role, notAfter));
+                    } else if ((notAfter - utcNow).TotalDays <= ExpiryWarningDays) {
+                        state = CertValidityState.ExpiringSoon;
+                        report.Warnings.Add(String.Format(CultureInfo.InvariantCulture, "Certificate '{0}' expires within {1} days ({2:yyyy-MM-dd}).", role, ExpiryWarningDays, notAfter));
+                    } else {
+                        state = CertValidityState.Valid;
+                    }
+
+                    report.Certificates.Add(new InspectedCertInfo(role, cert.Subject, cert.Issuer, notBefore, notAfter, state, cert.Thumbprint));
+                    report.CertValidity = MergeCertState(report.CertValidity, state);
+                }
+            }
+            catch (Exception ex) {
+                report.CertValidity = MergeCertState(report.CertValidity, CertValidityState.Invalid);
+                if (warnOnlyOnFailure) report.Warnings.Add("Could not parse X.509 certificate in " + role + ": " + ex.Message);
+                else report.Errors.Add("Invalid X.509 certificate in " + role + ": " + ex.Message);
+            }
+        }
+
+        private static CertValidityState MergeCertState(CertValidityState current, CertValidityState incoming)
+        {
+            if (current == CertValidityState.Invalid || incoming == CertValidityState.Invalid) return CertValidityState.Invalid;
+            if (current == CertValidityState.Expired || incoming == CertValidityState.Expired) return CertValidityState.Expired;
+            if (current == CertValidityState.ExpiringSoon || incoming == CertValidityState.ExpiringSoon) return CertValidityState.ExpiringSoon;
+            if (incoming == CertValidityState.Valid) return CertValidityState.Valid;
+            return current;
+        }
+
+        private static InspectedPackageReport FinalizeReport(InspectedPackageReport report, string expectedVin)
+        {
+            string cleanExpected = expectedVin == null ? string.Empty : expectedVin.Trim().ToUpperInvariant();
+            if (!String.IsNullOrEmpty(cleanExpected)) {
+                if (String.IsNullOrEmpty(report.Vin)) {
+                    report.VinMatched = false;
+                    report.Errors.Add("Expected VIN '" + cleanExpected + "' could not be verified because payload contains no VIN.");
+                } else {
+                    bool match = VinMatches(cleanExpected, report.Vin);
+                    report.VinMatched = match;
+                    if (!match) {
+                        report.Errors.Add("VIN mismatch: expected " + cleanExpected + ", found " + report.Vin + ".");
+                    }
+                }
+            }
+
+            report.IsValid = report.Errors.Count == 0 && report.Kind != InspectedPackageKind.Unknown;
+            report.SummaryText = BuildSummary(report);
+            return report;
+        }
+
+        private static string BuildSummary(InspectedPackageReport report)
+        {
+            StringBuilder sb = new StringBuilder();
+            sb.Append("Kind: ").Append(report.Kind.ToString());
+            sb.Append(" | Valid: ").Append(report.IsValid ? "YES" : "NO");
+            if (!String.IsNullOrEmpty(report.Vin)) {
+                sb.AppendLine();
+                sb.Append("VIN: ").Append(report.Vin);
+                if (report.VinMatched.HasValue) {
+                    sb.Append(report.VinMatched.Value ? " (MATCH)" : " (MISMATCH)");
+                }
+            }
+            if (report.ItemCount > 0) {
+                sb.AppendLine();
+                sb.Append("Items: ").Append(report.ItemCount.ToString(CultureInfo.InvariantCulture));
+            }
+            if (!String.IsNullOrEmpty(report.OverallStatus)) {
+                sb.Append(" | Status: ").Append(report.OverallStatus);
+            }
+            if (report.TargetIds.Count > 0) {
+                sb.AppendLine();
+                sb.Append("Targets: ");
+                int limit = Math.Min(12, report.TargetIds.Count);
+                for (int i = 0; i < limit; i++) {
+                    if (i > 0) sb.Append(", ");
+                    sb.Append(report.TargetIds[i]);
+                }
+                if (report.TargetIds.Count > limit) {
+                    sb.Append(String.Format(CultureInfo.InvariantCulture, " (+{0} more)", report.TargetIds.Count - limit));
+                }
+            }
+            if (report.Certificates.Count > 0) {
+                sb.AppendLine();
+                sb.Append("Cert: ").Append(report.CertValidity.ToString());
+                for (int i = 0; i < report.Certificates.Count; i++) {
+                    InspectedCertInfo c = report.Certificates[i];
+                    sb.AppendLine();
+                    sb.Append("  [").Append(c.Role).Append("] ").Append(c.Validity.ToString())
+                      .Append(" NotAfter=").Append(c.NotAfterUtc.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture));
+                }
+            }
+            for (int i = 0; i < report.Errors.Count; i++) {
+                sb.AppendLine();
+                sb.Append("ERROR: ").Append(report.Errors[i]);
+            }
+            for (int i = 0; i < report.Warnings.Count; i++) {
+                sb.AppendLine();
+                sb.Append("WARN: ").Append(report.Warnings[i]);
+            }
+            return sb.ToString();
+        }
+
+        private static XmlReaderSettings CreateSafeXmlSettings()
+        {
+            XmlReaderSettings settings = new XmlReaderSettings();
+            settings.DtdProcessing = DtdProcessing.Prohibit;
+            settings.XmlResolver = null;
+            settings.MaxCharactersInDocument = MaxPayloadBytes;
+            settings.IgnoreComments = true;
+            settings.IgnoreWhitespace = true;
+            return settings;
+        }
+
+        private static bool LooksLikeZip(byte[] bytes)
+        {
+            return bytes.Length >= 4 && bytes[0] == 0x50 && bytes[1] == 0x4B &&
+                   ((bytes[2] == 0x03 && bytes[3] == 0x04) || (bytes[2] == 0x05 && bytes[3] == 0x06));
+        }
+
+        private static bool TryDecodeUtf8MarkupOrJson(byte[] bytes, out string text)
+        {
+            text = null;
+            byte[] clean = StripUtf8Bom(bytes);
+            if (clean.Length == 0) return false;
+            int idx = 0;
+            while (idx < clean.Length && (clean[idx] == 0x20 || clean[idx] == 0x09 || clean[idx] == 0x0D || clean[idx] == 0x0A)) idx++;
+            if (idx >= clean.Length) return false;
+            byte first = clean[idx];
+            if (first != (byte)'{' && first != (byte)'<' && first != (byte)'-') return false;
+            try {
+                UTF8Encoding strictUtf8 = new UTF8Encoding(false, true);
+                text = strictUtf8.GetString(clean);
+                string trimmed = text.TrimStart();
+                return trimmed.StartsWith("{", StringComparison.Ordinal) ||
+                       trimmed.StartsWith("<", StringComparison.Ordinal) ||
+                       trimmed.StartsWith("-----BEGIN CERTIFICATE-----", StringComparison.OrdinalIgnoreCase);
+            }
+            catch (Exception) {
+                return false;
+            }
+        }
+
+        private static bool LooksLikeBinaryFsc(byte[] bytes)
+        {
+            return bytes.Length >= 179 && bytes[0] >= 0x01 && bytes[0] <= 0x0A && bytes[1] <= 0x10;
+        }
+
+        private static byte[] StripUtf8Bom(byte[] data)
+        {
+            if (data.Length >= 3 && data[0] == 0xEF && data[1] == 0xBB && data[2] == 0xBF) {
+                byte[] clean = new byte[data.Length - 3];
+                Buffer.BlockCopy(data, 3, clean, 0, clean.Length);
+                return clean;
+            }
+            return data;
+        }
+
+        private static byte[] ReadBoundedStream(Stream stream, int maxBytes)
+        {
+            using (MemoryStream ms = new MemoryStream()) {
+                byte[] buffer = new byte[8192];
+                int read;
+                while ((read = stream.Read(buffer, 0, buffer.Length)) > 0) {
+                    if (ms.Length + read > maxBytes) {
+                        throw new InvalidDataException("Payload exceeds 16 MB limit.");
+                    }
+                    ms.Write(buffer, 0, read);
+                }
+                return ms.ToArray();
+            }
+        }
+
+        private static bool TryValidateSafeZipEntryPath(string entryPath, out string error)
+        {
+            error = null;
+            if (String.IsNullOrWhiteSpace(entryPath)) {
+                error = "ZIP archive contains an empty entry path.";
+                return false;
+            }
+            for (int i = 0; i < entryPath.Length; i++) {
+                if (entryPath[i] < 0x20 || entryPath[i] == ':') {
+                    error = "ZIP entry path contains invalid character.";
+                    return false;
+                }
+            }
+            if (entryPath.StartsWith("/", StringComparison.Ordinal) || entryPath.StartsWith("\\", StringComparison.Ordinal)) {
+                error = "ZIP entry path cannot be rooted.";
+                return false;
+            }
+            string[] parts = entryPath.Split('/', '\\');
+            for (int i = 0; i < parts.Length; i++) {
+                if (parts[i] == "..") {
+                    error = "ZIP entry path contains directory traversal (..).";
+                    return false;
+                }
+            }
+            return true;
+        }
+
+        private static bool TryDecodePemCertificate(string pem, out byte[] der)
+        {
+            der = null;
+            const string header = "-----BEGIN CERTIFICATE-----";
+            const string footer = "-----END CERTIFICATE-----";
+            int start = pem.IndexOf(header, StringComparison.OrdinalIgnoreCase);
+            int end = pem.IndexOf(footer, StringComparison.OrdinalIgnoreCase);
+            if (start < 0 || end <= start) return false;
+            string body = pem.Substring(start + header.Length, end - (start + header.Length));
+            return TryDecodeBase64(body, out der);
+        }
+
+        private static bool TryDecodeBase64(string text, out byte[] bytes)
+        {
+            bytes = null;
+            if (String.IsNullOrWhiteSpace(text)) return false;
+            StringBuilder clean = new StringBuilder(text.Length);
+            for (int i = 0; i < text.Length; i++) {
+                char c = text[i];
+                if (!Char.IsWhiteSpace(c)) clean.Append(c);
+            }
+            if (clean.Length == 0 || (clean.Length % 4) != 0) return false;
+            try {
+                bytes = Convert.FromBase64String(clean.ToString());
+                return true;
+            }
+            catch (FormatException) {
+                return false;
+            }
+        }
+
+        private static void EnsureNoReparseAncestors(string fullPath)
+        {
+            string root = Path.GetPathRoot(fullPath);
+            string current = fullPath;
+            while (!String.IsNullOrEmpty(current) && !String.Equals(current, root, StringComparison.OrdinalIgnoreCase)) {
+                FileAttributes attrs = File.GetAttributes(current);
+                if ((attrs & FileAttributes.ReparsePoint) != 0) {
+                    throw new IOException("Reparse points are not allowed in inspected path: " + current);
+                }
+                current = Path.GetDirectoryName(current);
+            }
+        }
+
+        private static bool VinMatches(string a, string b)
+        {
+            if (String.IsNullOrEmpty(a) || String.IsNullOrEmpty(b)) return false;
+            string left = a.Trim().ToUpperInvariant();
+            string right = b.Trim().ToUpperInvariant();
+            if (String.Equals(left, right, StringComparison.Ordinal)) return true;
+            if (left.Length == 7 && right.Length == 17) return right.EndsWith(left, StringComparison.Ordinal);
+            if (right.Length == 7 && left.Length == 17) return left.EndsWith(right, StringComparison.Ordinal);
+            return false;
+        }
+
+        private static JsonNode GetValueIgnoreCase(JsonObject obj, string key)
+        {
+            if (obj == null || String.IsNullOrEmpty(key)) return null;
+            IList<JsonPropertyEntry> props = obj.Properties();
+            for (int i = 0; i < props.Count; i++) {
+                if (String.Equals(props[i].Name, key, StringComparison.OrdinalIgnoreCase)) {
+                    return props[i].Value;
+                }
+            }
+            return null;
+        }
+
+        private static bool HasAnyKeyIgnoreCase(JsonObject obj, params string[] keys)
+        {
+            for (int i = 0; i < keys.Length; i++) {
+                if (GetValueIgnoreCase(obj, keys[i]) != null) return true;
+            }
+            return false;
+        }
+
+        private static string GetStringIgnoreCase(JsonObject obj, string key)
+        {
+            JsonNode node = GetValueIgnoreCase(obj, key);
+            return node != null ? node.AsString() : null;
+        }
+
+        private static string GetFirstNonEmptyString(JsonObject obj, params string[] keys)
+        {
+            for (int i = 0; i < keys.Length; i++) {
+                string val = GetStringIgnoreCase(obj, keys[i]);
+                if (!String.IsNullOrWhiteSpace(val)) return val.Trim();
+            }
+            return null;
+        }
+
+        private static string ExtractFirstVin(JsonObject root)
+        {
+            string direct = GetFirstNonEmptyString(root, "VIN17", "vin17", "vin", "VIN", "vinShort");
+            if (!String.IsNullOrEmpty(direct)) return direct.ToUpperInvariant();
+            return string.Empty;
+        }
+
+        private static bool LooksLikeKdsObject(JsonObject root, string entryPrefix)
+        {
+            if (!String.IsNullOrEmpty(entryPrefix) &&
+                entryPrefix.IndexOf("kds", StringComparison.OrdinalIgnoreCase) >= 0) {
+                return true;
+            }
+            if (HasAnyKeyIgnoreCase(root, "KdsId", "ComponentTheftProtection", "KdsResponse")) {
+                return true;
+            }
+            JsonArray pkg = GetValueIgnoreCase(root, "TokenPackage") as JsonArray;
+            if (pkg != null) {
+                for (int i = 0; i < pkg.Count; i++) {
+                    JsonObject item = pkg[i] as JsonObject;
+                    if (item == null) continue;
+                    string tokType = GetFirstNonEmptyString(item, "TokenType", "Category", "KdsType");
+                    if (!String.IsNullOrEmpty(tokType) && tokType.IndexOf("kds", StringComparison.OrdinalIgnoreCase) >= 0) {
+                        return true;
+                    }
+                }
+            }
+            return false;
+        }
+    }
+}
