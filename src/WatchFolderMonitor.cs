@@ -251,6 +251,7 @@ namespace Bridge.IstaManualAuth
         private readonly string directory;
         private readonly AuthRequest request;
         private readonly Action<string[]> onCandidates;
+        private readonly HashSet<string> initialStamps = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         private readonly HashSet<string> ignoredStamps = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         private readonly HashSet<string> exportedFiles = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         private readonly object gate = new object();
@@ -270,15 +271,21 @@ namespace Bridge.IstaManualAuth
             if (autoExport) {
                 string exportPath = Path.Combine(this.directory, request.DefaultFileName);
                 try {
-                    exportedFiles.Add(exportPath);
-                    CaptureStore.ExportRequest(request, exportPath);
-                    RecordStamp(exportPath);
+                    if (!File.Exists(exportPath) || (File.GetAttributes(exportPath) & FileAttributes.ReparsePoint) == 0) {
+                        exportedFiles.Add(exportPath);
+                        CaptureStore.ExportRequest(request, exportPath);
+                        RecordStamp(exportPath);
+                    }
                 }
                 catch (Exception) { }
             }
 
             foreach (string existing in EnumerateFiles()) {
-                RecordStamp(existing);
+                string stamp = BuildStamp(existing);
+                if (stamp != null) {
+                    initialStamps.Add(stamp);
+                    ignoredStamps.Add(stamp);
+                }
             }
 
             watcher = new FileSystemWatcher(this.directory) {
@@ -395,11 +402,13 @@ namespace Bridge.IstaManualAuth
                         if (IsFscCertExtension(ext)) {
                             ignoredStamps.Add(stamp);
                             ignoredStamps.RemoveWhere(delegate(string s) {
-                                return s.IndexOf(".fsc|", StringComparison.OrdinalIgnoreCase) >= 0;
+                                return s.IndexOf(".fsc|", StringComparison.OrdinalIgnoreCase) >= 0 && !initialStamps.Contains(s);
                             });
                             bool anyPrimary = false;
                             foreach (string other in EnumerateFiles()) {
-                                if (!exportedFiles.Contains(other) && IsFscPrimaryExtension(Path.GetExtension(other))) {
+                                string oExt = Path.GetExtension(other);
+                                string oStamp = BuildStamp(other);
+                                if (!exportedFiles.Contains(other) && IsFscPrimaryExtension(oExt) && oStamp != null && !initialStamps.Contains(oStamp)) {
                                     anyPrimary = true;
                                     break;
                                 }
@@ -414,8 +423,16 @@ namespace Bridge.IstaManualAuth
                             string candidatePath = dirFiles[i];
                             if (exportedFiles.Contains(candidatePath)) continue;
                             string ce = Path.GetExtension(candidatePath);
-                            if (IsFscPrimaryExtension(ce) || IsFscCertExtension(ce))
+                            if (IsFscCertExtension(ce)) {
                                 fscBatch.Add(candidatePath);
+                                continue;
+                            }
+                            if (IsFscPrimaryExtension(ce)) {
+                                bool isCurrent = String.Equals(candidatePath, path, StringComparison.OrdinalIgnoreCase);
+                                string cStamp = isCurrent ? stamp : BuildStamp(candidatePath);
+                                if (isCurrent || (cStamp != null && !ignoredStamps.Contains(cStamp)))
+                                    fscBatch.Add(candidatePath);
+                            }
                         }
                         if (fscBatch.Count == 0) return;
                         candidates = TryLoadBatchWithRetry(fscBatch.ToArray(), kind);

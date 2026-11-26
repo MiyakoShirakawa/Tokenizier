@@ -147,9 +147,14 @@ internal static class InstallerTests
         }
         string unsupported=Path.Combine(root,"not-an-installation");Directory.CreateDirectory(unsupported);
         try {new InstallerEngine(unsupported);throw new Exception("missing root accepted");}
-        catch(InvalidDataException) {Check(true,"missing ISTA directory is rejected");}
+        catch(InvalidDataException ex) {Check(Equals(ex.Data["ErrorKey"],"ErrNotIstaDir"),"missing ISTA directory classifies as ErrNotIstaDir");}
         try {new InstallerEngine(@"\\server\share\ISTA");throw new Exception("network root accepted");}
-        catch(InvalidDataException) {Check(true,"network path is rejected before filesystem probing");}
+        catch(InvalidDataException ex) {Check(Equals(ex.Data["ErrorKey"],"ErrNetworkDrive"),"network path classifies as ErrNetworkDrive before filesystem probing");}
+        string juncTarget=Fixture(),juncIsta=Path.Combine(root,"ista-junction");
+        ProcessStartInfo jpsi=new ProcessStartInfo("cmd.exe","/c mklink /J \""+juncIsta+"\" \""+juncTarget+"\"") {CreateNoWindow=true,UseShellExecute=false};
+        using(Process jp=Process.Start(jpsi)) {jp.WaitForExit();}
+        try {new InstallerEngine(juncIsta);throw new Exception("junction ISTA root accepted");}
+        catch(InvalidDataException ex) {Check(Equals(ex.Data["ErrorKey"],"ErrReparse"),"junction ISTA directory classifies as ErrReparse");}
         string drift=Fixture();Check(Run(drift,"Apply").ok,"prepare drift fixture");
         File.WriteAllText(Bin(drift,"Bridge.IstaManualAuth.dll"),"later external change");string snapshot=Snapshot(drift);
         Check(!Run(drift,"Revert").ok && Snapshot(drift)==snapshot,"restore refuses external changes before overwriting files");

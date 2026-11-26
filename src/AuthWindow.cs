@@ -548,6 +548,7 @@ namespace Bridge.IstaManualAuth
                     if (!String.IsNullOrWhiteSpace(settings.WatchDirectory) && Directory.Exists(settings.WatchDirectory))
                         dialog.SelectedPath = settings.WatchDirectory;
                     if (dialog.ShowDialog() != System.Windows.Forms.DialogResult.OK) return;
+                    string prevDir = settings.WatchDirectory;
                     settings.WatchDirectory = dialog.SelectedPath;
                     settings.WatchEnabled = true;
                     suppressWatchEvent = true;
@@ -555,22 +556,45 @@ namespace Bridge.IstaManualAuth
                     finally { suppressWatchEvent = false; }
                     watchPathText.Text = settings.WatchDirectory;
                     settings.Save();
-                    RefreshWatchMonitor();
+                    if (!RefreshWatchMonitor()) {
+                        settings.WatchDirectory = prevDir ?? String.Empty;
+                        watchPathText.Text = String.IsNullOrWhiteSpace(settings.WatchDirectory) ? Strings.Get("WatchNotSet") : settings.WatchDirectory;
+                        settings.Save();
+                    }
                 }
             }
             catch (Exception) { }
         }
 
-        private void RefreshWatchMonitor()
+        private bool RefreshWatchMonitor()
         {
             StopWatchMonitor();
-            if (closed || !settings.WatchEnabled || String.IsNullOrWhiteSpace(settings.WatchDirectory) || !Directory.Exists(settings.WatchDirectory))
-                return;
+            if (closed || !settings.WatchEnabled)
+                return true;
+            if (String.IsNullOrWhiteSpace(settings.WatchDirectory) || !Directory.Exists(settings.WatchDirectory)) {
+                DisableWatchWithStatus();
+                return false;
+            }
             try {
                 watchMonitor = new WatchFolderMonitor(settings.WatchDirectory, request, settings.AutoExportToWatch, HandleWatchCandidates);
                 SetStatusKey("StatusWatchActive", false);
+                return true;
             }
-            catch (Exception) { }
+            catch (Exception) {
+                StopWatchMonitor();
+                DisableWatchWithStatus();
+                return false;
+            }
+        }
+
+        private void DisableWatchWithStatus()
+        {
+            settings.WatchEnabled = false;
+            suppressWatchEvent = true;
+            try { watchCheckBox.IsChecked = false; }
+            finally { suppressWatchEvent = false; }
+            settings.Save();
+            SetStatusKey("StatusWatchFailed", true);
         }
 
         private void StopWatchMonitor()
@@ -590,8 +614,8 @@ namespace Bridge.IstaManualAuth
                         PreparedReply test = prepare(candidate);
                         if (test == null) continue;
                         if (test.TokenBytes != null) Array.Clear(test.TokenBytes, 0, test.TokenBytes.Length);
+                        LoadCandidatesIntoReplyBox(new[] { candidate });
                         SetStatusKey("StatusWatchMatched", false);
-                        replyBox.Text = candidate;
                         SaveReply(this, new RoutedEventArgs());
                         return;
                     }
@@ -608,6 +632,7 @@ namespace Bridge.IstaManualAuth
                 SetStatusKey("StatusPasteEmpty", true);
                 return;
             }
+            stagedReplyPayload = null;
             replyBox.Text = text;
             SetStatusKey("StatusPasted", false);
         }

@@ -121,6 +121,7 @@ namespace Bridge.IstaManualAuth
             t["StatusPasteEmpty"] = new Entry("剪贴板为空", "Clipboard empty", "空のクリップボード");
             t["StatusPasted"] = new Entry("已粘贴", "Pasted", "貼付済");
             t["StatusWatchActive"] = new Entry("监听中", "Watching", "監視中");
+            t["StatusWatchFailed"] = new Entry("监听目录不可用，已关闭自动监听。", "Watch folder unavailable; auto-watch disabled.", "監視フォルダを利用できないため自動監視を無効にしました。");
             t["StatusWatchMatched"] = new Entry("已自动读取，提交中", "Auto-submitting", "自動送信中");
             t["StatusWatchRejected"] = new Entry("已忽略不匹配文件", "Ignored non-matching file", "不一致ファイルをスキップ");
             t["StatusSaveFailed"] = new Entry("提交失败", "Submit failed", "送信失敗");

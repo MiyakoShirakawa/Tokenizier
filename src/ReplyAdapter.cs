@@ -516,6 +516,8 @@ namespace Bridge.IstaManualAuth
             HashSet<string> requireCertIds;
             HashSet<string> neededIds = ExtractNeededFscIds(request, out requireCertIds);
             List<KeyValuePair<string, byte[]>> files = new List<KeyValuePair<string, byte[]>>();
+            Exception firstIsolatedError = null;
+            bool isolatePerFile = false;
 
             string trimmed = text.TrimStart();
             if (trimmed.StartsWith("<", StringComparison.Ordinal)) {
@@ -528,6 +530,7 @@ namespace Bridge.IstaManualAuth
                 JsonArray arr = RequestSummaryHelper.GetValueIgnoreCase(obj, "files") as JsonArray;
                 if (arr == null || arr.Count == 0 || arr.Count > 256)
                     throw new InvalidOperationException(Strings.Get("ErrReplyIncomplete"));
+                isolatePerFile = arr.Count > 1;
                 long total = 0;
                 for (int i = 0; i < arr.Count; i++) {
                     JsonObject item = arr[i] as JsonObject;
@@ -542,7 +545,17 @@ namespace Bridge.IstaManualAuth
                     total += raw.Length;
                     if (total > WatchFolderMonitorMaxPayloadBytes() * 2L)
                         throw new InvalidOperationException(Strings.Get("ErrZipTooLarge"));
-                    ExpandFscInputFile(name, raw, files, expectedVin);
+                    if (isolatePerFile) {
+                        try {
+                            ExpandFscInputFile(name, raw, files, expectedVin);
+                        }
+                        catch (Exception ex) {
+                            if (IsSecurityFatalException(ex)) throw;
+                            if (firstIsolatedError == null) firstIsolatedError = ex;
+                        }
+                    } else {
+                        ExpandFscInputFile(name, raw, files, expectedVin);
+                    }
                 }
             }
 
@@ -554,7 +567,17 @@ namespace Bridge.IstaManualAuth
                 string name = files[i].Key;
                 byte[] bytes = files[i].Value;
                 if (name.EndsWith(".xml", StringComparison.OrdinalIgnoreCase)) {
-                    ParseFscXml(DecodeUtf8Strict(bytes), expectedVin, candidates);
+                    if (isolatePerFile) {
+                        try {
+                            ParseFscXml(DecodeUtf8Strict(bytes), expectedVin, candidates);
+                        }
+                        catch (Exception ex) {
+                            if (IsSecurityFatalException(ex)) throw;
+                            if (firstIsolatedError == null) firstIsolatedError = ex;
+                        }
+                    } else {
+                        ParseFscXml(DecodeUtf8Strict(bytes), expectedVin, candidates);
+                    }
                 }
                 else if (name.EndsWith(".fsc", StringComparison.OrdinalIgnoreCase)) {
                     rawFscs.Add(files[i]);
@@ -565,16 +588,32 @@ namespace Bridge.IstaManualAuth
             }
 
             if (rawFscs.Count > 0) {
-                if (rawCerts.Count == 0)
-                    throw new InvalidOperationException(Strings.Get("ErrFscNeedCert"));
-                for (int i = 0; i < rawFscs.Count; i++) {
-                    FscImportReplyItem item = BuildRawFscItem(rawFscs[i].Key, rawFscs[i].Value, rawCerts, expectedVin);
-                    candidates.Add(item);
+                if (rawCerts.Count == 0) {
+                    InvalidOperationException certErr = new InvalidOperationException(Strings.Get("ErrFscNeedCert"));
+                    if (!isolatePerFile || candidates.Count == 0) throw firstIsolatedError ?? certErr;
+                } else {
+                    for (int i = 0; i < rawFscs.Count; i++) {
+                        if (isolatePerFile) {
+                            try {
+                                FscImportReplyItem item = BuildRawFscItem(rawFscs[i].Key, rawFscs[i].Value, rawCerts, expectedVin);
+                                candidates.Add(item);
+                            }
+                            catch (Exception ex) {
+                                if (IsSecurityFatalException(ex)) throw;
+                                if (firstIsolatedError == null) firstIsolatedError = ex;
+                            }
+                        } else {
+                            FscImportReplyItem item = BuildRawFscItem(rawFscs[i].Key, rawFscs[i].Value, rawCerts, expectedVin);
+                            candidates.Add(item);
+                        }
+                    }
                 }
             }
 
-            if (candidates.Count == 0)
+            if (candidates.Count == 0) {
+                if (firstIsolatedError != null) throw firstIsolatedError;
                 throw new InvalidOperationException(Strings.Get("ErrFscInvalid"));
+            }
 
             List<FscImportReplyItem> matched = FilterMatchingFscItems(candidates, expectedVin, neededIds, requireCertIds);
             if (matched.Count == 0)
@@ -582,16 +621,32 @@ namespace Bridge.IstaManualAuth
             return matched.ToArray();
         }
 
+        private static bool IsSecurityFatalException(Exception ex)
+        {
+            if (ex == null) return false;
+            if (ex.Data != null && Equals(ex.Data["SecurityFatal"], true)) return true;
+            string msg = ex.Message;
+            return String.Equals(msg, Strings.Get("ErrZipTooLarge"), StringComparison.Ordinal);
+        }
+
+        private static InvalidOperationException SecurityFatal(string key)
+        {
+            InvalidOperationException ex = new InvalidOperationException(Strings.Get(key));
+            ex.Data["SecurityFatal"] = true;
+            return ex;
+        }
+
         private static void ExpandFscInputFile(string name, byte[] bytes, List<KeyValuePair<string, byte[]>> dest, string expectedVin)
         {
             string safe = SanitizeFlatFileName(System.IO.Path.GetFileName(name ?? string.Empty));
             if (String.IsNullOrEmpty(safe))
-                throw new InvalidOperationException(Strings.Get("ErrReplyFormat"));
+                throw SecurityFatal("ErrReplyFormat");
             if (safe.EndsWith(".zip", StringComparison.OrdinalIgnoreCase)) {
+                List<KeyValuePair<string, byte[]>> stagedEntries = new List<KeyValuePair<string, byte[]>>();
                 using (System.IO.MemoryStream msZip = new System.IO.MemoryStream(bytes, false))
                 using (System.IO.Compression.ZipArchive archive = new System.IO.Compression.ZipArchive(msZip, System.IO.Compression.ZipArchiveMode.Read)) {
                     if (archive.Entries.Count > 256)
-                        throw new InvalidOperationException(Strings.Get("ErrZipTooLarge"));
+                        throw SecurityFatal("ErrZipTooLarge");
                     long totalUncompressed = 0;
                     int added = 0;
                     foreach (System.IO.Compression.ZipArchiveEntry entry in archive.Entries) {
@@ -599,16 +654,17 @@ namespace Bridge.IstaManualAuth
                         if (String.IsNullOrEmpty(entry.Name)) continue;
                         string entrySafe = SanitizeFlatFileName(entry.Name);
                         if (String.IsNullOrEmpty(entrySafe))
-                            throw new InvalidOperationException(Strings.Get("ErrReplyFormat"));
+                            throw SecurityFatal("ErrReplyFormat");
                         if (!String.IsNullOrEmpty(expectedVin)) ValidateZipPathVin(entry.FullName, expectedVin);
                         if (!IsFscOrCertOrXmlExtension(entrySafe)) continue;
                         byte[] data = ReadZipEntryBounded(entry, ref totalUncompressed);
-                        dest.Add(new KeyValuePair<string, byte[]>(entry.FullName, data));
+                        stagedEntries.Add(new KeyValuePair<string, byte[]>(entry.FullName, data));
                         added++;
                     }
                     if (added == 0)
                         throw new InvalidOperationException(Strings.Get("ErrZipNoFsc"));
                 }
+                dest.AddRange(stagedEntries);
                 return;
             }
             if (IsFscOrCertOrXmlExtension(safe))
@@ -1100,18 +1156,18 @@ namespace Bridge.IstaManualAuth
                 }
             }
             catch (System.Xml.XmlException) {
-                throw new InvalidOperationException(Strings.Get("ErrReplyFormat"));
+                throw SecurityFatal("ErrReplyFormat");
             }
         }
 
         private static void ValidateSafeZipEntryPath(string fullName)
         {
             if (String.IsNullOrWhiteSpace(fullName))
-                throw new InvalidOperationException(Strings.Get("ErrReplyFormat"));
+                throw SecurityFatal("ErrReplyFormat");
             if (fullName.IndexOf("..", StringComparison.Ordinal) >= 0)
-                throw new InvalidOperationException(Strings.Get("ErrReplyFormat"));
+                throw SecurityFatal("ErrReplyFormat");
             if (fullName.StartsWith("/", StringComparison.Ordinal) || fullName.StartsWith("\\", StringComparison.Ordinal) || fullName.IndexOf(':') >= 0)
-                throw new InvalidOperationException(Strings.Get("ErrReplyFormat"));
+                throw SecurityFatal("ErrReplyFormat");
         }
 
         private static string SanitizeFlatFileName(string name)
@@ -1548,7 +1604,12 @@ namespace Bridge.IstaManualAuth
 
         internal static JsonObject ReadObject(string text)
         {
-            if (String.IsNullOrWhiteSpace(text) || text.Length > ReplyFileLoader.MaxPayloadBytes)
+            if (String.IsNullOrWhiteSpace(text))
+                throw new InvalidOperationException(Strings.Get("ErrReplyIncomplete"));
+            string trimmed = text.TrimStart();
+            bool isBundle = trimmed.StartsWith("{\"__bridgeBundle\":", StringComparison.Ordinal);
+            long maxChars = isBundle ? (ReplyFileLoader.MaxPayloadBytes * 3L) : ReplyFileLoader.MaxPayloadBytes;
+            if (text.Length > maxChars)
                 throw new InvalidOperationException(Strings.Get("ErrReplyIncomplete"));
             try {
                 return StrictJson.ParseObject(text);

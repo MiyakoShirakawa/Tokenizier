@@ -765,16 +765,20 @@ internal static class OfflineNativeExecutionTests
                 "Form A writes exact decoded .ncd bytes to SecureCoding directory");
         }
 
-        // Test 11: SecureCoding Form B offline .ncd .zip via WatchFolder
+        // Test 11: SecureCoding Form B offline .ncd .zip via WatchFolder (including fp.xml + vpc.txt hydration)
         byte[] formBBytes = new byte[] { 0xCA, 0xFE, 0xBA, 0xBE, 0x02 };
         using (StartBinaryWatchDropper(watchDir, Path.Combine(watchDir, "sc_formb.zip"),
             BuildZipBytes(new Dictionary<string, byte[]> {
                 { "ncd/" + Vin + "/cafd_0000aaaa_001_002_003.ncd", formBBytes },
-                { "fp.xml", Encoding.UTF8.GetBytes("<fp><ok/></fp>") }
+                { "fp.xml", Encoding.UTF8.GetBytes("<fp><ok/></fp>") },
+                { "vpc.txt", Encoding.UTF8.GetBytes("vpc-offline-token") }
             }))) {
             var calcResB = (IBoolResultObject)Invoke(scLogic, "CalculateAndSignNcd", scReqPath);
             verify(calcResB != null && calcResB.Result, "SecureCodingLogic.CalculateAndSignNcd accepts Form B precomputed .ncd .zip");
             object respObjB = GetProp(calcResB, "ResultObject");
+            verify(string.Equals(GetField(respObjB, "vpcResponse") as string, "vpc-offline-token", StringComparison.Ordinal) &&
+                !String.IsNullOrEmpty(GetField(respObjB, "fp") as string),
+                "Form B hydrates vpcResponse and fp base64 onto native ResponseJson");
             var saveResB = (IBoolResultObject)Invoke(scLogic, "SaveCalculatedNCDs", respObjB);
             verify(saveResB != null && saveResB.Result, "SecureCodingLogic.SaveCalculatedNCDs completes cleanly for Form B empty signedNcd");
             string scVinDir = (string)progAsm.GetType("BMW.Rheingold.Programming.Data.SecureCodingConfigWrapper", true)
@@ -957,6 +961,21 @@ internal static class OfflineNativeExecutionTests
                 "FscImport transitions cleanly to intact 15-char manual IBAC workflow when IBAC is required");
             if (File.Exists(stage1XmlPath)) File.Delete(stage1XmlPath);
             ibacSet.Clear();
+
+            SetField(fscSvc, "session", fscInteractionSession);
+            SetField(fscMgr, "programmingSession", fscInteractionSession);
+            for (int ji = 0; ji < 270; ji++) {
+                File.WriteAllText(Path.Combine(watchDir, "a_" + ji.ToString("000") + ".json"), "{}", new UTF8Encoding(false));
+            }
+            string zXmlPath = Path.Combine(watchDir, "z_valid_fsc.xml");
+            File.WriteAllText(zXmlPath, fscXml, new UTF8Encoding(false));
+            ((IActivationCodeSwt)swtInfo).GetType().GetProperty("Fsc").SetValue(swtInfo, null, null);
+            wizardRegistered = false;
+            Invoke(fscMgr, "Start", new string[0], false, null);
+            verify(Convert.ToInt32(GetProp(fscMgr, "State")) == 5 &&
+                ((IActivationCodeSwt)swtInfo).Fsc != null && !wizardRegistered,
+                "FscImport Stage 1 discovers z_valid_fsc.xml past 270 alphabetically-earlier .json files");
+            foreach (string stale in Directory.GetFiles(watchDir)) { try { File.Delete(stale); } catch (Exception) { } }
 
             // Stage 2 Cancel check
             foreach (string stale in Directory.GetFiles(watchDir)) { try { File.Delete(stale); } catch (Exception) { } }

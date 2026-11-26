@@ -1235,7 +1235,10 @@ internal static class PatchTool
         List<Delta> deltas = new List<Delta>();
         deltas.Add(PatchCheckEcuValidationServer(module, checkServer));
         deltas.Add(PatchRetrieveEcuValidationCertificates(module, helper, retrieve));
-        if (executeIpb != null) deltas.Add(PatchExecuteIpbEcuValidation(module, helper, executeIpb));
+        if (executeIpb != null) {
+            Delta ipbDelta = PatchExecuteIpbEcuValidation(module, helper, executeIpb);
+            if (ipbDelta != null) deltas.Add(ipbDelta);
+        }
         return deltas;
     }
 
@@ -1250,6 +1253,11 @@ internal static class PatchTool
                 if (callIdx >= 0) throw new InvalidOperationException("Multiple ExecuteEcuValidationViaBusinessServiceProgrammes calls.");
                 callIdx = i;
             }
+        }
+        if (callIdx < 0) {
+            if (o.Any(i => Calls(i, "AutomaticRenewValidation") || Calls(i, "CheckECUValidationStatus")))
+                throw new InvalidOperationException("ExecuteIPBEcuValidation missing ExecuteEcuValidationViaBusinessServiceProgrammes fallback.");
+            return null;
         }
         if (callIdx < 2 || callIdx + 1 >= o.Length ||
             o[callIdx - 2].OpCode != OpCodes.Ldarg_0 ||
@@ -1785,9 +1793,14 @@ internal static class PatchTool
                         TypeDefinition logic = sc != null ? FindType(sc, "BMW.Rheingold.RheingoldSessionController.Logic") : null;
                         if (ecu == null && logic == null) return "NotPresent";
                         if (ecu == null || logic == null) {
-                            bool hasEcuSec4 = ecu != null && ecu.Methods.Any(m => m.HasBody && (m.Name == "RequestCaAndSubCACertificates" || m.Name == "RequestCertificate" || m.Name == "HandleS29Authentication"));
-                            bool hasLogicSec4 = logic != null && logic.Methods.Any(m => m.Name == "HandleVCI" && m.Parameters.Count == 3 && m.HasBody &&
-                                m.Body.Instructions.Any(i => Calls(i, "InitVCI") || Calls(i, "CheckAuthentificationState")));
+                            bool hasEcuSec4 = ecu != null && ecu.Methods.Any(m => m.HasBody &&
+                                (m.Name == "RequestCaAndSubCACertificates" || m.Name == "RequestCertificate" || m.Name == "HandleS29Authentication" ||
+                                 (m.Name == "CheckAuthentificationState" && m.Parameters.Count == 1 &&
+                                  m.Body.Instructions.Any(i => Calls(i, "get_Sec4DiagHandler") ||
+                                      (i.Operand is string && ((string)i.Operand).IndexOf("SEC4DIAG", StringComparison.OrdinalIgnoreCase) >= 0)))));
+                            bool hasLogicSec4 = logic != null &&
+                                logic.Methods.Any(m => m.Name == "HandleVCI" && m.Parameters.Count == 3 && m.HasBody) &&
+                                logic.Methods.Any(m => m.Name == "HandleVCIDevice" && m.HasBody && m.Body.Instructions.Any(i => Calls(i, "InitVCI")));
                             if (!hasEcuSec4 && !hasLogicSec4) return "NotPresent";
                             throw new InvalidDataException("Incomplete Sec4DiagDiagnostic types.");
                         }
@@ -1797,7 +1810,14 @@ internal static class PatchTool
                         MethodDefinition initVci = ecu.Methods.FirstOrDefault(m => m.Name == "InitVCI" && m.Parameters.Count == 3 && m.HasBody);
                         MethodDefinition checkAuth = ecu.Methods.FirstOrDefault(m => m.Name == "CheckAuthentificationState" && m.Parameters.Count == 1 && m.HasBody);
                         MethodDefinition handleVci = logic.Methods.FirstOrDefault(m => m.Name == "HandleVCI" && m.Parameters.Count == 3 && m.HasBody);
-                        if (ca == null && s29 == null && handleS29 == null) return "NotPresent";
+                        if (ca == null && s29 == null && handleS29 == null) {
+                            bool hasSec4Proof = checkAuth != null && checkAuth.Body.Instructions.Any(i =>
+                                Calls(i, "get_Sec4DiagHandler") ||
+                                (i.Operand is string && ((string)i.Operand).IndexOf("SEC4DIAG", StringComparison.OrdinalIgnoreCase) >= 0));
+                            if (hasSec4Proof)
+                                throw new InvalidDataException("Incomplete Sec4DiagDiagnostic methods: CheckAuthentificationState references Sec4Diag without certificate request methods.");
+                            return "NotPresent";
+                        }
                         if (ca == null || s29 == null || handleS29 == null || initVci == null || checkAuth == null || handleVci == null)
                             throw new InvalidDataException("Incomplete Sec4DiagDiagnostic methods.");
                         var vcDeltas = new[] {
@@ -1837,8 +1857,13 @@ internal static class PatchTool
                         ModuleDefinition prog;
                         if (!modules.TryGetValue("RheingoldProgramming.dll", out prog)) return "NotPresent";
                         TypeDefinition logic = FindType(prog, "BMW.Rheingold.Programming.Controller.SecureCoding.SecureCodingLogic");
-                        MethodDefinition calc = logic == null ? null : logic.Methods.FirstOrDefault(m => m.Name == "CalculateAndSignNcd" && m.Parameters.Count == 1 && m.Parameters[0].ParameterType.FullName == "System.String" && m.HasBody);
-                        if (logic == null || calc == null) return "NotPresent";
+                        if (logic == null) return "NotPresent";
+                        MethodDefinition calc = logic.Methods.FirstOrDefault(m => m.Name == "CalculateAndSignNcd" && m.Parameters.Count == 1 && m.Parameters[0].ParameterType.FullName == "System.String" && m.HasBody);
+                        if (calc == null) {
+                            if (logic.Methods.Any(m => m.Name == "CalculateAndSignNcd" && m.HasBody))
+                                throw new InvalidOperationException("Unsupported SecureCodingLogic.CalculateAndSignNcd signature.");
+                            return "NotPresent";
+                        }
                         TypeDefinition stateType = FindType(prog, "BMW.Rheingold.Programming.ProgrammingEngine.States.CalculateNCDState");
                         MethodDefinition stateHandle = stateType == null ? null : stateType.Methods.FirstOrDefault(m => m.Name == "Handle" && m.Parameters.Count == 1 && m.HasBody);
                         TypeDefinition actionType = FindType(prog, "BMW.Rheingold.Programming.Controller.SecureCoding.Actions.RequestOnlineNcdCalculationAction");
@@ -1858,12 +1883,15 @@ internal static class PatchTool
                         if (evs == null) return "NotPresent";
                         MethodDefinition checkServer = evs.Methods.FirstOrDefault(m => m.Name == "CheckECUValidationServer" && m.Parameters.Count == 0 && m.HasBody);
                         MethodDefinition retrieve = evs.Methods.FirstOrDefault(m => m.Name == "RetrieveCertificatesFromServer" && m.Parameters.Count == 1 && m.Parameters[0].ParameterType.FullName == "System.String" && m.HasBody);
-                        if (checkServer == null && retrieve == null) return "NotPresent";
+                        if (checkServer == null && retrieve == null) {
+                            if (evs.Methods.Any(m => m.HasBody && (m.Name == "CheckECUValidationServer" || m.Name == "RetrieveCertificatesFromServer")))
+                                throw new InvalidOperationException("Unsupported ECUValidationService method signatures.");
+                            return "NotPresent";
+                        }
                         if (checkServer == null || retrieve == null)
                             throw new InvalidOperationException("ECUValidationService methods incomplete.");
                         TypeDefinition progSvc = FindType(prog, "BMW.Rheingold.Programming.ProgrammingService");
-                        MethodDefinition ipb = progSvc == null ? null : progSvc.Methods.FirstOrDefault(m => m.Name == "ExecuteIPBEcuValidation" && m.HasBody &&
-                            m.Body.Instructions.Any(i => Calls(i, "ExecuteEcuValidationViaBusinessServiceProgrammes")));
+                        MethodDefinition ipb = progSvc == null ? null : progSvc.Methods.FirstOrDefault(m => m.Name == "ExecuteIPBEcuValidation" && m.HasBody);
                         List<Delta> deltas = PatchEcuValidation(prog, helper, checkServer, retrieve, ipb);
                         moduleDeltas["RheingoldProgramming.dll"].AddRange(deltas);
                         foreach (Delta d in deltas) methods.Add("RheingoldProgramming.dll::" + d.Method.FullName);
@@ -1875,10 +1903,20 @@ internal static class PatchTool
                         if (!modules.TryGetValue("RheingoldProgramming.dll", out prog)) return "NotPresent";
                         TypeDefinition fscSvc = FindType(prog, "BMW.Rheingold.Programming.Common.FscImportService");
                         TypeDefinition fscMgr = FindType(prog, "BMW.Rheingold.Programming.Controller.FscImportManager");
-                        if (fscSvc == null || fscMgr == null) return "NotPresent";
+                        if (fscSvc == null && fscMgr == null) return "NotPresent";
+                        if (fscSvc == null || fscMgr == null) {
+                            bool hasSvc = fscSvc != null && fscSvc.Methods.Any(m => m.HasBody && (m.Name == "DownloadRepFsc" || m.Name == "DownloadNewFsc"));
+                            bool hasMgr = fscMgr != null && fscMgr.Methods.Any(m => m.HasBody && m.Name == "CheckFscImportState");
+                            if (!hasSvc && !hasMgr) return "NotPresent";
+                            throw new InvalidOperationException("Incomplete FscImport types.");
+                        }
                         MethodDefinition dlRep = fscSvc.Methods.FirstOrDefault(m => m.Name == "DownloadRepFsc" && m.Parameters.Count == 0 && m.HasBody);
                         MethodDefinition dlNew = fscSvc.Methods.FirstOrDefault(m => m.Name == "DownloadNewFsc" && m.Parameters.Count == 0 && m.HasBody);
-                        if (dlRep == null && dlNew == null) return "NotPresent";
+                        if (dlRep == null && dlNew == null) {
+                            if (fscSvc.Methods.Any(m => m.HasBody && (m.Name == "DownloadRepFsc" || m.Name == "DownloadNewFsc")))
+                                throw new InvalidOperationException("Unsupported FscImportService method signatures.");
+                            return "NotPresent";
+                        }
                         MethodDefinition checkState = fscMgr.Methods.FirstOrDefault(m => m.Name == "CheckFscImportState" && m.Parameters.Count == 0 && m.HasBody);
                         MethodDefinition startMgr = fscMgr.Methods.FirstOrDefault(m => m.Name == "Start" && m.Parameters.Count == 3 && m.HasBody);
                         if (dlRep == null || dlNew == null || checkState == null || startMgr == null)

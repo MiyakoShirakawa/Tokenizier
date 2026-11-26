@@ -38,8 +38,8 @@ SFA安全认证补丁的源代码。为 ISTA 提供跨版本结构化 IL 适配�
 
 交付文件为 [SFA安全认证补丁.exe](file:///c:/Users/Administrator/Desktop/Tokenizier/release/SFA%E5%AE%89%E5%85%A8%E8%AE%A4%E8%AF%81%E8%A1%A5%E4%B8%81.exe) 与 [使用说明.txt](file:///c:/Users/Administrator/Desktop/Tokenizier/release/%E4%BD%BF%E7%94%A8%E8%AF%B4%E6%98%8E.txt)。关闭 ISTA，可在任意目录运行补丁程序选择 ISTA 根目录，检查通过后点击「安装补丁」；恢复原版时关闭 ISTA 后点击「恢复原版」（保留 `_manual-auth-backup`）。
 
-## 验证状态（2026-11-26）
+## 验证状态（2026-11-27）
 
-- 主套件 `.\tests\run.ps1 -Ui` 全量通过：21 个接入方法 CLR 强名称验签与 JIT 准备、36 项核心检查、393 项适配器检查、145 项静态 IL 路由检查、10 组回滚安全检查、14 项真实修补 DLL 全离线原声执行检查（覆盖 9 条真实原生调用链及 `.zip` 监听自动导入）、80+ 项 WPF UI/剪切板/监听文件夹/三语切换/600 秒倒计时冒烟检查。
-- 安装器套件 `.\installer\tests\run.ps1` + `StartupTests.ps1` 全量通过：209 项安装器安全、事务原子回滚、依赖版本解耦及多版本兼容矩阵（V1 基线、V2 未来移位/升版、V3 4.5x 缺失模块跳过、V4 4.4x 无 Sec4Diag/BouncyCastle 仅修补单 DLL、V5/V6 负向 Fail-Closed）检查，以及 5 项任意目录启动与路径检测检查。
+- 主套件 `.\tests\run.ps1 -Ui` 全量通过（702 项独立检查）：21 个接入方法 CLR 强名称验签与 JIT 准备、42 项核心检查、393 项适配器检查、145 项静态 IL 路由检查、10 组回滚安全检查、14 项真实修补 DLL 全离线原生执行检查（覆盖 9 条真实原生调用链及 `.zip` 监听自动导入）、WPF UI/剪切板/监听文件夹/三语切换/600 秒倒计时冒烟检查。
+- 安装器套件 `.\installer\tests\run.ps1` + `StartupTests.ps1` 全量通过（222 + 5 项）：权限/联接与重解析点安全、事务原子回滚、依赖版本解耦及多版本兼容矩阵（26 项，含 V1 基线、V2 未来移位/升版、V3 4.5x 缺失模块跳过、V4 4.4x 无 Sec4Diag/BouncyCastle 仅修补单 DLL、V5/V5b/V5c/V6/V6b 负向 Fail-Closed）检查，以及 5 项任意目录启动与路径检测检查。
 - 本机 `E:\ISTA`（4.60.30.33676）已由旧补丁干净还原原版并核对 SHA-256 后安装最新 `SFA安全认证补丁.exe`，安装目录 21/21 方法 CLR/JIT 通过，`ISTAGUI.exe` 离线冷启动成功创建主窗口并稳定运行，应用事件日志 0 崩溃。详见 [验证记录](file:///c:/Users/Administrator/Desktop/Tokenizier/docs/VERIFICATION.md) 与 [人工验收](file:///c:/Users/Administrator/Desktop/Tokenizier/docs/MANUAL-ACCEPTANCE.md)。

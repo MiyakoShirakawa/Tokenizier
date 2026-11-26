@@ -227,7 +227,19 @@ namespace Bridge.IstaManualAuth
         internal static void ExportRequest(AuthRequest request, string path)
         {
             request.Verify();
-            using (FileStream stream = new FileStream(path, FileMode.Create, FileAccess.Write, FileShare.None))
+            string full = Path.GetFullPath(path);
+            string root = Path.GetPathRoot(full);
+            string dir = Path.GetDirectoryName(full);
+            while (!String.IsNullOrEmpty(dir) && !String.Equals(dir, root, StringComparison.OrdinalIgnoreCase)) {
+                if (Directory.Exists(dir) && (new DirectoryInfo(dir).Attributes & FileAttributes.ReparsePoint) != 0)
+                    throw new IOException("Reparse point rejected in export path: " + dir);
+                string parent = Path.GetDirectoryName(dir);
+                if (String.Equals(parent, dir, StringComparison.OrdinalIgnoreCase)) break;
+                dir = parent;
+            }
+            if (File.Exists(full) && (File.GetAttributes(full) & FileAttributes.ReparsePoint) != 0)
+                throw new IOException("Reparse point rejected in export target: " + full);
+            using (FileStream stream = new FileStream(full, FileMode.Create, FileAccess.Write, FileShare.None))
                 stream.Write(request.PayloadBytes, 0, request.PayloadBytes.Length);
         }
 
@@ -539,6 +551,7 @@ namespace Bridge.IstaManualAuth
         internal static object ExecuteSecureCodingReply(string requestJsonFilePath, object session, Type responseType, Type boolResultType,
             CaptureStore store, CaptureHandler capture)
         {
+            ConsumeAbortFlag(secureCodingAborts, session);
             try {
                 CancellationToken cancellation = SessionCancellation(session);
                 cancellation.ThrowIfCancellationRequested();
@@ -675,13 +688,15 @@ namespace Bridge.IstaManualAuth
 
             string[] files = Directory.GetFiles(watchDirectory);
             Array.Sort(files, StringComparer.OrdinalIgnoreCase);
-            for (int i = 0; i < files.Length && i < 256; i++) {
+            int scannedFsc = 0;
+            for (int i = 0; i < files.Length && scannedFsc < 256; i++) {
                 string path = files[i];
                 string ext = Path.GetExtension(path);
                 if (!String.Equals(ext, ".xml", StringComparison.OrdinalIgnoreCase)
                     && !String.Equals(ext, ".fsc", StringComparison.OrdinalIgnoreCase)
                     && !String.Equals(ext, ".zip", StringComparison.OrdinalIgnoreCase))
                     continue;
+                scannedFsc++;
                 try {
                     string[] payloads = ReplyFileLoader.LoadCandidatesForKind(new[] { path }, "FscActivate");
                     for (int p = 0; p < payloads.Length; p++) {
@@ -722,6 +737,7 @@ namespace Bridge.IstaManualAuth
         private static object ExecuteNewFscViaAuthCore(object fscImportService, object session, Type ifscProvidedType,
             bool forceRequireCert, CaptureStore store, CaptureHandler capture)
         {
+            ConsumeAbortFlag(fscAborts, session);
             System.Collections.IList resultList = CreateTypedFscList(ifscProvidedType);
             try {
                 CancellationToken cancellation = SessionCancellation(session);
@@ -794,6 +810,7 @@ namespace Bridge.IstaManualAuth
         internal static bool ExecuteInteractiveFscImport(object fscImportManager, object fscImportService, object session, Type ifscProvidedType,
             CaptureStore store, CaptureHandler capture)
         {
+            ConsumeAbortFlag(fscAborts, session);
             if (fscImportService == null || ifscProvidedType == null) {
                 RecordAbortFlag(fscAborts, session);
                 return false;

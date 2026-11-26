@@ -463,10 +463,72 @@ internal static class AdapterTests
                 verify(got.Wait(2000) && received.Count > 0 && ReplyAdapter.ParseFscImport(fscReq, received[0][0]).Length == 1,
                     "WatchFolderMonitor detects companion .der + .fsc pair for FscActivate");
             }
+
+            // PR #4 Batch B2: WatchFolderMonitor FscActivate skips pre-existing unrelated/wrong-VIN files in same watch folder
+            string dirtyWatchDir = Path.Combine(root, "fsc-watch-dirty");
+            Directory.CreateDirectory(dirtyWatchDir);
+            string staleOtherZip = Path.Combine(dirtyWatchDir, "00_other_car.zip");
+            WriteZipFile(staleOtherZip, new System.Collections.Generic.Dictionary<string, byte[]> {
+                { "WBA99999999999999/other.xml", Encoding.UTF8.GetBytes("<fscProvided><vinShort>9999999</vinShort></fscProvided>") }
+            });
+            File.WriteAllText(Path.Combine(dirtyWatchDir, "01_stale_invalid.xml"), "<broken/>", Encoding.UTF8);
+            System.Collections.Generic.List<string[]> dirtyReceived = new System.Collections.Generic.List<string[]>();
+            using (System.Threading.ManualResetEventSlim gotDirty = new System.Threading.ManualResetEventSlim(false))
+            using (WatchFolderMonitor monDirty = new WatchFolderMonitor(dirtyWatchDir, fscReq, false, delegate(string[] c) { dirtyReceived.Add(c); gotDirty.Set(); })) {
+                File.WriteAllText(Path.Combine(dirtyWatchDir, "z_valid.xml"), validXml, Encoding.UTF8);
+                monDirty.ScanNow();
+                verify(gotDirty.Wait(2000) && dirtyReceived.Count > 0 && ReplyAdapter.ParseFscImport(fscReq, dirtyReceived[0][0]).Length == 1,
+                    "WatchFolderMonitor FscActivate isolates stale wrong-VIN/invalid files from newly dropped valid FSC");
+            }
+
+            // PR #4 Batch B2: >16 MB Base64 __bridgeBundle (ncdzip & fsc) accepted cleanly while non-bundle >16 MB JSON still rejected
+            byte[] largeNcdData = new byte[13000000];
+            largeNcdData[0] = 0xAA; largeNcdData[largeNcdData.Length - 1] = 0xBB;
+            byte[] largeScZip = BuildStoredZipBytes(
+                "ncd/" + Vin + "/cafd_0000aaaa_001_001_001.ncd", largeNcdData,
+                "ncd/" + Vin + "/cafd_0000bbbb_001_001_001.ncd", new byte[] { 0x05, 0x06 },
+                "fp.xml", Encoding.UTF8.GetBytes("<fa />"));
+            string largeNcdBundle = "{\"__bridgeBundle\":\"ncdzip\",\"name\":\"large.zip\",\"b64\":\"" + Convert.ToBase64String(largeScZip) + "\"}";
+            verify(largeNcdBundle.Length > 16 * 1024 * 1024, "Large ncdzip bundle string exceeds 16 MB Base64 char threshold");
+            SecureCodingReplyPayload largeScParsed = ReplyAdapter.ParseSecureCoding(scReq, largeNcdBundle);
+            verify(largeScParsed != null && largeScParsed.IsPrecomputedZip && largeScParsed.NcdFiles.ContainsKey("cafd_0000aaaa_001_001_001.ncd"),
+                "ReplyAdapter.ParseSecureCoding accepts >16 MB Base64 ncdzip bundle");
+
+            byte[] largePadFscZip = BuildStoredZipBytes("009C0001.fsc", fscBytes9C, "cert.der", certDer, "padding_large.bin", new byte[13000000]);
+            string largeFscBundle = "{\"__bridgeBundle\":\"fsc\",\"files\":[{\"name\":\"large_fsc.zip\",\"b64\":\"" + Convert.ToBase64String(largePadFscZip) + "\"}]}";
+            verify(largeFscBundle.Length > 16 * 1024 * 1024, "Large fsc bundle string exceeds 16 MB Base64 char threshold");
+            FscImportReplyItem[] largeFscItems = ReplyAdapter.ParseFscImport(fscReq, largeFscBundle);
+            verify(largeFscItems != null && largeFscItems.Length == 1 && largeFscItems[0].ApplicationNoHex == "009C",
+                "ReplyAdapter.ParseFscImport accepts >16 MB Base64 fsc bundle");
+
+            string oversizedRawJson = "{\"VIN17\":\"" + Vin + "\",\"pad\":\"" + new string('A', (16 * 1024 * 1024) + 100) + "\"}";
+            deny(delegate { ReplyAdapter.ParseSecureCoding(scReq, oversizedRawJson); }, "Oversized non-bundle raw JSON >16 MB remains rejected");
+
+            string wrongSiblingBundle = "{\"__bridgeBundle\":\"fsc\",\"files\":[{\"name\":\"wrong.zip\",\"b64\":\"" + Convert.ToBase64String(File.ReadAllBytes(staleOtherZip)) + "\"},{\"name\":\"valid.xml\",\"b64\":\"" + Convert.ToBase64String(Encoding.UTF8.GetBytes(validXml)) + "\"}]}";
+            FscImportReplyItem[] isolatedItems = ReplyAdapter.ParseFscImport(fscReq, wrongSiblingBundle);
+            verify(isolatedItems != null && isolatedItems.Length == 1 && isolatedItems[0].ApplicationNoHex == "009C",
+                "ParseFscImport multi-file bundle skips wrong-VIN sibling and returns valid matching FSC");
         }
         finally { rsa.Dispose(); }
 
         return added;
+    }
+
+    private static byte[] BuildStoredZipBytes(string name1, byte[] data1, string name2, byte[] data2, string name3 = null, byte[] data3 = null)
+    {
+        using (MemoryStream ms = new MemoryStream()) {
+            using (System.IO.Compression.ZipArchive archive = new System.IO.Compression.ZipArchive(ms, System.IO.Compression.ZipArchiveMode.Create, true)) {
+                var e1 = archive.CreateEntry(name1, System.IO.Compression.CompressionLevel.NoCompression);
+                using (Stream s1 = e1.Open()) s1.Write(data1, 0, data1.Length);
+                var e2 = archive.CreateEntry(name2, System.IO.Compression.CompressionLevel.NoCompression);
+                using (Stream s2 = e2.Open()) s2.Write(data2, 0, data2.Length);
+                if (name3 != null && data3 != null) {
+                    var e3 = archive.CreateEntry(name3, System.IO.Compression.CompressionLevel.NoCompression);
+                    using (Stream s3 = e3.Open()) s3.Write(data3, 0, data3.Length);
+                }
+            }
+            return ms.ToArray();
+        }
     }
 
     private static AuthRequest CreateScReq(string path, string vin)

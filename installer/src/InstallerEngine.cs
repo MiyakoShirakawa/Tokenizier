@@ -127,6 +127,7 @@ namespace Bridge.SfaPatch
             InstallerSettings s = new InstallerSettings { Language = "", LastIstaPath = "" };
             try {
                 string path = SettingsPath;
+                InstallerEngine.RejectLinks(path);
                 if (!File.Exists(path)) return s;
                 Dictionary<string, object> dict = new JavaScriptSerializer().Deserialize<Dictionary<string, object>>(File.ReadAllText(path, Encoding.UTF8));
                 if (dict != null) {
@@ -143,7 +144,9 @@ namespace Bridge.SfaPatch
         {
             try {
                 string path = SettingsPath;
+                InstallerEngine.RejectLinks(path);
                 Directory.CreateDirectory(Path.GetDirectoryName(path));
+                InstallerEngine.RejectLinks(path);
                 Dictionary<string, object> dict = new Dictionary<string, object>();
                 if (File.Exists(path)) {
                     try {
@@ -247,18 +250,31 @@ namespace Bridge.SfaPatch
 
         internal InstallerEngine(string root)
         {
-            if (String.IsNullOrWhiteSpace(root)) throw new InvalidDataException("请选择包含 TesterGUI 文件夹的 ISTA 根目录。");
+            if (String.IsNullOrWhiteSpace(root)) throw InputError("ErrNotIstaDir", "请选择包含 TesterGUI 文件夹的 ISTA 根目录。", null);
             string full = Path.GetFullPath(root);
             Root = full == Path.GetPathRoot(full) ? full : full.TrimEnd(Path.DirectorySeparatorChar);
             if (Root.StartsWith(@"\\", StringComparison.Ordinal) || new DriveInfo(Path.GetPathRoot(Root)).DriveType == DriveType.Network)
-                throw new InvalidDataException("请使用本地磁盘上的 ISTA 目录。");
+                throw InputError("ErrNetworkDrive", "请使用本地磁盘上的 ISTA 目录。", null);
+            RejectLinks(Root);
             try {
                 string bin = Path.Combine(Root, @"TesterGUI\bin\Release");
                 selection.Pin(bin);
                 using (FileStream gui = selection.Read(Path.Combine(bin, "ISTAGUI.exe"))) { }
             }
-            catch (IOException error) { selection.Dispose(); throw new InvalidDataException("请选择包含 TesterGUI 文件夹的 ISTA 根目录。", error); }
+            catch (IOException error) {
+                selection.Dispose();
+                if (error.Message != null && error.Message.IndexOf("reparse", StringComparison.OrdinalIgnoreCase) >= 0)
+                    throw InputError("ErrReparse", "安装路径包含不受支持的链接，请使用实际目录。", error);
+                throw InputError("ErrNotIstaDir", "请选择包含 TesterGUI 文件夹的 ISTA 根目录。", error);
+            }
             catch { selection.Dispose(); throw; }
+        }
+
+        private static InvalidDataException InputError(string errorKey, string message, Exception inner)
+        {
+            InvalidDataException ex = inner == null ? new InvalidDataException(message) : new InvalidDataException(message, inner);
+            ex.Data["ErrorKey"] = errorKey;
+            return ex;
         }
 
         internal static void RejectLinks(string path)
@@ -266,7 +282,7 @@ namespace Bridge.SfaPatch
             string full = Path.GetFullPath(path);
             for (string cursor = full; !String.IsNullOrEmpty(cursor); cursor = Path.GetDirectoryName(cursor)) {
                 if ((File.Exists(cursor) || Directory.Exists(cursor)) && (File.GetAttributes(cursor) & FileAttributes.ReparsePoint) != 0)
-                    throw new InvalidDataException("安装路径包含不受支持的链接，请使用实际目录。");
+                    throw InputError("ErrReparse", "安装路径包含不受支持的链接，请使用实际目录。", null);
                 if (cursor == Path.GetPathRoot(cursor)) break;
             }
         }
