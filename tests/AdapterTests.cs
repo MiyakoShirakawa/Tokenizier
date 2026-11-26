@@ -552,7 +552,69 @@ internal static class AdapterTests
             });
             FscImportReplyItem[] extItems = ReplyAdapter.ParseFscImport(fscReq, ReplyFileLoader.LoadCandidatesForKind(new[] { extFscZip }, "FscActivate")[0]);
             verify(extItems != null && extItems.Length == 1 && extItems[0].ApplicationNoHex == "009C",
-                "ParseBinaryFsc advances past extension header and data cleanly and verifies RSA-MD5 signature");
+                "ParseBinaryFsc advances past self-inclusive extension block cleanly and verifies RSA-MD5 signature");
+
+            byte[] twoValFsc = BuildSignedFscBytesWithLayouts(0x009C, 0x0001, Vin, rsa,
+                new byte[] { 0x01, 0x04, 0x20, 0x26, 0x01, 0x01, 0x00, 0x02, 0x02, 0x11, 0x22, 0x00, 0x00 },
+                new byte[] { 0x00 });
+            FscImportReplyItem[] twoValItems = ReplyAdapter.ParseFscImport(fscReq, "<fscProvided><fscItem><fsc>" + Convert.ToBase64String(twoValFsc) + "</fsc></fscItem><certificate>" + Convert.ToBase64String(certDer) + "</certificate></fscProvided>");
+            verify(twoValItems != null && twoValItems.Length == 1 && twoValItems[0].ApplicationNoHex == "009C",
+                "ParseBinaryFsc handles two-entry BMW validity block cleanly");
+
+            byte[] emptyValFsc = BuildSignedFscBytesWithLayouts(0x009C, 0x0001, Vin, rsa,
+                new byte[] { 0x00 },
+                new byte[] { 0x02, 0xAA, 0x03, 0xBB, 0xCC, 0x00 });
+            FscImportReplyItem[] emptyValItems = ReplyAdapter.ParseFscImport(fscReq, "<fscProvided><fscItem><fsc>" + Convert.ToBase64String(emptyValFsc) + "</fsc></fscItem><certificate>" + Convert.ToBase64String(certDer) + "</certificate></fscProvided>");
+            verify(emptyValItems != null && emptyValItems.Length == 1 && emptyValItems[0].ApplicationNoHex == "009C",
+                "ParseBinaryFsc handles empty validity plus self-inclusive extension block cleanly");
+
+            byte[] singleNullFsc = BuildSignedFscBytesWithLayouts(0x009C, 0x0001, Vin, rsa,
+                new byte[] { 0x01, 0x00, 0x00 },
+                new byte[] { 0x00 });
+            deny(delegate {
+                ReplyAdapter.ParseFscImport(fscReq, "<fscProvided><fscItem><fsc>" + Convert.ToBase64String(singleNullFsc) + "</fsc></fscItem><certificate>" + Convert.ToBase64String(certDer) + "</certificate></fscProvided>");
+            }, "ParseBinaryFsc rejects non-BMW single-null validity block");
+
+            byte[] exclExtFsc = BuildSignedFscBytesWithLayouts(0x009C, 0x0001, Vin, rsa,
+                new byte[] { 0x01, 0x04, 0x20, 0x26, 0x01, 0x01, 0x00, 0x00 },
+                new byte[] { 0x02, 0xAA, 0xBB, 0x03, 0x11, 0x22, 0x33, 0x00 });
+            deny(delegate {
+                ReplyAdapter.ParseFscImport(fscReq, "<fscProvided><fscItem><fsc>" + Convert.ToBase64String(exclExtFsc) + "</fsc></fscItem><certificate>" + Convert.ToBase64String(certDer) + "</certificate></fscProvided>");
+            }, "ParseBinaryFsc rejects exclusive-length extension block mismatching native ISTA");
+
+            string badCerSiblingDir = Path.Combine(root, "fsc-bad-cer-first");
+            Directory.CreateDirectory(badCerSiblingDir);
+            string badCerZero = Path.Combine(badCerSiblingDir, "00_empty.cer");
+            File.WriteAllBytes(badCerZero, new byte[0]);
+            File.WriteAllBytes(Path.Combine(badCerSiblingDir, "good_cert.der"), certDer);
+            string goodFscStandalone = Path.Combine(badCerSiblingDir, "009C0001.fsc");
+            File.WriteAllBytes(goodFscStandalone, fscBytes9C);
+            FscImportReplyItem[] multiSelectItems = ReplyAdapter.ParseFscImport(fscReq, ReplyFileLoader.LoadCandidatesForKind(new[] { badCerZero, goodFscStandalone }, "FscActivate")[0]);
+            verify(multiSelectItems != null && multiSelectItems.Length == 1 && multiSelectItems[0].ApplicationNoHex == "009C",
+                "LoadFscCandidates ignores skipped bad cert at filePaths[0] and resolves directory cert from validated .fsc");
+
+            string badPrimaryWatch = Path.Combine(root, "fsc-watch-badprimary");
+            Directory.CreateDirectory(badPrimaryWatch);
+            File.WriteAllBytes(Path.Combine(badPrimaryWatch, "00_empty.fsc"), new byte[0]);
+            using (FileStream fsBig = new FileStream(Path.Combine(badPrimaryWatch, "01_huge.xml"), FileMode.Create, FileAccess.Write)) {
+                fsBig.SetLength((16L * 1024L * 1024L) + 128L);
+            }
+            System.Collections.Generic.List<string[]> badPrimaryReceived = new System.Collections.Generic.List<string[]>();
+            using (System.Threading.ManualResetEventSlim gotBadPrimary = new System.Threading.ManualResetEventSlim(false))
+            using (WatchFolderMonitor monBadPrimary = new WatchFolderMonitor(badPrimaryWatch, fscReq, false, delegate(string[] c) { badPrimaryReceived.Add(c); gotBadPrimary.Set(); })) {
+                File.WriteAllText(Path.Combine(badPrimaryWatch, "valid_next.xml"), validXml, Encoding.UTF8);
+                monBadPrimary.ScanNow();
+                verify(gotBadPrimary.Wait(2000) && badPrimaryReceived.Count > 0 && ReplyAdapter.ParseFscImport(fscReq, badPrimaryReceived[0][0]).Length == 1,
+                    "WatchFolderMonitor FscActivate does not wedge when 0-byte or >16 MB primary files are present");
+            }
+
+            string noCertProvidedXml = "<fscProvided><vinShort>" + Vin.Substring(Vin.Length - 7) + "</vinShort><fscItem><swID><applicationNo>009C</applicationNo><upgradeIndex>0001</upgradeIndex></swID><diagnoseAddr>63</diagnoseAddr><fsc code=\"Base64\">" + Convert.ToBase64String(fscBytes9C) + "</fsc></fscItem></fscProvided>";
+            string fallbackValidBundle = "{\"__bridgeBundle\":\"fsc\",\"files\":[{\"name\":\"a_nocert.xml\",\"b64\":\"" + Convert.ToBase64String(Encoding.UTF8.GetBytes(noCertProvidedXml)) + "\"},{\"name\":\"b_valid.fsc\",\"b64\":\"" + Convert.ToBase64String(fscBytes9C) + "\"},{\"name\":\"b_cert.der\",\"b64\":\"" + Convert.ToBase64String(certDer) + "\"}]}";
+            FscImportReplyItem[] recoveredCertItems = ReplyAdapter.ParseFscImport(salapaReq, fallbackValidBundle);
+            verify(recoveredCertItems != null && recoveredCertItems.Length == 1 && recoveredCertItems[0].CertBytes != null && recoveredCertItems[0].CertBytes.Length > 0,
+                "FilterMatchingFscItems continues past earlier cert-less match to pick valid cert-bearing FSC");
+            deny(delegate { ReplyAdapter.ParseFscImport(salapaReq, noCertProvidedXml); },
+                "FilterMatchingFscItems still rejects cert-less match when no cert-bearing candidate exists");
         }
         finally { rsa.Dispose(); }
 
@@ -561,37 +623,9 @@ internal static class AdapterTests
 
     private static byte[] BuildSignedFscWithExtensionBytes(int appNo, int upgIdx, string vin, System.Security.Cryptography.RSACryptoServiceProvider rsa)
     {
-        System.Collections.Generic.List<byte> body = new System.Collections.Generic.List<byte>();
-        body.Add(0x01);
-        body.Add(0x04);
-        body.Add((byte)((appNo >> 8) & 0xFF));
-        body.Add((byte)(appNo & 0xFF));
-        body.Add((byte)((upgIdx >> 8) & 0xFF));
-        body.Add((byte)(upgIdx & 0xFF));
-        for (int i = 0; i < 8; i++) body.Add((byte)(0x30 + i));
-        body.Add(0x00);
-        for (int i = 0; i < 8; i++) body.Add((byte)(0x41 + i));
-        for (int i = 0; i < 4; i++) body.Add(0x01);
-        byte[] vinBytes = Encoding.ASCII.GetBytes(vin);
-        body.Add((byte)(vinBytes.Length == 17 ? 2 : (vinBytes.Length == 7 ? 1 : 0)));
-        if (vinBytes.Length == 17 || vinBytes.Length == 7) body.AddRange(vinBytes);
-        body.Add(0x01); body.Add(0x00); body.Add(0x00);
-        for (int i = 0; i < 8; i++) body.Add((byte)(0x50 + i));
-        body.AddRange(Encoding.ASCII.GetBytes("202601011200Z "));
-        body.Add(0x02);
-        body.Add(0xAA);
-        body.Add(0xBB);
-        body.Add(0x03);
-        body.Add(0x11);
-        body.Add(0x22);
-        body.Add(0x33);
-        body.Add(0x00);
-        byte[] unsignedData = body.ToArray();
-        byte[] sig = rsa.SignData(unsignedData, System.Security.Cryptography.CryptoConfig.MapNameToOID("MD5"));
-        byte[] full = new byte[unsignedData.Length + sig.Length];
-        Buffer.BlockCopy(unsignedData, 0, full, 0, unsignedData.Length);
-        Buffer.BlockCopy(sig, 0, full, unsignedData.Length, sig.Length);
-        return full;
+        return BuildSignedFscBytesWithLayouts(appNo, upgIdx, vin, rsa,
+            new byte[] { 0x01, 0x04, 0x20, 0x26, 0x01, 0x01, 0x00, 0x00 },
+            new byte[] { 0x02, 0xAA, 0x03, 0xBB, 0xCC, 0x00 });
     }
 
     private static byte[] BuildStoredZipBytes(string name1, byte[] data1, string name2, byte[] data2, string name3 = null, byte[] data3 = null)
@@ -641,6 +675,13 @@ internal static class AdapterTests
 
     private static byte[] BuildSignedFscBytes(int appNo, int upgIdx, string vin, System.Security.Cryptography.RSACryptoServiceProvider rsa)
     {
+        return BuildSignedFscBytesWithLayouts(appNo, upgIdx, vin, rsa,
+            new byte[] { 0x01, 0x04, 0x20, 0x26, 0x01, 0x01, 0x00, 0x00 },
+            new byte[] { 0x00 });
+    }
+
+    private static byte[] BuildSignedFscBytesWithLayouts(int appNo, int upgIdx, string vin, System.Security.Cryptography.RSACryptoServiceProvider rsa, byte[] validityBlock, byte[] extensionBlock)
+    {
         System.Collections.Generic.List<byte> body = new System.Collections.Generic.List<byte>();
         body.Add(0x01);
         body.Add(0x04);
@@ -655,10 +696,10 @@ internal static class AdapterTests
         byte[] vinBytes = Encoding.ASCII.GetBytes(vin);
         body.Add((byte)(vinBytes.Length == 17 ? 2 : (vinBytes.Length == 7 ? 1 : 0)));
         if (vinBytes.Length == 17 || vinBytes.Length == 7) body.AddRange(vinBytes);
-        body.Add(0x01); body.Add(0x00); body.Add(0x00);
+        body.AddRange(validityBlock);
         for (int i = 0; i < 8; i++) body.Add((byte)(0x50 + i));
         body.AddRange(Encoding.ASCII.GetBytes("202601011200Z "));
-        body.Add(0x00);
+        body.AddRange(extensionBlock);
         byte[] unsignedData = body.ToArray();
         byte[] sig = rsa.SignData(unsignedData, System.Security.Cryptography.CryptoConfig.MapNameToOID("MD5"));
         byte[] full = new byte[unsignedData.Length + sig.Length];

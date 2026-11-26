@@ -935,11 +935,14 @@ namespace Bridge.IstaManualAuth
 
             int valStart = pos;
             while (pos < data.Length && data[pos] != 0) {
+                do {
+                    pos++;
+                    if (pos >= data.Length) throw new InvalidOperationException(Strings.Get("ErrFscInvalid"));
+                    int len = data[pos++];
+                    if (len > 0) pos += len;
+                    if (pos >= data.Length) throw new InvalidOperationException(Strings.Get("ErrFscInvalid"));
+                } while (data[pos] != 0);
                 pos++;
-                if (pos >= data.Length) throw new InvalidOperationException(Strings.Get("ErrFscInvalid"));
-                int len = data[pos++];
-                if (len > 0) pos += len;
-                if (pos > data.Length) throw new InvalidOperationException(Strings.Get("ErrFscInvalid"));
             }
             if (pos >= data.Length) throw new InvalidOperationException(Strings.Get("ErrFscInvalid"));
             pos++;
@@ -959,13 +962,13 @@ namespace Bridge.IstaManualAuth
 
             int extStart = pos;
             while (pos < data.Length && data[pos] != 0) {
-                if (pos + 1 >= data.Length) throw new InvalidOperationException(Strings.Get("ErrFscInvalid"));
-                int extHdrLen = data[pos++] & 127;
-                pos += extHdrLen;
-                if (pos >= data.Length) throw new InvalidOperationException(Strings.Get("ErrFscInvalid"));
-                int extDataLen = data[pos++];
-                pos += extDataLen;
-                if (pos > data.Length) throw new InvalidOperationException(Strings.Get("ErrFscInvalid"));
+                int extHdrLen = data[pos] & 127;
+                int afterHdr = pos + extHdrLen;
+                if (afterHdr >= data.Length) throw new InvalidOperationException(Strings.Get("ErrFscInvalid"));
+                int extDataLen = data[afterHdr];
+                int nextPos = afterHdr + extDataLen;
+                if (nextPos <= pos || nextPos > data.Length) throw new InvalidOperationException(Strings.Get("ErrFscInvalid"));
+                pos = nextPos;
             }
             if (pos >= data.Length) throw new InvalidOperationException(Strings.Get("ErrFscInvalid"));
             pos++;
@@ -1059,6 +1062,7 @@ namespace Bridge.IstaManualAuth
         {
             List<FscImportReplyItem> result = new List<FscImportReplyItem>();
             HashSet<string> seenIds = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            List<string> missingCertKeys = new List<string>();
             for (int i = 0; i < candidates.Count; i++) {
                 FscImportReplyItem item = candidates[i];
                 if (!String.IsNullOrEmpty(expectedVin)) {
@@ -1067,9 +1071,15 @@ namespace Bridge.IstaManualAuth
                 }
                 string key = item.ApplicationNoHex + item.UpgradeIndexHex;
                 if (neededIds.Count > 0 && !neededIds.Contains(key)) continue;
-                if (requireCertIds != null && requireCertIds.Contains(key) && (item.CertBytes == null || item.CertBytes.Length == 0))
-                    throw new InvalidOperationException(Strings.Get("ErrFscInvalid"));
+                if (requireCertIds != null && requireCertIds.Contains(key) && (item.CertBytes == null || item.CertBytes.Length == 0)) {
+                    missingCertKeys.Add(key);
+                    continue;
+                }
                 if (seenIds.Add(key)) result.Add(item);
+            }
+            for (int i = 0; i < missingCertKeys.Count; i++) {
+                if (!seenIds.Contains(missingCertKeys[i]))
+                    throw new InvalidOperationException(Strings.Get("ErrFscInvalid"));
             }
             return result;
         }
