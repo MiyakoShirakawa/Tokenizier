@@ -533,9 +533,10 @@ internal static class CoreTests
         string fakeIstaBin = Path.Combine(fakeIstaRoot, "TesterGUI", "bin", "Release");
         Directory.CreateDirectory(fakeIstaBin);
         File.WriteAllText(Path.Combine(fakeIstaBin, "ISTAGUI.exe"), "stub");
-        Check(!WorkbenchStorage.TryValidateWatchDirectory(fakeIstaRoot, out normWatch, out watchErr) && watchErr == "ErrWatchDirInvalid" &&
-              !WorkbenchStorage.TryValidateWatchDirectory(Path.Combine(fakeIstaRoot, "SubWatch"), out normWatch, out watchErr) && watchErr == "ErrWatchDirInvalid",
-            "TryValidateWatchDirectory rejects ISTA installation root and subdirectories");
+        Check(!WorkbenchStorage.TryValidateWatchDirectory(fakeIstaRoot, out normWatch, out watchErr) && watchErr == "ErrWatchDirIsta" &&
+              !WorkbenchStorage.TryValidateWatchDirectory(Path.Combine(fakeIstaRoot, "SubWatch"), out normWatch, out watchErr) && watchErr == "ErrWatchDirIsta" &&
+              !WorkbenchStorage.TryValidateWatchDirectory(Path.Combine(fakeIstaBin, "ISTAGUI.exe"), out normWatch, out watchErr) && watchErr == "ErrWatchDirInvalid",
+            "TryValidateWatchDirectory rejects ISTA installation root and subdirectories with ErrWatchDirIsta and existing files with ErrWatchDirInvalid");
 
         string juncWatch = Path.Combine(root, "junc-link");
         Check(!WorkbenchStorage.TryValidateWatchDirectory(juncWatch, out normWatch, out watchErr) && watchErr == "ErrWatchDirReparse",
@@ -596,10 +597,30 @@ internal static class CoreTests
                   nonAdminReloaded.LastIstaPath == fakeIstaRoot,
                 "Non-admin UserSettings.Load overlays newer UserSettingsPath while preserving shared LastIstaPath");
 
+            JObject injectedOverlay = JObject.Parse(File.ReadAllText(WorkbenchStorage.UserSettingsPath, Encoding.UTF8));
+            injectedOverlay["lastIstaPath"] = "C:\\InjectedIstaPath";
+            File.WriteAllText(WorkbenchStorage.UserSettingsPath, injectedOverlay.ToString(), new UTF8Encoding(false));
+            File.SetLastWriteTimeUtc(WorkbenchStorage.UserSettingsPath, DateTime.UtcNow.AddMinutes(1));
+
             WorkbenchStorage.ForceAdminForTest = true;
+            WorkbenchStorage.EnforceAclsInTest = true;
+            try {
+                UserSettings aclIsolated = UserSettings.Load();
+                Check(aclIsolated.Language == "zh-CN" && !aclIsolated.WatchEnabled && aclIsolated.LastIstaPath == fakeIstaRoot,
+                    "UserSettings.Load skips UserSettingsPath when EnforceAclsInTest is active");
+            }
+            finally {
+                WorkbenchStorage.EnforceAclsInTest = false;
+            }
+
             UserSettings adminCheck = UserSettings.Load();
-            Check(adminCheck.Language == "zh-CN" && !adminCheck.WatchEnabled && adminCheck.WatchDirectory == validWatchDir,
-                "Admin UserSettings.Load ignores UserSettingsPath to preserve High-Integrity boundary");
+            Check(adminCheck.LastIstaPath == fakeIstaRoot &&
+                  adminCheck.Language == "ja-JP" &&
+                  adminCheck.WatchEnabled &&
+                  adminCheck.WatchDirectory == userWatchDir &&
+                  adminCheck.AutoExportToWatch &&
+                  adminCheck.TimeoutSeconds == 300,
+                "Admin UserSettings.Load syncs validated user watch/language settings while protecting High-Integrity LastIstaPath");
             adminCheck.Language = "en-US";
             adminCheck.TimeoutSeconds = 900;
             adminCheck.Save();
@@ -608,16 +629,21 @@ internal static class CoreTests
 
             WorkbenchStorage.ForceAdminForTest = false;
             UserSettings afterAdminSync = UserSettings.Load();
-            Check(afterAdminSync.Language == "en-US" && afterAdminSync.TimeoutSeconds == 900,
-                "Non-admin UserSettings.Load reflects latest Admin Save after overlay cleanup");
+            Check(afterAdminSync.Language == "en-US" &&
+                  afterAdminSync.TimeoutSeconds == 900 &&
+                  afterAdminSync.WatchEnabled &&
+                  afterAdminSync.WatchDirectory == userWatchDir &&
+                  afterAdminSync.AutoExportToWatch &&
+                  afterAdminSync.LastIstaPath == fakeIstaRoot,
+                "Admin Save preserves synced user WatchDirectory and syncs cleanly back to non-admin");
 
             File.WriteAllText(WorkbenchStorage.UserSettingsPath,
-                "{\"language\":\"zh-CN\",\"watchEnabled\":true,\"watchDirectory\":\"C:\\\\Windows\\\\System32\",\"timeoutSeconds\":180}",
+                "{\"language\":\"zh-CN\",\"watchEnabled\":true,\"watchDirectory\":\"C:\\\\Windows\\\\System32\",\"timeoutSeconds\":180,\"lastIstaPath\":\"C:\\\\Evil\"}",
                 new UTF8Encoding(false));
             File.SetLastWriteTimeUtc(WorkbenchStorage.UserSettingsPath, DateTime.UtcNow.AddMinutes(5));
             UserSettings sanitizedUser = UserSettings.Load();
-            Check(!sanitizedUser.WatchEnabled && sanitizedUser.WatchDirectory == String.Empty && sanitizedUser.TimeoutSeconds == 180,
-                "Non-admin UserSettings.Load rejects disallowed WatchDirectory in UserSettingsPath");
+            Check(!sanitizedUser.WatchEnabled && sanitizedUser.WatchDirectory == String.Empty && sanitizedUser.TimeoutSeconds == 180 && sanitizedUser.LastIstaPath == fakeIstaRoot,
+                "UserSettings.Load rejects disallowed WatchDirectory and ignores lastIstaPath in UserSettingsPath");
         }
         finally {
             WorkbenchStorage.ForceAdminForTest = null;

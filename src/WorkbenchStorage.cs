@@ -216,7 +216,7 @@ namespace Bridge.IstaManualAuth
                 return false;
             }
 
-            if (IsDisallowedWatchDirectory(normFull, root)) {
+            if (IsDisallowedSystemWatchDirectory(normFull)) {
                 errorKey = "ErrWatchDirInvalid";
                 return false;
             }
@@ -245,11 +245,16 @@ namespace Bridge.IstaManualAuth
                 return false;
             }
 
+            if (IsIstaWatchDirectory(normFull, root)) {
+                errorKey = "ErrWatchDirIsta";
+                return false;
+            }
+
             normalizedPath = normFull;
             return true;
         }
 
-        private static bool IsDisallowedWatchDirectory(string normFull, string root)
+        private static bool IsDisallowedSystemWatchDirectory(string normFull)
         {
             string winDir = Environment.GetFolderPath(Environment.SpecialFolder.Windows).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
             string sysDir = Environment.GetFolderPath(Environment.SpecialFolder.System).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
@@ -264,7 +269,11 @@ namespace Bridge.IstaManualAuth
             if (IsSameOrInsideDirectory(normFull, pf86Dir)) return true;
             if (IsSameOrInsideDirectory(normFull, wbDir)) return true;
             if (!String.IsNullOrEmpty(pdDir) && String.Equals(normFull, pdDir, StringComparison.OrdinalIgnoreCase)) return true;
+            return false;
+        }
 
+        private static bool IsIstaWatchDirectory(string normFull, string root)
+        {
             try {
                 string cursor = normFull;
                 while (!String.IsNullOrEmpty(cursor) && !String.Equals(cursor, root, StringComparison.OrdinalIgnoreCase)) {
@@ -280,6 +289,18 @@ namespace Bridge.IstaManualAuth
             catch (Exception) { }
 
             return false;
+        }
+
+        internal static void DeleteUserSettingsOverlay()
+        {
+            try {
+                string userPath = UserSettingsPath;
+                if (String.IsNullOrEmpty(userPath) || !File.Exists(userPath)) return;
+                string userDir = Path.GetDirectoryName(userPath);
+                if (String.IsNullOrEmpty(userDir)) return;
+                DeleteFileSafe(userDir, userPath);
+            }
+            catch (Exception) { }
         }
 
         private static bool IsSameOrInsideDirectory(string candidate, string rootDir)

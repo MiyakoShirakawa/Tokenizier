@@ -40,7 +40,7 @@ namespace Bridge.IstaManualAuth
             }
             catch (Exception) { }
 
-            if (!WorkbenchStorage.IsAdministrator()) {
+            if (!WorkbenchStorage.EnforceAclsInTest) {
                 try {
                     string userPath = UserSettingsPath;
                     string userDir = String.IsNullOrEmpty(userPath) ? null : Path.GetDirectoryName(userPath);
@@ -191,14 +191,7 @@ namespace Bridge.IstaManualAuth
 
         private static void TryDeleteUserSettingsOverlay()
         {
-            try {
-                string userPath = UserSettingsPath;
-                if (String.IsNullOrEmpty(userPath) || !File.Exists(userPath)) return;
-                string userDir = Path.GetDirectoryName(userPath);
-                if (String.IsNullOrEmpty(userDir)) return;
-                WorkbenchStorage.DeleteFileSafe(userDir, userPath);
-            }
-            catch (Exception) { }
+            WorkbenchStorage.DeleteUserSettingsOverlay();
         }
     }
 }
