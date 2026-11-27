@@ -956,8 +956,19 @@ namespace Bridge.IstaManualAuth
                 AuthRequest request = BuildSingleFscRequest(vin, appNr, uiNew, "HddDownloadFsc", true);
                 if (request == null) return;
 
-                FscImportReplyItem matched = TryCollectSingleFscFromDirectory(watchDirectory, request, appNr, uiNew);
+                FscImportReplyItem matched = null;
+                string bagDir = VehicleBagStore.IsValidVin17(vin)
+                    ? Path.Combine(WorkbenchStorage.VehicleBagsRoot, vin.Trim().ToUpperInvariant())
+                    : null;
+                if (!String.IsNullOrEmpty(bagDir)) {
+                    matched = TryCollectSingleFscFromDirectory(bagDir, request, appNr, uiNew);
+                }
                 if (matched == null) {
+                    matched = TryCollectSingleFscFromDirectory(watchDirectory, request, appNr, uiNew);
+                }
+                if (matched != null) {
+                    WorkbenchRuntimeStatus.RecordAutoFeed(vin, "HddNavFsc");
+                } else {
                     Action verify = delegate {
                         request.Verify();
                         string currentVin = ReadVinFromLogic(logic);
@@ -1004,6 +1015,27 @@ namespace Bridge.IstaManualAuth
         internal static object ExecuteCollectHddNavFscFromWatch(object logic, string svin, Type ifscProvidedType, string watchDirectory)
         {
             System.Collections.IList resultList = CreateTypedFscList(ifscProvidedType);
+            string vin17 = ReadVinFromLogic(logic);
+            string effectiveVin = !String.IsNullOrWhiteSpace(svin) ? svin.Trim() : vin17;
+            if (String.IsNullOrWhiteSpace(effectiveVin))
+                return resultList;
+
+            string bagDir = VehicleBagStore.IsValidVin17(vin17)
+                ? Path.Combine(WorkbenchStorage.VehicleBagsRoot, vin17)
+                : null;
+            if (!String.IsNullOrEmpty(bagDir) && Directory.Exists(bagDir)) {
+                try {
+                    EnsureNoReparseAncestors(bagDir);
+                    FscImportReplyItem[] bagItems = CollectAllMatchingFscsFromDirectory(bagDir, effectiveVin, null, true);
+                    if (bagItems != null && bagItems.Length > 0) {
+                        AppendHydratedFscItems(resultList, bagItems, ifscProvidedType);
+                        WorkbenchRuntimeStatus.RecordAutoFeed(vin17, "HddNavFsc");
+                        return resultList;
+                    }
+                }
+                catch (Exception) { }
+            }
+
             if (String.IsNullOrWhiteSpace(watchDirectory) || !Directory.Exists(watchDirectory))
                 return resultList;
 
@@ -1017,12 +1049,11 @@ namespace Bridge.IstaManualAuth
                 return resultList;
             }
 
-            string effectiveVin = !String.IsNullOrWhiteSpace(svin) ? svin.Trim() : ReadVinFromLogic(logic);
-            if (String.IsNullOrWhiteSpace(effectiveVin))
-                return resultList;
-
             FscImportReplyItem[] items = CollectAllMatchingFscsFromDirectory(watchDirectory, effectiveVin, null, true);
             AppendHydratedFscItems(resultList, items, ifscProvidedType);
+            if (items != null && items.Length > 0) {
+                WorkbenchRuntimeStatus.RecordAutoFeed(vin17, "HddNavFsc");
+            }
             return resultList;
         }
 
@@ -1072,8 +1103,23 @@ namespace Bridge.IstaManualAuth
             AuthRequest request = BuildSingleFscRequest(vin17, applicationNo, upgradeIndex, flow, false);
             if (request == null) return null;
 
+            FscImportReplyItem bagMatch = null;
+            string bagDir = VehicleBagStore.IsValidVin17(vin17)
+                ? Path.Combine(WorkbenchStorage.VehicleBagsRoot, vin17.Trim().ToUpperInvariant())
+                : null;
+            if (!String.IsNullOrEmpty(bagDir)) {
+                bagMatch = TryCollectSingleFscFromDirectory(bagDir, request, applicationNo, upgradeIndex);
+            }
+            if (bagMatch != null) {
+                WorkbenchRuntimeStatus.RecordAutoFeed(vin17, flow);
+                return bagMatch;
+            }
+
             FscImportReplyItem watchMatch = TryCollectSingleFscFromDirectory(watchDirectory, request, applicationNo, upgradeIndex);
-            if (watchMatch != null) return watchMatch;
+            if (watchMatch != null) {
+                WorkbenchRuntimeStatus.RecordAutoFeed(vin17, flow);
+                return watchMatch;
+            }
 
             Action verify = delegate {
                 cancellation.ThrowIfCancellationRequested();
@@ -1959,6 +2005,27 @@ namespace Bridge.IstaManualAuth
         internal static CaptureOutcome Show(AuthRequest request, CaptureStore store, Func<string, PreparedReply> prepare, CancellationToken cancellation)
         {
             cancellation.ThrowIfCancellationRequested();
+            string autoPayload;
+            PreparedReply autoReply;
+            if (VehicleBagFeeder.TryAutoFeed(request, prepare, out autoPayload, out autoReply)) {
+                try {
+                    string sessionDir = store.Save(request, autoPayload, delegate {
+                        cancellation.ThrowIfCancellationRequested();
+                    });
+                    WorkbenchRuntimeStatus.RecordAutoFeed(request.Vin, request.Kind);
+                    return new CaptureOutcome {
+                        Action = CaptureAction.Saved,
+                        SessionDirectory = sessionDir,
+                        Reply = autoReply
+                    };
+                }
+                catch {
+                    if (autoReply != null && autoReply.TokenBytes != null) {
+                        Array.Clear(autoReply.TokenBytes, 0, autoReply.TokenBytes.Length);
+                    }
+                    throw;
+                }
+            }
             UserSettings settings = UserSettings.Load();
             if (!String.IsNullOrEmpty(settings.Language))
                 Strings.CurrentLanguage = Strings.ParseLanguage(settings.Language);

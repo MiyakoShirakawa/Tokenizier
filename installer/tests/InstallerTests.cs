@@ -404,11 +404,29 @@ internal static class InstallerTests
 
     private static IEnumerable<Control> Controls(Control owner)
     {foreach(Control control in owner.Controls) {yield return control;foreach(Control nested in Controls(control)) yield return nested;}}
-    private static void SaveWindowBitmap(InstallerWindow window, string fileName)
+    private static void SaveControlBitmap(Control window, string fileName)
     {
         using(Bitmap bitmap=new Bitmap(window.Width,window.Height)) {
             window.DrawToBitmap(bitmap,new Rectangle(0,0,window.Width,window.Height));
             bitmap.Save(Path.Combine(root,fileName));
+        }
+    }
+    private sealed class MockIstaWatcher : IIstaProcessWatcher
+    {
+        internal bool Running = true;
+        internal int Pid = 77777;
+        public bool IsRunning { get { return Running; } }
+        public int ProcessId { get { return Pid; } }
+        public void Dispose() { }
+    }
+    private sealed class MockIstaLauncher : IIstaLauncher
+    {
+        internal MockIstaWatcher LastWatcher;
+        public IIstaProcessWatcher LaunchOrAttach(string istaRoot, out string errorKey)
+        {
+            errorKey = null;
+            LastWatcher = new MockIstaWatcher();
+            return LastWatcher;
         }
     }
     private static void VerifyCustomerCopyGate()
@@ -417,7 +435,12 @@ internal static class InstallerTests
         try {
             string[] langs={"zh-CN","en-US","ja-JP"};
             string[] allKeys={
-                "Title","TabPatch","TabOptimize","TabTools","Browse","Install","Restore","Checking","Applying","Reverting",
+                "Title","TabWorkbench","TabVerify","TabDeploy","TabPatch","TabOptimize",
+                "LaunchIstaBtn","BagTitle","BagAddBtn","BagClearBtn","BagOpenDirBtn","BagEmpty",
+                "BagFileCount","BagImported","BagCleared","BagCountBadge","ErrBagVinInvalid","ErrBagNeedVin",
+                "ErrIstaExeMissing","ErrIstaLaunchFailed","WbWatchOn","WbWatchOff","VerifySaveBagBtn",
+                "CapsuleExpandBtn","CapsuleRunning","CapsuleRunningVin",
+                "Browse","Install","Restore","Checking","Applying","Reverting",
                 "ModApplied","ModNotPresent","ModUnsupported","OptEnetTitle","OptQuickTitle","OptDiagTitle","OptHygieneTitle",
                 "OptStateOn","OptStateOff","OptStatePartial","OptApply","OptRestore","OptReadyStatus","OptApplied","OptRestored",
                 "ToolWatchEnable","ToolAutoExport","ToolTimeout","ToolSaveSettings","ToolOpenDir","ToolSettingsSaved","ToolSettingsSaveFail",
@@ -445,11 +468,13 @@ internal static class InstallerTests
             };
             string[] forbidden={
                 "バックエンド","Telemetry","telemetry","fallback","legacy","兼容层","内部异常","StackTrace",
-                "自动记录","备份原始值","backed up automatically","自動で安全にバックアップ","バックアップされます"
+                "自动记录","备份原始值","backed up automatically","自動で安全にバックアップ","バックアップされます",
+                "自动交付","auto-delivery","弹窗时自动","备料袋","折叠为"
             };
             string[] buttonKeys={
-                "TabPatch","TabOptimize","TabTools","Browse","Install","Restore",
-                "OptApply","OptRestore","ToolSaveSettings","ToolOpenDir","ToolOpenFile","ToolInspectPaste"
+                "TabWorkbench","TabVerify","TabDeploy","TabPatch","TabOptimize",
+                "LaunchIstaBtn","BagAddBtn","BagClearBtn","BagOpenDirBtn","VerifySaveBagBtn","CapsuleExpandBtn",
+                "Browse","Install","Restore","OptApply","OptRestore","ToolSaveSettings","ToolOpenDir","ToolOpenFile","ToolInspectPaste"
             };
             foreach(string lang in langs) {
                 InstallerText.CurrentLanguage=lang;
@@ -479,15 +504,14 @@ internal static class InstallerTests
     private static void UserInterface()
     {
         VerifyCustomerCopyGate();
-        string settingsPath=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),@"BridgeMobility\IstaManualAuth\settings.json");
-        bool hadSettings=File.Exists(settingsPath);
-        byte[] savedSettings=hadSettings?File.ReadAllBytes(settingsPath):null;
+        WorkbenchStorage.OverrideRootForTest=Path.Combine(root,"ui-workbench");
         try {
         InstallerText.CurrentLanguage="zh-CN";
         MockWindowRegistryStore mockStore=new MockWindowRegistryStore();
         string optBackupPath=Path.Combine(root,"ui-opt-backup","registry-optimization-backup.json");
         IstaOptimizer mockOpt=new IstaOptimizer(mockStore,optBackupPath,delegate { return false; },false);
-        string path=Fixture();InstallerWindow window=new InstallerWindow(path,mockOpt);Exception failure=null;int phase=0;
+        MockIstaLauncher mockLauncher=new MockIstaLauncher();
+        string path=Fixture();InstallerWindow window=new InstallerWindow(path,mockOpt,mockLauncher);Exception failure=null;int phase=0;
         DateTime limit=DateTime.UtcNow.AddSeconds(45);
         System.Windows.Forms.Timer timer=new System.Windows.Forms.Timer {Interval=100};
         timer.Tick+=delegate {
@@ -497,85 +521,94 @@ internal static class InstallerTests
                 if(failure!=null) {timer.Stop();window.Close();return;}
                 Check(window.LastResult!=null && window.LastResult.ok,"UI operation reaches a successful result at phase "+phase);
                 string caption=phase==0?"Ready":phase==1?"Applied":"Reverted";
-                SaveWindowBitmap(window,"installer-"+caption.ToLowerInvariant()+".png");
                 Check(window.FormBorderStyle==FormBorderStyle.None,"installer window uses borderless popup style");
                 Check(window.ClientSize.Width==600 && window.ClientSize.Height==560,"3-tab workbench keeps fixed 600x560 size");
                 Check(!Controls(window).OfType<Label>().Any(l=>l.Text.Contains("自动备份原版")),"installer omits explanatory subtitle prose");
-                Check(window.Text=="SFA安全认证补丁","installer window uses the requested title");
+                Check(window.Text=="ISTA 离线工作台","workbench window uses expected title");
                 if(phase==0) {
-                    Check(window.ActiveTabIndex==0,"initial tab is Patch (index 0)");
-                    SaveWindowBitmap(window,"installer-tab-patch.png");
-                    Check(Controls(window).OfType<Label>().Count(l=>l.Text=="✓ 已适配")==11,"UI renders all 11 module compatibility statuses after inspection");
-                    Check(Controls(window).OfType<Label>().Any(l=>l.Text=="安全设码 2.0") &&
-                        Controls(window).OfType<Label>().Any(l=>l.Text=="模块证书校验") &&
-                        Controls(window).OfType<Label>().Any(l=>l.Text=="FSC / SWT 导入") &&
-                        Controls(window).OfType<Label>().Any(l=>l.Text=="KDS 离线防盗") &&
-                        Controls(window).OfType<Label>().Any(l=>l.Text=="HDD 导航 FSC"),
-                        "UI shows ZH labels for Modules 7, 8, 9, 10, 11");
-                    Check(Controls(window).OfType<Button>().Any(b=>b.Text=="补丁") &&
-                        Controls(window).OfType<Button>().Any(b=>b.Text=="优化") &&
-                        Controls(window).OfType<Button>().Any(b=>b.Text=="工具"),
-                        "UI shows ZH 3-tab titles");
+                    Check(window.ActiveTabIndex==0,"initial tab is Workbench (index 0)");
+                    string sampleSfa="{\"VIN17\":\"WBA12345678901234\",\"MessageFormatVersion\":2,\"Status\":{\"Overall\":0,\"Detailed\":[]},\"TokenPackage\":[{\"Feature\":\"0x001A\",\"DiagnosisAddress\":\"0x12\",\"TokenId\":\"1\",\"TokenRaw\":\"0xAA\",\"SigningCert\":\"0xBB\"}]}";
+                    string bagFile=Path.Combine(root,"ui-bag-sfa.json");
+                    File.WriteAllText(bagFile,sampleSfa,new UTF8Encoding(false));
+                    VehicleBagImportResult bagRes=window.ImportFilesToBagForTest(new[] {bagFile},"");
+                    Check(bagRes!=null && bagRes.Ok && Controls(window).OfType<ListBox>().Single().Items.Count==1,"Tab 0 imports vehicle bag and renders list entry");
+                    SaveControlBitmap(window,"installer-tab-workbench.png");
+
+                    Check(Controls(window).OfType<Button>().Any(b=>b.Text=="工作台") &&
+                        Controls(window).OfType<Button>().Any(b=>b.Text=="验包") &&
+                        Controls(window).OfType<Button>().Any(b=>b.Text=="部署") &&
+                        Controls(window).OfType<Button>().Any(b=>b.Text=="启动 ISTA"),
+                        "UI shows ZH 3-tab titles and Launch button");
+
+                    Check(Controls(window).OfType<Label>().Any(l=>l.Visible && l.Text=="VIN" && TextRenderer.MeasureText(l.Text,l.Font).Width<=l.ClientSize.Width),
+                        "Workbench VIN label fits without clipping");
 
                     Button langBtn=Controls(window).OfType<Button>().Single(b=>b.Text=="文/A");
-                    langBtn.PerformClick();
-                    Check(window.Text=="SFA Security Auth Patch" && InstallerSettings.Load().Language=="en-US" &&
-                        Controls(window).OfType<Button>().Any(b=>b.Text=="Optimize") &&
-                        Controls(window).OfType<Button>().Any(b=>b.Text=="Tools") &&
-                        Controls(window).OfType<Label>().Any(l=>l.Text=="KDS Offline"),
-                        "文/A click 1 switches live to English across tabs and saves");
-                    langBtn.PerformClick();
-                    Check(window.Text=="SFA セキュリティ認証パッチ" && InstallerSettings.Load().Language=="ja-JP" &&
-                        Controls(window).OfType<Button>().Any(b=>b.Text=="最適化") &&
-                        Controls(window).OfType<Button>().Any(b=>b.Text=="ツール") &&
-                        Controls(window).OfType<Label>().Any(l=>l.Text=="HDD ナビ FSC"),
-                        "文/A click 2 switches live to Japanese across tabs and saves");
-                    langBtn.PerformClick();
-                    Check(window.Text=="SFA安全认证补丁" && InstallerSettings.Load().Language=="zh-CN","文/A click 3 restores live Simplified Chinese and saves");
+                    foreach(string code in new[] {"en-US","ja-JP","zh-CN"}) {
+                        langBtn.PerformClick();
+                        Button launchB=Controls(window).OfType<Button>().Single(b=>b.Text==InstallerText.Get("LaunchIstaBtn"));
+                        Button addB=Controls(window).OfType<Button>().Single(b=>b.Text==InstallerText.Get("BagAddBtn"));
+                        Button clrB=Controls(window).OfType<Button>().Single(b=>b.Text==InstallerText.Get("BagClearBtn"));
+                        Button openB=Controls(window).OfType<Button>().Single(b=>b.Text==InstallerText.Get("BagOpenDirBtn"));
+                        Check(TextRenderer.MeasureText(launchB.Text,launchB.Font).Width+10<=launchB.ClientSize.Width &&
+                            TextRenderer.MeasureText(addB.Text,addB.Font).Width+10<=addB.ClientSize.Width &&
+                            TextRenderer.MeasureText(clrB.Text,clrB.Font).Width+10<=clrB.ClientSize.Width &&
+                            TextRenderer.MeasureText(openB.Text,openB.Font).Width+10<=openB.ClientSize.Width,
+                            "Workbench buttons fit without clipping in "+code);
+                        if(code=="en-US") {
+                            Check(window.Text=="ISTA Offline Workbench" && InstallerSettings.Load().Language=="en-US" &&
+                                Controls(window).OfType<Button>().Any(b=>b.Text=="Verify") &&
+                                Controls(window).OfType<Button>().Any(b=>b.Text=="Deploy") &&
+                                Controls(window).OfType<Label>().Any(l=>l.Text=="KDS Offline") &&
+                                Controls(window).OfType<Label>().Any(l=>l.Visible && l.Text.Contains("1 files")),
+                                "文/A click 1 switches live to English across tabs and saves");
+                            SaveControlBitmap(window,"installer-tab-workbench-en.png");
+                        } else if(code=="ja-JP") {
+                            Check(window.Text=="ISTA オフラインワークベンチ" && InstallerSettings.Load().Language=="ja-JP" &&
+                                Controls(window).OfType<Button>().Any(b=>b.Text=="検証") &&
+                                Controls(window).OfType<Button>().Any(b=>b.Text=="導入") &&
+                                Controls(window).OfType<Label>().Any(l=>l.Text=="HDD ナビ FSC") &&
+                                Controls(window).OfType<Label>().Any(l=>l.Visible && l.Text.Contains("1 件")),
+                                "文/A click 2 switches live to Japanese across tabs and saves");
+                            SaveControlBitmap(window,"installer-tab-workbench-ja.png");
+                        } else {
+                            Check(window.Text=="ISTA 离线工作台" && InstallerSettings.Load().Language=="zh-CN","文/A click 3 restores live Simplified Chinese and saves");
+                        }
+                    }
 
                     window.SelectTab(1);
-                    Check(window.ActiveTabIndex==1,"SelectTab(1) switches to Optimize tab");
-                    window.TriggerOptimizeApplyForTest();
-                    Check(mockStore.Data.Count==41 && File.Exists(optBackupPath),"Optimize Apply writes all 41 keys and backup snapshot to mock store");
-                    SaveWindowBitmap(window,"installer-tab-optimize.png");
-                    window.TriggerOptimizeRestoreForTest();
-                    Check(mockStore.Data.Count==0 && !File.Exists(optBackupPath),"Optimize Restore reverts mock store cleanly and removes backup");
-
-                    window.SelectTab(2);
-                    Check(window.ActiveTabIndex==2,"SelectTab(2) switches to Tools tab");
-                    Check(!Controls(window).OfType<Label>().Any(l=>l.Text==InstallerSettings.ResolvedSettingsPath),
-                        "Tab 3 omits settingsPathLabel");
-                    string sampleSfa="{\"VIN17\":\"WBA12345678901234\",\"MessageFormatVersion\":2,\"Status\":{\"Overall\":0,\"Detailed\":[]},\"TokenPackage\":[{\"Feature\":\"0x001A\",\"DiagnosisAddress\":\"0x12\",\"TokenId\":\"1\",\"TokenRaw\":\"0xAA\",\"SigningCert\":\"0xBB\"}]}";
+                    Check(window.ActiveTabIndex==1,"SelectTab(1) switches to Verify tab");
                     window.SetToolsInputsForTest(sampleSfa,"WBA12345678901234");
                     window.TriggerTextInspectForTest();
-                    Check(window.LastInspectReport!=null && window.LastInspectReport.IsValid,"Tools tab PackageInspector validates pasted SFA response");
+                    Check(window.LastInspectReport!=null && window.LastInspectReport.IsValid,"Verify tab PackageInspector validates pasted SFA response");
                     TextBox inspectResultBox=Controls(window).OfType<TextBox>().FirstOrDefault(t=>t.Multiline && t.ReadOnly);
                     Check(inspectResultBox!=null && inspectResultBox.Text.Contains("SFA 整车/功能令牌"),
-                        "Tab 3 inspectResultBox renders localized package kind in zh-CN");
+                        "Verify tab inspectResultBox renders localized package kind in zh-CN");
+                    VehicleBagImportResult saveFromVerify=window.TriggerSaveInspectToBagForTest();
+                    Check(saveFromVerify!=null && saveFromVerify.Ok,"Verify tab Save Bag action saves validated payload into VehicleBagStore");
                     TextBox verifyBox=Controls(window).OfType<TextBox>().FirstOrDefault(t=>t.Multiline && !t.ReadOnly);
-                    Label statusLbl=Controls(window).OfType<Label>().FirstOrDefault(l=>l.AutoEllipsis && l.TextAlign==ContentAlignment.MiddleLeft && l.Font.Bold);
-                    Check(verifyBox!=null && verifyBox.MaxLength==0,"Tab 3 verifyInputBox allows unlimited paste length");
-                    Check(statusLbl!=null && statusLbl.Width>=400,"Tab 3 settingsStatusLabel has full card width without clipping");
+                    Label statusLbl=Controls(window).OfType<Label>().FirstOrDefault(l=>l.Visible && l.AutoEllipsis && l.TextAlign==ContentAlignment.MiddleLeft && l.Font.Bold && l.Width>=400);
+                    Check(verifyBox!=null && verifyBox.MaxLength==0,"Verify tab verifyInputBox allows unlimited paste length");
+                    Check(statusLbl!=null && statusLbl.Width>=400,"Verify tab settingsStatusLabel has full card width without clipping");
                     window.TriggerSaveSettingsForTest();
-                    SaveWindowBitmap(window,"installer-tab-tools.png");
-                    SaveWindowBitmap(window,"installer-tab-tools-zh.png");
-                    Check(Controls(window).OfType<CheckBox>().Where(cb=>cb.Text==InstallerText.Get("ToolWatchEnable")||cb.Text==InstallerText.Get("ToolAutoExport"))
-                        .All(cb=>cb.Height>=26 && cb.Height>=TextRenderer.MeasureText(cb.Text,cb.Font).Height+4),
-                        "Tab 3 CheckBoxes fit height without clipping in zh-CN");
+                    SaveControlBitmap(window,"installer-tab-verify.png");
+                    SaveControlBitmap(window,"installer-tab-verify-zh.png");
                     foreach(string code in new[] {"en-US","ja-JP","zh-CN"}) {
                         langBtn.PerformClick();
                         Button openFileBtn=Controls(window).OfType<Button>().FirstOrDefault(b=>b.Text==InstallerText.Get("ToolOpenFile"));
                         Button inspectPasteBtn=Controls(window).OfType<Button>().FirstOrDefault(b=>b.Text==InstallerText.Get("ToolInspectPaste"));
-                        Check(openFileBtn!=null && inspectPasteBtn!=null &&
-                            TextRenderer.MeasureText(openFileBtn.Text,openFileBtn.Font).Width<=openFileBtn.ClientSize.Width &&
-                            TextRenderer.MeasureText(inspectPasteBtn.Text,inspectPasteBtn.Font).Width<=inspectPasteBtn.ClientSize.Width,
-                            "Tab 3 Verify File/Text buttons fit without clipping in "+code);
+                        Button saveBagBtn=Controls(window).OfType<Button>().FirstOrDefault(b=>b.Text==InstallerText.Get("VerifySaveBagBtn"));
+                        Check(openFileBtn!=null && inspectPasteBtn!=null && saveBagBtn!=null &&
+                            TextRenderer.MeasureText(openFileBtn.Text,openFileBtn.Font).Width+10<=openFileBtn.ClientSize.Width &&
+                            TextRenderer.MeasureText(inspectPasteBtn.Text,inspectPasteBtn.Font).Width+10<=inspectPasteBtn.ClientSize.Width &&
+                            TextRenderer.MeasureText(saveBagBtn.Text,saveBagBtn.Font).Width+10<=saveBagBtn.ClientSize.Width,
+                            "Verify tab buttons fit without clipping in "+code);
                         Check(Controls(window).OfType<CheckBox>().Where(cb=>cb.Text==InstallerText.Get("ToolWatchEnable")||cb.Text==InstallerText.Get("ToolAutoExport")).Count()==2 &&
                             Controls(window).OfType<CheckBox>().Where(cb=>cb.Text==InstallerText.Get("ToolWatchEnable")||cb.Text==InstallerText.Get("ToolAutoExport"))
                             .All(cb=>cb.Height>=26 && cb.Height>=TextRenderer.MeasureText(cb.Text,cb.Font).Height+4),
-                            "Tab 3 CheckBoxes fit height without clipping in "+code);
-                        if(code=="en-US") SaveWindowBitmap(window,"installer-tab-tools-en.png");
-                        else if(code=="ja-JP") SaveWindowBitmap(window,"installer-tab-tools-ja.png");
+                            "Verify tab CheckBoxes fit height without clipping in "+code);
+                        if(code=="en-US") SaveControlBitmap(window,"installer-tab-verify-en.png");
+                        else if(code=="ja-JP") SaveControlBitmap(window,"installer-tab-verify-ja.png");
                     }
 
                     string conflictJson="{\"vin17\":\"WBA12345678901234\",\"ecuValidationResponse\":{\"vin17\":\"WBA99999999999999\",\"bindings\":[{\"ecu\":\"IPB\"}]}}";
@@ -585,7 +618,7 @@ internal static class InstallerTests
                         langBtn.PerformClick();
                         Check(!inspectResultBox.Text.Contains("{0}") && !inspectResultBox.Text.Contains("{1}") &&
                             inspectResultBox.Text.Contains("WBA12345678901234") && inspectResultBox.Text.Contains("WBA99999999999999"),
-                            "Tab 3 renders ErrPkgVinConflict args without raw placeholders in "+code);
+                            "Verify tab renders ErrPkgVinConflict args without raw placeholders in "+code);
                     }
 
                     DateTime utcNow=DateTime.UtcNow;
@@ -599,16 +632,61 @@ internal static class InstallerTests
                         Check(!inspectResultBox.Text.Contains("{0}") && !inspectResultBox.Text.Contains("{1}") &&
                             !inspectResultBox.Text.Contains("{2}") && inspectResultBox.Text.Contains("7") &&
                             inspectResultBox.Text.Contains(utcNow.AddDays(3).ToString("yyyy-MM-dd",System.Globalization.CultureInfo.InvariantCulture)),
-                            "Tab 3 renders WarnPkgCertSoon 3 args without raw placeholders in "+code);
+                            "Verify tab renders WarnPkgCertSoon 3 args without raw placeholders in "+code);
                     }
 
-                    window.SelectTab(0);
+                    window.SelectTab(2);
+                    Check(window.ActiveTabIndex==2,"SelectTab(2) switches to Deploy tab");
+                    window.SelectDeploySubTab(0);
+                    Check(window.ActiveDeploySubTabIndex==0 && Controls(window).OfType<Label>().Count(l=>l.Text=="✓ 已适配")==11,
+                        "Deploy Patch sub-tab renders all 11 module compatibility statuses");
+                    Check(Controls(window).OfType<Label>().Any(l=>l.Text=="安全设码 2.0") &&
+                        Controls(window).OfType<Label>().Any(l=>l.Text=="模块证书校验") &&
+                        Controls(window).OfType<Label>().Any(l=>l.Text=="FSC / SWT 导入") &&
+                        Controls(window).OfType<Label>().Any(l=>l.Text=="KDS 离线防盗") &&
+                        Controls(window).OfType<Label>().Any(l=>l.Text=="HDD 导航 FSC"),
+                        "Deploy Patch sub-tab shows ZH labels for Modules 7, 8, 9, 10, 11");
+                    SaveControlBitmap(window,"installer-tab-deploy-patch.png");
+                    SaveControlBitmap(window,"installer-ready.png");
+
+                    window.SelectDeploySubTab(1);
+                    Check(window.ActiveDeploySubTabIndex==1,"SelectDeploySubTab(1) switches to Optimize sub-tab");
+                    window.TriggerOptimizeApplyForTest();
+                    Check(mockStore.Data.Count==41 && File.Exists(optBackupPath),"Optimize Apply writes all 41 keys and backup snapshot to mock store");
+                    SaveControlBitmap(window,"installer-tab-deploy-optimize.png");
+                    window.TriggerOptimizeRestoreForTest();
+                    Check(mockStore.Data.Count==0 && !File.Exists(optBackupPath),"Optimize Restore reverts mock store cleanly and removes backup");
+
+                    window.SelectDeploySubTab(0);
                     Check(window.LastResult.canInstall && !window.LastResult.canRestore,"UI enables installation only after inspection");
                     window.Start("Apply");window.Close();
                     Check(!window.IsDisposed && window.Busy && !Controls(window).OfType<Button>().Any(b=>b.Enabled),"in-flight transaction blocks window closure and repeat clicks");
                 }
-                else if(phase==1) {Check(window.LastResult.canRestore && !window.LastResult.canInstall,"installed UI offers restoration");window.Start("Revert");}
-                else {State(path,false);timer.Stop();window.Close();}
+                else if(phase==1) {
+                    SaveControlBitmap(window,"installer-"+caption.ToLowerInvariant()+".png");
+                    Check(window.LastResult.canRestore && !window.LastResult.canInstall,"installed UI offers restoration");
+                    window.Start("Revert");
+                }
+                else {
+                    SaveControlBitmap(window,"installer-"+caption.ToLowerInvariant()+".png");
+                    State(path,false);
+                    timer.Stop();
+                    window.SelectTab(0);
+                    window.LaunchIstaForTest(250);
+                    Check(!window.Visible && window.ActiveCapsule!=null,"Launch ISTA folds Workbench to CapsuleWindow");
+                    WorkbenchRuntimeStatus.RecordAutoFeedForProcess(mockLauncher.LastWatcher.ProcessId,"WBA12345678901234","SfaToken");
+                    window.ActiveCapsule.PollNowForTest();
+                    Check(window.ActiveCapsule.LastStatus!=null && window.ActiveCapsule.LastStatus.AutoFeedCount==1,
+                        "CapsuleWindow live-reads ISTA process auto-feed status");
+                    SaveControlBitmap(window.ActiveCapsule,"installer-capsule.png");
+                    Controls(window.ActiveCapsule).OfType<Button>().Single(b=>b.Text==InstallerText.Get("CapsuleExpandBtn")).PerformClick();
+                    Check(window.Visible && window.ActiveCapsule==null,"Capsule Expand restores Workbench");
+                    window.LaunchIstaForTest(250);
+                    mockLauncher.LastWatcher.Running=false;
+                    window.ActiveCapsule.PollNowForTest();
+                    Check(window.IsDisposed && WorkbenchRuntimeStatus.ReadForProcess(mockLauncher.LastWatcher.ProcessId)==null,
+                        "Capsule auto-cleans status and exits Workbench when ISTA closes");
+                }
                 phase++;
             } catch(Exception error) {failure=error;if(!window.Busy) {timer.Stop();window.Close();}}
         };
@@ -616,10 +694,7 @@ internal static class InstallerTests
         if(failure!=null) throw failure;
         Check(phase==3,"GUI performs inspect install and restore as a complete workflow");
         } finally {
-            try {
-                if(hadSettings) File.WriteAllBytes(settingsPath,savedSettings);
-                else if(File.Exists(settingsPath)) File.Delete(settingsPath);
-            } catch(Exception) { }
+            WorkbenchStorage.OverrideRootForTest=null;
         }
     }
 

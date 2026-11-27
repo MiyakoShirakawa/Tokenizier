@@ -76,7 +76,6 @@ internal static class InstallerSecurityTests
         using(PackageWorkspace workspace=new PackageWorkspace()) {
             string generated=Path.Combine(workspace.Root,"generated");Directory.CreateDirectory(generated);
             string file=Path.Combine(generated,"payload.dll");File.WriteAllText(file,"trusted synthetic payload");
-            // Exercise the less restrictive child-owner case explicitly, not just the process default owner.
             FileSecurity descriptor=File.GetAccessControl(file);
             descriptor.SetOwner(WindowsIdentity.GetCurrent().User);File.SetAccessControl(file,descriptor);
             Restricted(delegate {
@@ -166,6 +165,54 @@ internal static class InstallerSecurityTests
             Check(Directory.GetFileSystemEntries(outside).Length==1 && File.ReadAllText(canary)=="unchanged","raced copy replace hash and delete never modify junction destination");
         }
         Directory.Move(leaf,leaf+"-moved");Check(Directory.Exists(leaf+"-moved"),"completed transaction releases directory leases");
+
+        string wbAclRoot=Path.Combine(root,"wb-acl");
+        Bridge.IstaManualAuth.WorkbenchStorage.OverrideRootForTest=wbAclRoot;
+        Bridge.IstaManualAuth.WorkbenchStorage.EnforceAclsInTest=true;
+        try {
+            Bridge.IstaManualAuth.WorkbenchStorage.EnsureSharedProtectedRootForAdminWrite();
+            string sampleSettings="{\"language\":\"zh-CN\",\"timeoutSeconds\":600}";
+            Bridge.IstaManualAuth.WorkbenchStorage.WriteProtectedFileAtomic(
+                Bridge.IstaManualAuth.WorkbenchStorage.WorkbenchRoot,
+                Bridge.IstaManualAuth.WorkbenchStorage.SettingsPath,
+                System.Text.Encoding.UTF8.GetBytes(sampleSettings));
+            string bagSeed=Path.Combine(root,"wb-acl-bag-seed.json");
+            File.WriteAllText(bagSeed,"{\"VIN17\":\"WBA12345678901234\",\"MessageFormatVersion\":2,\"Status\":{\"Overall\":0,\"Detailed\":[]},\"TokenPackage\":[{\"Feature\":\"0x001A\",\"DiagnosisAddress\":\"0x12\",\"TokenId\":\"1\",\"TokenRaw\":\"0xAA\",\"SigningCert\":\"0xBB\"}]}");
+            Bridge.IstaManualAuth.VehicleBagImportResult bagImp=Bridge.IstaManualAuth.VehicleBagStore.ImportFiles(new[] {bagSeed},"WBA12345678901234");
+            Check(bagImp.Ok,"WorkbenchStorage protected root accepts elevated bag import");
+            int testPid=987654;
+            string statusPath=Bridge.IstaManualAuth.WorkbenchRuntimeStatus.GetStatusFilePath(testPid);
+            Restricted(delegate {
+                Check(File.ReadAllText(Bridge.IstaManualAuth.WorkbenchStorage.SettingsPath)==sampleSettings,
+                    "restricted medium user can read shared WorkbenchStorage settings");
+                string[] bagFiles=Bridge.IstaManualAuth.VehicleBagStore.ListBagFiles("WBA12345678901234");
+                Check(bagFiles.Length==1 && File.ReadAllText(bagFiles[0]).Contains("WBA12345678901234"),
+                    "restricted medium user can read shared VehicleBag files");
+                Check(Denied(delegate {File.WriteAllText(Bridge.IstaManualAuth.WorkbenchStorage.SettingsPath,"tampered");}),
+                    "restricted medium user cannot tamper shared settings");
+                Check(Denied(delegate {File.WriteAllText(bagFiles[0],"tampered");}),
+                    "restricted medium user cannot tamper shared VehicleBag files");
+                Check(Denied(delegate {
+                    DirectorySecurity acl=new DirectorySecurity();
+                    acl.AddAccessRule(new FileSystemAccessRule(WindowsIdentity.GetCurrent().User,FileSystemRights.FullControl,AccessControlType.Allow));
+                    Directory.SetAccessControl(Bridge.IstaManualAuth.WorkbenchStorage.WorkbenchRoot,acl);
+                }),"restricted medium user cannot rewrite WorkbenchRoot DACL");
+                File.WriteAllText(statusPath,"{\"pid\":987654,\"vin\":\"WBA12345678901234\",\"autoFeedCount\":1,\"lastKind\":\"Sec4Diag\"}");
+                Check(File.Exists(statusPath),"restricted medium user can write runtime status under Status directory");
+                Check(Denied(delegate {
+                    DirectorySecurity acl=new DirectorySecurity();
+                    acl.AddAccessRule(new FileSystemAccessRule(WindowsIdentity.GetCurrent().User,FileSystemRights.FullControl,AccessControlType.Allow));
+                    Directory.SetAccessControl(Bridge.IstaManualAuth.WorkbenchStorage.RuntimeStatusRoot,acl);
+                }),"restricted medium user cannot rewrite Status DACL");
+            });
+            Check(File.ReadAllText(Bridge.IstaManualAuth.WorkbenchStorage.SettingsPath)==sampleSettings,
+                "blocked attacks leave shared settings intact");
+            Bridge.IstaManualAuth.WorkbenchRuntimeStatus.CleanupForProcess(testPid);
+        }
+        finally {
+            Bridge.IstaManualAuth.WorkbenchStorage.EnforceAclsInTest=false;
+            Bridge.IstaManualAuth.WorkbenchStorage.OverrideRootForTest=null;
+        }
         return count;
     }
 }

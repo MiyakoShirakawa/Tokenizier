@@ -16,7 +16,7 @@ public static class StartupDialogProbe {
   IntPtr found=IntPtr.Zero;
   EnumWindows(delegate(IntPtr w,IntPtr c) {
    uint pid;GetWindowThreadProcessId(w,out pid);
-   if(pid==process && IsWindowVisible(w) && Title(w).Contains("SFA")){found=w;return false;}
+   if(pid==process && IsWindowVisible(w) && (Title(w).Contains("ISTA") || Title(w).Contains("SFA"))){found=w;return false;}
    return true;
   },IntPtr.Zero);
   return found;
@@ -41,7 +41,7 @@ try {
   while($timer.Elapsed.TotalSeconds -lt 12 -and -not $process.HasExited){$window=[StartupDialogProbe]::Find($process.Id);if($window -ne [IntPtr]::Zero){break};Start-Sleep -Milliseconds 50}
   if($window -eq [IntPtr]::Zero){throw 'non-ista launch: InstallerWindow did not appear'}
   $title=[StartupDialogProbe]::Title($window)
-  if($title -notmatch 'SFA'){throw ('non-ista launch unexpected window title: '+$title)}
+  if($title -notmatch 'ISTA'){throw ('non-ista launch unexpected window title: '+$title)}
   if($process.HasExited){throw 'non-ista launch exited prematurely'}
   'PASS anywhere launch opens InstallerWindow cleanly from non-ISTA directory'
   $closeDeadline=[Diagnostics.Stopwatch]::StartNew()
@@ -65,7 +65,7 @@ try {
  $type=$assembly.GetType('Bridge.SfaPatch.InstallerWindow',$true)
  $window=[Activator]::CreateInstance($type,[Reflection.BindingFlags]'Instance,NonPublic',$null,[object[]]@([string]$ValidRoot),$null)
  try {
-  if($window.Text -notmatch 'SFA'){throw 'Valid-root window mismatch: '+$window.Text}
+  if($window.Text -notmatch 'ISTA'){throw 'Valid-root window mismatch: '+$window.Text}
   'PASS valid ISTA root constructs InstallerWindow'
  } finally {
   if($window.Busy){Start-Sleep -Milliseconds 800}

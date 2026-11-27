@@ -99,6 +99,15 @@ namespace Bridge.IstaManualAuth
             t["PasteReply"] = new Entry("粘贴", "Paste", "貼付");
             t["ImportFile"] = new Entry("导入", "Import", "読込");
             t["ClearReply"] = new Entry("清空", "Clear", "クリア");
+            t["ToggleRawBtn"] = new Entry("原文", "Raw", "原文");
+            t["Step1Title"] = new Entry("1. 发送请求", "1. Send Request", "1. 要求送信");
+            t["Step2Title"] = new Entry("2. 拖入回复", "2. Drop Reply", "2. 応答読込");
+            t["Step3Title"] = new Entry("3. 核对提交", "3. Submit", "3. 確認・送信");
+            t["DropWaiting"] = new Entry("待导入", "Waiting", "待機中");
+            t["Step3VinPrefix"] = new Entry("VIN：", "VIN: ", "VIN：");
+            t["Step3Pending"] = new Entry("待导入", "Pending", "待機中");
+            t["Step3Ready"] = new Entry("已就绪", "Ready", "準備完了");
+            t["Step3Invalid"] = new Entry("格式无效", "Invalid", "形式エラー");
             t["WatchLabel"] = new Entry("监听目录", "Watch", "監視");
             t["WatchNotSet"] = new Entry("未设置", "Not set", "未設定");
             t["WatchBrowse"] = new Entry("选择", "Browse", "参照");

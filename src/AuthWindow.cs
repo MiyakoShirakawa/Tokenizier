@@ -36,13 +36,21 @@ namespace Bridge.IstaManualAuth
         private readonly TextBlock kindBadge;
         private readonly TextBlock targetSummary;
         private readonly TextBlock sizeLabel;
+        private readonly TextBlock step1Title;
+        private readonly TextBlock step2Title;
+        private readonly TextBlock step3Title;
         private readonly Border qrRegion;
+        private readonly Border dropVisualPanel;
+        private readonly TextBlock dropSummaryText;
         private readonly TextBox replyBox;
         private readonly Border replyFrame;
+        private readonly TextBlock step3VinText;
+        private readonly TextBlock step3CheckText;
         private readonly TextBlock status;
         private readonly TextBlock countdownText;
         private readonly Button copyButton;
         private readonly Button exportButton;
+        private readonly Button toggleRawButton;
         private readonly Button pasteButton;
         private readonly Button importButton;
         private readonly Button clearButton;
@@ -60,8 +68,10 @@ namespace Bridge.IstaManualAuth
         private bool closed;
         private bool saving;
         private bool suppressWatchEvent;
+        private bool rawMode;
         private string lastStatusKey = "StatusWaiting";
         private string stagedReplyPayload;
+        private string stagedBundleSummary;
         private bool updatingPreviewText;
         private string customStatusText;
         private bool statusError;
@@ -101,10 +111,10 @@ namespace Bridge.IstaManualAuth
 
             WindowStyle = WindowStyle.None;
             ResizeMode = ResizeMode.NoResize;
-            Width = 740;
-            Height = 520;
-            MinWidth = 740;
-            MinHeight = 520;
+            Width = 820;
+            Height = 540;
+            MinWidth = 820;
+            MinHeight = 540;
             WindowStartupLocation = WindowStartupLocation.CenterOwner;
             Background = ColorBrush(0xf3f5f7);
             Foreground = ColorBrush(0x182b43);
@@ -170,7 +180,7 @@ namespace Bridge.IstaManualAuth
                 Background = Brushes.White,
                 BorderThickness = new Thickness(0),
                 CornerRadius = new CornerRadius(0),
-                Margin = new Thickness(20, 14, 20, 0),
+                Margin = new Thickness(20, 12, 20, 0),
                 Padding = new Thickness(14, 8, 14, 8)
             };
             Grid infoGrid = new Grid();
@@ -232,101 +242,229 @@ namespace Bridge.IstaManualAuth
             root.Children.Add(infoBar);
 
             Grid body = new Grid { Margin = new Thickness(20, 12, 20, 0) };
-            body.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(248) });
-            body.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(12) });
+            body.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(230) });
+            body.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(10) });
             body.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            body.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(10) });
+            body.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(210) });
             Grid.SetRow(body, 2);
             root.Children.Add(body);
 
-            Grid requestPanel = new Grid();
-            requestPanel.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
-            requestPanel.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+            Border step1Card = new Border { Background = Brushes.White, Padding = new Thickness(12) };
+            Grid step1Grid = new Grid();
+            step1Grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+            step1Grid.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
+            step1Grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+
+            step1Title = new TextBlock {
+                FontSize = 13,
+                FontWeight = FontWeights.Bold,
+                Foreground = ColorBrush(0x182b43),
+                Margin = new Thickness(0, 0, 0, 8)
+            };
+            step1Grid.Children.Add(step1Title);
+
             qrRegion = new Border {
-                BorderThickness = new Thickness(0),
-                CornerRadius = new CornerRadius(0),
-                Background = Brushes.White,
-                Padding = new Thickness(12),
+                BorderThickness = new Thickness(1),
+                BorderBrush = ColorBrush(0xe2e7ed),
+                Background = ColorBrush(0xf3f5f7),
+                Padding = new Thickness(8),
                 Child = QrMessage(Strings.Get("StatusQrPreparing"))
             };
-            requestPanel.Children.Add(qrRegion);
+            Grid.SetRow(qrRegion, 1);
+            step1Grid.Children.Add(qrRegion);
 
             Grid requestActions = new Grid { Margin = new Thickness(0, 8, 0, 0) };
             requestActions.ColumnDefinitions.Add(new ColumnDefinition());
             requestActions.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(8) });
             requestActions.ColumnDefinitions.Add(new ColumnDefinition());
-            copyButton = FlatToolButton();
+            copyButton = FlatToolButton(true);
             copyButton.Click += CopyRequest;
             requestActions.Children.Add(copyButton);
-            exportButton = FlatToolButton();
+            exportButton = FlatToolButton(true);
             exportButton.Click += ExportRequest;
             Grid.SetColumn(exportButton, 2);
             requestActions.Children.Add(exportButton);
-            Grid.SetRow(requestActions, 1);
-            requestPanel.Children.Add(requestActions);
-            body.Children.Add(requestPanel);
+            Grid.SetRow(requestActions, 2);
+            step1Grid.Children.Add(requestActions);
+            step1Card.Child = step1Grid;
+            body.Children.Add(step1Card);
 
-            Grid replyPanel = new Grid();
-            replyPanel.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
-            replyPanel.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+            Border step2Card = new Border { Background = Brushes.White, Padding = new Thickness(12) };
+            Grid step2Grid = new Grid();
+            step2Grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+            step2Grid.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
+            step2Grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
 
+            Grid step2Header = new Grid { Margin = new Thickness(0, 0, 0, 8) };
+            step2Header.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            step2Header.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            step2Title = new TextBlock {
+                FontSize = 13,
+                FontWeight = FontWeights.Bold,
+                Foreground = ColorBrush(0x182b43),
+                VerticalAlignment = VerticalAlignment.Center
+            };
+            step2Header.Children.Add(step2Title);
+            toggleRawButton = FlatToolButton(true);
+            toggleRawButton.MinHeight = 24;
+            toggleRawButton.Padding = new Thickness(10, 0, 10, 0);
+            toggleRawButton.FontSize = 11.5;
+            toggleRawButton.Click += ToggleRawEditor;
+            Grid.SetColumn(toggleRawButton, 1);
+            step2Header.Children.Add(toggleRawButton);
+            step2Grid.Children.Add(step2Header);
+
+            Grid dropAreaHost = new Grid();
             replyBox = new TextBox {
                 AcceptsReturn = true,
                 TextWrapping = TextWrapping.Wrap,
                 VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
                 HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
-                MinHeight = 200,
-                Padding = new Thickness(12),
-                FontSize = 13,
+                Padding = new Thickness(10),
+                FontSize = 12,
                 FontFamily = new FontFamily("Consolas, Microsoft YaHei UI"),
                 Foreground = ColorBrush(0x182b43),
                 Background = Brushes.Transparent,
                 SelectionBrush = ColorBrush(0x1c69d4),
                 CaretBrush = ColorBrush(0x1c69d4),
                 AllowDrop = true,
-                BorderThickness = new Thickness(0)
+                BorderThickness = new Thickness(0),
+                Visibility = Visibility.Collapsed
             };
             replyBox.TextChanged += ReplyChanged;
             replyBox.PreviewDragOver += ReplyDragOver;
             replyBox.DragLeave += ReplyDragLeave;
             replyBox.Drop += ReplyDrop;
 
-            replyFrame = new Border {
-                BorderThickness = new Thickness(0),
-                CornerRadius = new CornerRadius(0),
-                Background = Brushes.White,
-                Child = replyBox
+            dropSummaryText = new TextBlock {
+                FontSize = 13,
+                FontWeight = FontWeights.SemiBold,
+                Foreground = ColorBrush(0x586a7e),
+                HorizontalAlignment = HorizontalAlignment.Center,
+                VerticalAlignment = VerticalAlignment.Center,
+                TextAlignment = TextAlignment.Center,
+                TextWrapping = TextWrapping.Wrap,
+                Margin = new Thickness(14)
             };
-            replyPanel.Children.Add(replyFrame);
+            dropVisualPanel = new Border {
+                Background = Brushes.Transparent,
+                AllowDrop = true,
+                Child = dropSummaryText
+            };
+            dropVisualPanel.PreviewDragOver += ReplyDragOver;
+            dropVisualPanel.DragLeave += ReplyDragLeave;
+            dropVisualPanel.Drop += ReplyDrop;
+
+            dropAreaHost.Children.Add(dropVisualPanel);
+            dropAreaHost.Children.Add(replyBox);
+
+            replyFrame = new Border {
+                BorderThickness = new Thickness(1.5),
+                BorderBrush = ColorBrush(0xcad5e2),
+                Background = ColorBrush(0xf3f5f7),
+                AllowDrop = true,
+                Child = dropAreaHost
+            };
+            replyFrame.PreviewDragOver += ReplyDragOver;
+            replyFrame.DragLeave += ReplyDragLeave;
+            replyFrame.Drop += ReplyDrop;
+            Grid.SetRow(replyFrame, 1);
+            step2Grid.Children.Add(replyFrame);
 
             Grid replyTools = new Grid { Margin = new Thickness(0, 8, 0, 0) };
             replyTools.ColumnDefinitions.Add(new ColumnDefinition());
-            replyTools.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(8) });
+            replyTools.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(6) });
             replyTools.ColumnDefinitions.Add(new ColumnDefinition());
-            replyTools.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(8) });
+            replyTools.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(6) });
             replyTools.ColumnDefinitions.Add(new ColumnDefinition());
 
-            pasteButton = FlatToolButton();
-            pasteButton.Click += PasteReply;
-            replyTools.Children.Add(pasteButton);
-            importButton = FlatToolButton();
+            importButton = FlatToolButton(true);
             importButton.Click += ImportReplyFile;
-            Grid.SetColumn(importButton, 2);
             replyTools.Children.Add(importButton);
-            clearButton = FlatToolButton();
-            clearButton.Click += delegate { replyBox.Clear(); };
+            pasteButton = FlatToolButton(true);
+            pasteButton.Click += PasteReply;
+            Grid.SetColumn(pasteButton, 2);
+            replyTools.Children.Add(pasteButton);
+            clearButton = FlatToolButton(true);
+            clearButton.Click += ClearAllInputs;
             Grid.SetColumn(clearButton, 4);
             replyTools.Children.Add(clearButton);
-            Grid.SetRow(replyTools, 1);
-            replyPanel.Children.Add(replyTools);
+            Grid.SetRow(replyTools, 2);
+            step2Grid.Children.Add(replyTools);
+            step2Card.Child = step2Grid;
+            Grid.SetColumn(step2Card, 2);
+            body.Children.Add(step2Card);
 
-            Grid.SetColumn(replyPanel, 2);
-            body.Children.Add(replyPanel);
+            Border step3Card = new Border { Background = Brushes.White, Padding = new Thickness(12) };
+            Grid step3Grid = new Grid();
+            step3Grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+            step3Grid.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
+            step3Grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+
+            step3Title = new TextBlock {
+                FontSize = 13,
+                FontWeight = FontWeights.Bold,
+                Foreground = ColorBrush(0x182b43),
+                Margin = new Thickness(0, 0, 0, 8)
+            };
+            step3Grid.Children.Add(step3Title);
+
+            Border step3StateBox = new Border {
+                Background = ColorBrush(0xf3f5f7),
+                BorderBrush = ColorBrush(0xe2e7ed),
+                BorderThickness = new Thickness(1),
+                Padding = new Thickness(10)
+            };
+            StackPanel step3StateStack = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
+            step3VinText = new TextBlock {
+                FontSize = 12,
+                FontFamily = new FontFamily("Consolas, Microsoft YaHei UI"),
+                Foreground = ColorBrush(0x586a7e),
+                TextTrimming = TextTrimming.CharacterEllipsis,
+                Margin = new Thickness(0, 0, 0, 8)
+            };
+            step3CheckText = new TextBlock {
+                FontSize = 14,
+                FontWeight = FontWeights.Bold,
+                Foreground = ColorBrush(0x586a7e),
+                TextWrapping = TextWrapping.Wrap,
+                Margin = new Thickness(0, 0, 0, 12)
+            };
+            countdownText = new TextBlock {
+                FontSize = 15,
+                FontFamily = new FontFamily("Consolas, Microsoft YaHei UI"),
+                FontWeight = FontWeights.Bold,
+                Foreground = ColorBrush(0x586a7e)
+            };
+            step3StateStack.Children.Add(step3VinText);
+            step3StateStack.Children.Add(step3CheckText);
+            step3StateStack.Children.Add(countdownText);
+            step3StateBox.Child = step3StateStack;
+            Grid.SetRow(step3StateBox, 1);
+            step3Grid.Children.Add(step3StateBox);
+
+            StackPanel step3Actions = new StackPanel { Margin = new Thickness(0, 8, 0, 0) };
+            saveButton = ActionButton(String.Empty, true);
+            saveButton.IsEnabled = false;
+            saveButton.Click += SaveReply;
+            cancelButton = ActionButton(String.Empty);
+            cancelButton.IsCancel = true;
+            cancelButton.Margin = new Thickness(0, 6, 0, 0);
+            cancelButton.Click += delegate { Close(); };
+            step3Actions.Children.Add(saveButton);
+            step3Actions.Children.Add(cancelButton);
+            Grid.SetRow(step3Actions, 2);
+            step3Grid.Children.Add(step3Actions);
+            step3Card.Child = step3Grid;
+            Grid.SetColumn(step3Card, 4);
+            body.Children.Add(step3Card);
 
             Border watchBar = new Border {
                 Background = Brushes.White,
                 BorderThickness = new Thickness(0),
                 CornerRadius = new CornerRadius(0),
-                Margin = new Thickness(20, 12, 20, 0),
+                Margin = new Thickness(20, 10, 20, 0),
                 Padding = new Thickness(14, 6, 8, 6)
             };
             Grid watchGrid = new Grid();
@@ -377,44 +515,15 @@ namespace Bridge.IstaManualAuth
             Grid.SetRow(watchBar, 3);
             root.Children.Add(watchBar);
 
-            Grid footer = new Grid { Margin = new Thickness(20, 14, 20, 16) };
-            footer.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-            footer.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-            footer.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-
+            Grid footer = new Grid { Margin = new Thickness(20, 10, 20, 14) };
             status = new TextBlock {
                 VerticalAlignment = VerticalAlignment.Center,
                 TextWrapping = TextWrapping.Wrap,
-                Margin = new Thickness(0, 0, 12, 0),
                 FontSize = 13,
                 FontWeight = FontWeights.Bold,
                 Foreground = AuthStatus.Neutral
             };
             footer.Children.Add(status);
-
-            countdownText = new TextBlock {
-                VerticalAlignment = VerticalAlignment.Center,
-                Margin = new Thickness(0, 0, 14, 0),
-                FontSize = 13,
-                FontFamily = new FontFamily("Consolas, Microsoft YaHei UI"),
-                FontWeight = FontWeights.SemiBold,
-                Foreground = ColorBrush(0x586a7e)
-            };
-            Grid.SetColumn(countdownText, 1);
-            footer.Children.Add(countdownText);
-
-            StackPanel replyActions = new StackPanel { Orientation = Orientation.Horizontal };
-            cancelButton = ActionButton(String.Empty);
-            cancelButton.IsCancel = true;
-            cancelButton.Click += delegate { Close(); };
-            replyActions.Children.Add(cancelButton);
-            saveButton = ActionButton(String.Empty, true);
-            saveButton.Margin = new Thickness(8, 0, 0, 0);
-            saveButton.IsEnabled = false;
-            saveButton.Click += SaveReply;
-            replyActions.Children.Add(saveButton);
-            Grid.SetColumn(replyActions, 2);
-            footer.Children.Add(replyActions);
             Grid.SetRow(footer, 4);
             root.Children.Add(footer);
 
@@ -439,8 +548,12 @@ namespace Bridge.IstaManualAuth
             Title = Strings.Get("WindowTitle");
             headerTitle.Text = Strings.Get("WindowTitle");
             langToggleButton.ToolTip = Strings.LanguageName(Strings.CurrentLanguage);
+            step1Title.Text = Strings.Get("Step1Title");
+            step2Title.Text = Strings.Get("Step2Title");
+            step3Title.Text = Strings.Get("Step3Title");
             copyButton.Content = Strings.Get("CopyRequest");
             exportButton.Content = Strings.Get("ExportRequest");
+            toggleRawButton.Content = Strings.Get("ToggleRawBtn");
             pasteButton.Content = Strings.Get("PasteReply");
             importButton.Content = Strings.Get("ImportFile");
             clearButton.Content = Strings.Get("ClearReply");
@@ -451,6 +564,7 @@ namespace Bridge.IstaManualAuth
                 ? Strings.Get("WatchNotSet") : settings.WatchDirectory;
             cancelButton.Content = Strings.Get("Cancel");
             saveButton.Content = Strings.Get("Submit");
+            step3VinText.Text = Strings.Get("Step3VinPrefix") + (String.IsNullOrWhiteSpace(request.Vin) ? "--" : request.Vin);
 
             RequestSummary summary = RequestSummaryHelper.Summarize(request);
             kindBadge.Text = summary.KindLabel;
@@ -464,7 +578,53 @@ namespace Bridge.IstaManualAuth
             else status.Text = Strings.Get(lastStatusKey);
             status.Foreground = statusError ? AuthStatus.Error : AuthStatus.Neutral;
 
+            RefreshStep2And3Visuals();
             UpdateCountdown();
+        }
+
+        private void ToggleRawEditor(object sender, RoutedEventArgs e)
+        {
+            rawMode = !rawMode;
+            dropVisualPanel.Visibility = rawMode ? Visibility.Collapsed : Visibility.Visible;
+            replyBox.Visibility = rawMode ? Visibility.Visible : Visibility.Collapsed;
+            if (rawMode) {
+                replyBox.Focus();
+            }
+        }
+
+        private void ClearAllInputs(object sender, RoutedEventArgs e)
+        {
+            stagedReplyPayload = null;
+            stagedBundleSummary = null;
+            replyBox.Clear();
+            SetStatusKey("StatusWaiting", false);
+        }
+
+        private void RefreshStep2And3Visuals()
+        {
+            bool hasPayload = !String.IsNullOrWhiteSpace(stagedReplyPayload ?? replyBox.Text);
+            if (hasPayload) {
+                if (!String.IsNullOrEmpty(stagedBundleSummary)) {
+                    dropSummaryText.Text = Strings.Get("StatusMultiFilesSelected") + stagedBundleSummary;
+                } else {
+                    dropSummaryText.Text = Strings.Get(lastStatusKey == "StatusPasted" ? "StatusPasted" : "StatusImported");
+                }
+                dropSummaryText.Foreground = ColorBrush(0x137333);
+            } else {
+                dropSummaryText.Text = Strings.Get("DropWaiting");
+                dropSummaryText.Foreground = ColorBrush(0x586a7e);
+            }
+
+            if (statusError) {
+                step3CheckText.Text = Strings.Get("Step3Invalid");
+                step3CheckText.Foreground = AuthStatus.Error;
+            } else if (hasPayload) {
+                step3CheckText.Text = Strings.Get("Step3Ready");
+                step3CheckText.Foreground = ColorBrush(0x137333);
+            } else {
+                step3CheckText.Text = Strings.Get("Step3Pending");
+                step3CheckText.Foreground = ColorBrush(0x586a7e);
+            }
         }
 
         private void OnLoaded(object sender, RoutedEventArgs e)
@@ -528,7 +688,7 @@ namespace Bridge.IstaManualAuth
             int mins = totalSeconds / 60;
             int secs = totalSeconds % 60;
             countdownText.Text = mins.ToString("00", CultureInfo.InvariantCulture) + ":" + secs.ToString("00", CultureInfo.InvariantCulture);
-            countdownText.Foreground = totalSeconds <= 60 ? AuthStatus.Warning : AuthStatus.Neutral;
+            countdownText.Foreground = totalSeconds <= 60 ? AuthStatus.Warning : ColorBrush(0x586a7e);
         }
 
         private void WatchSettingChanged(object sender, RoutedEventArgs e)
@@ -626,8 +786,10 @@ namespace Bridge.IstaManualAuth
                         LoadCandidatesIntoReplyBox(new[] { candidate });
                         bool stagedKds = IsStagedKdsJsonCandidate(candidate);
                         SetStatusKey(stagedKds ? "StatusWatchStaged" : "StatusWatchMatched", false);
-                        if (!stagedKds)
+                        if (!stagedKds) {
+                            WorkbenchRuntimeStatus.RecordAutoFeed(request.Vin, request.Kind);
                             SaveReply(this, new RoutedEventArgs());
+                        }
                         return;
                     }
                     catch (Exception) { }
@@ -651,6 +813,7 @@ namespace Bridge.IstaManualAuth
                 return;
             }
             stagedReplyPayload = null;
+            stagedBundleSummary = null;
             replyBox.Text = text;
             SetStatusKey("StatusPasted", false);
         }
@@ -677,6 +840,7 @@ namespace Bridge.IstaManualAuth
             if (e.Data.GetDataPresent(DataFormats.FileDrop) || e.Data.GetDataPresent(DataFormats.UnicodeText)) {
                 e.Effects = DragDropEffects.Copy;
                 replyFrame.Background = ColorBrush(0xe6ebf0);
+                replyFrame.BorderBrush = ColorBrush(0x1c69d4);
             } else {
                 e.Effects = DragDropEffects.None;
             }
@@ -685,12 +849,14 @@ namespace Bridge.IstaManualAuth
 
         private void ReplyDragLeave(object sender, DragEventArgs e)
         {
-            replyFrame.Background = Brushes.White;
+            replyFrame.Background = ColorBrush(0xf3f5f7);
+            replyFrame.BorderBrush = ColorBrush(0xcad5e2);
         }
 
         private void ReplyDrop(object sender, DragEventArgs e)
         {
-            replyFrame.Background = Brushes.White;
+            replyFrame.Background = ColorBrush(0xf3f5f7);
+            replyFrame.BorderBrush = ColorBrush(0xcad5e2);
             e.Handled = true;
             try {
                 if (e.Data.GetDataPresent(DataFormats.FileDrop)) {
@@ -704,6 +870,7 @@ namespace Bridge.IstaManualAuth
                     string text = e.Data.GetData(DataFormats.UnicodeText) as string;
                     if (!String.IsNullOrWhiteSpace(text)) {
                         stagedReplyPayload = null;
+                        stagedBundleSummary = null;
                         replyBox.Text = text;
                         SetStatusKey("StatusPasted", false);
                     }
@@ -736,12 +903,13 @@ namespace Bridge.IstaManualAuth
             }
             if (chosen != null && chosen.StartsWith("{\"__bridgeBundle\":", StringComparison.Ordinal)) {
                 stagedReplyPayload = chosen;
+                stagedBundleSummary = FormatBundlePreview(chosen);
                 updatingPreviewText = true;
-                try { replyBox.Text = Strings.Get("StatusMultiFilesSelected") + FormatBundlePreview(chosen); }
+                try { replyBox.Text = Strings.Get("StatusMultiFilesSelected") + stagedBundleSummary; }
                 finally { updatingPreviewText = false; }
-            }
-            else {
+            } else {
                 stagedReplyPayload = null;
+                stagedBundleSummary = null;
                 replyBox.Text = chosen;
             }
             SetStatusKey("StatusImported", false);
@@ -814,7 +982,7 @@ namespace Bridge.IstaManualAuth
         private static Button FlatToolButton(bool onWhite = false)
         {
             return FlatButton(String.Empty, onWhite ? "#F3F5F7" : "#FFFFFF", "#182B43",
-                "#E6EBF0", "#D5DEE8", 0, onWhite ? 28 : 34, new Thickness(12, 0, 12, 0), 12.5);
+                "#E6EBF0", "#D5DEE8", 0, onWhite ? 28 : 34, new Thickness(10, 0, 10, 0), 12.5);
         }
 
         internal static Button ActionButton(string text, bool primary = false)
@@ -824,7 +992,7 @@ namespace Bridge.IstaManualAuth
                 primary ? "#FFFFFF" : "#182B43",
                 primary ? "#1555AC" : "#E6EBF0",
                 primary ? "#10458B" : "#D5DEE8",
-                primary ? 108 : 96, 36, new Thickness(16, 0, 16, 0), 13.5);
+                primary ? 108 : 96, 34, new Thickness(12, 0, 12, 0), 13.5);
         }
 
         private static TextBlock QrMessage(string text)
@@ -835,7 +1003,7 @@ namespace Bridge.IstaManualAuth
                 VerticalAlignment = VerticalAlignment.Center,
                 TextAlignment = TextAlignment.Center,
                 TextWrapping = TextWrapping.Wrap,
-                Margin = new Thickness(14),
+                Margin = new Thickness(10),
                 Foreground = ColorBrush(0x586a7e)
             };
         }
@@ -869,8 +1037,19 @@ namespace Bridge.IstaManualAuth
 
         private void ReplyChanged(object sender, TextChangedEventArgs e)
         {
-            if (!updatingPreviewText) stagedReplyPayload = null;
+            if (!updatingPreviewText) {
+                stagedReplyPayload = null;
+                stagedBundleSummary = null;
+                if (statusError) {
+                    statusError = false;
+                    customStatusText = null;
+                    lastStatusKey = "StatusWaiting";
+                    status.Text = Strings.Get(lastStatusKey);
+                    status.Foreground = AuthStatus.Neutral;
+                }
+            }
             saveButton.IsEnabled = !saving && !String.IsNullOrWhiteSpace(stagedReplyPayload ?? replyBox.Text);
+            RefreshStep2And3Visuals();
         }
 
         private void SaveReply(object sender, RoutedEventArgs e)
@@ -937,6 +1116,7 @@ namespace Bridge.IstaManualAuth
             statusError = error;
             status.Text = Strings.Get(key);
             status.Foreground = error ? AuthStatus.Error : AuthStatus.Neutral;
+            RefreshStep2And3Visuals();
         }
 
         private void SetCustomStatus(string text, bool error)
@@ -945,6 +1125,7 @@ namespace Bridge.IstaManualAuth
             statusError = error;
             status.Text = text;
             status.Foreground = error ? AuthStatus.Error : AuthStatus.Neutral;
+            RefreshStep2And3Visuals();
         }
     }
 

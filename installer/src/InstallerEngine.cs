@@ -8,6 +8,7 @@ using System.Text;
 using System.Threading;
 using System.Web.Script.Serialization;
 using Microsoft.Win32;
+using Bridge.IstaManualAuth;
 
 namespace Bridge.SfaPatch
 {
@@ -123,12 +124,7 @@ namespace Bridge.SfaPatch
 
         private static string SettingsPath
         {
-            get
-            {
-                return Path.Combine(
-                    Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-                    "BridgeMobility", "IstaManualAuth", "settings.json");
-            }
+            get { return WorkbenchStorage.SettingsPath; }
         }
 
         private static int ClampTimeout(int raw)
@@ -331,11 +327,11 @@ namespace Bridge.SfaPatch
 
         private static void WriteRawDictionary(Dictionary<string, object> dict)
         {
+            WorkbenchStorage.TryEnsureSharedProtectedRoot();
             string path = SettingsPath;
             InstallerEngine.RejectLinks(path);
-            Directory.CreateDirectory(Path.GetDirectoryName(path));
-            InstallerEngine.RejectLinks(path);
-            File.WriteAllText(path, new JavaScriptSerializer().Serialize(dict), new UTF8Encoding(false));
+            byte[] bytes = new UTF8Encoding(false).GetBytes(new JavaScriptSerializer().Serialize(dict));
+            WorkbenchStorage.WriteProtectedFileAtomic(WorkbenchStorage.WorkbenchRoot, path, bytes);
         }
     }
 

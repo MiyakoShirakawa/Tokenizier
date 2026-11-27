@@ -26,7 +26,6 @@ internal static class NativeRequestTest
 
     private static AuthRequest CompareNativeSerialization(Sec4DiagRequestData native, string label)
     {
-        // Mirror PostRequest's serialization and encoding without invoking its HTTP path.
         string expectedText = JsonConvert.SerializeObject(native, Formatting.Indented);
         byte[] expectedBytes = Encoding.UTF8.GetBytes(expectedText);
         AuthRequest request = AuthRequest.FromSec4Diag(native);

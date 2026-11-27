@@ -455,7 +455,7 @@ internal static class OfflineNativeExecutionTests
         Directory.CreateDirectory(semDir);
         Directory.CreateDirectory(kdsDir);
 
-        string settingsPath = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), @"BridgeMobility\IstaManualAuth\settings.json");
+        string settingsPath = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), @"BridgeMobility\IstaWorkbench\settings.json");
         bool hadSettings = File.Exists(settingsPath);
         byte[] oldSettings = hadSettings ? File.ReadAllBytes(settingsPath) : null;
 
@@ -730,6 +730,8 @@ internal static class OfflineNativeExecutionTests
             try {
                 if (hadSettings) File.WriteAllBytes(settingsPath, oldSettings);
                 else if (File.Exists(settingsPath)) File.Delete(settingsPath);
+                string statusPath = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), @"BridgeMobility\IstaWorkbench\Status\ista-" + System.Diagnostics.Process.GetCurrentProcess().Id + ".json");
+                if (File.Exists(statusPath)) File.Delete(statusPath);
             }
             catch (Exception) { }
             try { if (Directory.Exists(root)) Directory.Delete(root, true); } catch (Exception) { }

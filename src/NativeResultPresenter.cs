@@ -337,7 +337,6 @@ namespace Bridge.IstaManualAuth
                 return true;
             }
             catch (Exception) {
-                // A presentation failure must leave the original ISTA result and popup path available.
                 return false;
             }
         }

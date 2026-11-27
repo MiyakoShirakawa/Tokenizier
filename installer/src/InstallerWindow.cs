@@ -65,10 +65,33 @@ namespace Bridge.SfaPatch
         {
             string zh, en, ja;
             switch (key) {
-                case "Title": zh = "SFA安全认证补丁"; en = "SFA Security Auth Patch"; ja = "SFA セキュリティ認証パッチ"; break;
+                case "Title": zh = "ISTA 离线工作台"; en = "ISTA Offline Workbench"; ja = "ISTA オフラインワークベンチ"; break;
+                case "TabWorkbench": zh = "工作台"; en = "Workbench"; ja = "ワークベンチ"; break;
+                case "TabVerify": zh = "验包"; en = "Verify"; ja = "検証"; break;
+                case "TabDeploy": zh = "部署"; en = "Deploy"; ja = "導入"; break;
                 case "TabPatch": zh = "补丁"; en = "Patch"; ja = "パッチ"; break;
                 case "TabOptimize": zh = "优化"; en = "Optimize"; ja = "最適化"; break;
-                case "TabTools": zh = "工具"; en = "Tools"; ja = "ツール"; break;
+
+                case "LaunchIstaBtn": zh = "启动 ISTA"; en = "Launch ISTA"; ja = "ISTA を起動"; break;
+                case "BagTitle": zh = "车辆资料袋"; en = "Vehicle Bags"; ja = "車両バッグ"; break;
+                case "BagAddBtn": zh = "添加文件"; en = "Add Files"; ja = "ファイル追加"; break;
+                case "BagClearBtn": zh = "清空"; en = "Clear"; ja = "クリア"; break;
+                case "BagOpenDirBtn": zh = "打开目录"; en = "Open Folder"; ja = "フォルダ"; break;
+                case "BagEmpty": zh = "无已存资料"; en = "No bags"; ja = "登録なし"; break;
+                case "BagFileCount": zh = "{0} 个文件"; en = "{0} files"; ja = "{0} 件"; break;
+                case "BagImported": zh = "✓ {0} · {1} 个文件"; en = "✓ {0} · {1} files"; ja = "✓ {0} · {1} 件"; break;
+                case "BagCleared": zh = "已清空"; en = "Cleared"; ja = "クリア済"; break;
+                case "BagCountBadge": zh = "{0} 辆"; en = "{0} cars"; ja = "{0} 台"; break;
+                case "ErrBagVinInvalid": zh = "请输入 17 位有效车架号。"; en = "Enter a valid 17-char VIN."; ja = "有効な17桁VINを入力してください。"; break;
+                case "ErrBagNeedVin": zh = "未识别到 17 位 VIN，请先输入车架号。"; en = "VIN not found; enter 17-char VIN."; ja = "17桁VINを入力してください。"; break;
+                case "ErrIstaExeMissing": zh = "未找到 ISTAGUI.exe，请检查 ISTA 目录。"; en = "ISTAGUI.exe not found; check ISTA path."; ja = "ISTAGUI.exe が見つかりません。"; break;
+                case "ErrIstaLaunchFailed": zh = "无法启动 ISTA，请检查权限或路径。"; en = "Could not launch ISTA."; ja = "ISTA を起動できませんでした。"; break;
+                case "WbWatchOn": zh = "监听：{0}"; en = "Watch: {0}"; ja = "監視：{0}"; break;
+                case "WbWatchOff": zh = "监听：未启用"; en = "Watch: Off"; ja = "監視：無効"; break;
+                case "VerifySaveBagBtn": zh = "存资料袋"; en = "Save Bag"; ja = "バッグ保存"; break;
+                case "CapsuleExpandBtn": zh = "展开"; en = "Expand"; ja = "開く"; break;
+                case "CapsuleRunning": zh = "ISTA 运行中 · 已喂入 {0}"; en = "ISTA Running · Fed {0}"; ja = "ISTA 実行中 · 投入 {0}"; break;
+                case "CapsuleRunningVin": zh = "{0} · 已喂入 {1}"; en = "{0} · Fed {1}"; ja = "{0} · 投入 {1}"; break;
 
                 case "DirLabel": zh = "ISTA"; en = "ISTA"; ja = "ISTA"; break;
                 case "NoDirSelected": zh = "未选择"; en = "Not set"; ja = "未選択"; break;
@@ -104,32 +127,32 @@ namespace Bridge.SfaPatch
                 case "OptStateOn": zh = "✓ 已启用"; en = "✓ Active"; ja = "✓ 有効"; break;
                 case "OptStateOff": zh = "— 未启用"; en = "— Inactive"; ja = "— 未適用"; break;
                 case "OptStatePartial": zh = "! 部分启用"; en = "! Partial"; ja = "! 一部適用"; break;
-                case "OptApply": zh = "应用优化"; en = "Apply Selected"; ja = "選択を適用"; break;
-                case "OptRestore": zh = "还原默认"; en = "Restore Original"; ja = "元に戻す"; break;
+                case "OptApply": zh = "应用"; en = "Apply"; ja = "適用"; break;
+                case "OptRestore": zh = "还原"; en = "Restore"; ja = "復元"; break;
                 case "OptKeyCount": zh = "{0} 项"; en = "{0} keys"; ja = "{0} 項目"; break;
                 case "OptReadyStatus": zh = ""; en = ""; ja = ""; break;
                 case "OptApplied": zh = "已应用 {0} 项注册表优化。"; en = "Applied {0} registry optimizations."; ja = "{0} 件の最適化を適用しました。"; break;
                 case "OptRestored": zh = "已还原 {0} 项原始注册表设置。"; en = "Restored {0} original registry values."; ja = "{0} 件の元のレジストリ設定を復元しました。"; break;
 
-                case "ToolWatchEnable": zh = "启用本地监听目录自动交付"; en = "Enable Watch Folder Auto-Delivery"; ja = "監視フォルダ自動連携を有効化"; break;
-                case "ToolAutoExport": zh = "弹窗时自动导出请求文件"; en = "Auto-Export Requests on Prompt"; ja = "要求時にリクエストを自動出力"; break;
+                case "ToolWatchEnable": zh = "启用监听目录"; en = "Enable Watch Folder"; ja = "監視フォルダを有効化"; break;
+                case "ToolAutoExport": zh = "自动导出请求"; en = "Auto-Export Requests"; ja = "要求を自動出力"; break;
                 case "ToolTimeout": zh = "等待超时（秒）"; en = "Wait Timeout (sec)"; ja = "待機タイムアウト（秒）"; break;
-                case "ToolSaveSettings": zh = "保存设置"; en = "Save Settings"; ja = "設定を保存"; break;
+                case "ToolSaveSettings": zh = "保存"; en = "Save"; ja = "保存"; break;
                 case "ToolOpenDir": zh = "打开"; en = "Open"; ja = "開く"; break;
                 case "ToolWatchBrowseTitle": zh = "选择本地监听文件夹"; en = "Select Watch Folder"; ja = "監視フォルダを選択"; break;
                 case "ToolSettingsSaved": zh = "✓ 已保存"; en = "✓ Saved"; ja = "✓ 保存済"; break;
                 case "ToolSettingsSaveFail": zh = "✗ 保存失败"; en = "✗ Save failed"; ja = "✗ 保存失敗"; break;
-                case "ErrWatchDirRequired": zh = "启用自动交付时请先选择监听目录。"; en = "Select a watch folder before enabling."; ja = "有効化するには監視フォルダを指定してください。"; break;
+                case "ErrWatchDirRequired": zh = "请先选择监听目录。"; en = "Select a watch folder first."; ja = "監視フォルダを指定してください。"; break;
                 case "ErrWatchDirInvalid": zh = "监听目录不能是网络路径、磁盘根目录或系统目录。"; en = "Watch folder cannot be network, drive root, or system directory."; ja = "ネットワーク・ドライブ直下・システムフォルダは指定できません。"; break;
                 case "ErrWatchDirMissing": zh = "指定的监听目录不存在，请先创建或重新选择。"; en = "The specified watch folder does not exist."; ja = "指定された監視フォルダが存在しません。"; break;
                 case "ErrWatchDirReparse": zh = "监听目录不能是符号链接或联接，请选择实际目录。"; en = "Watch folder cannot be a symbolic link or junction."; ja = "監視フォルダにリンクやジャンクションは指定できません。"; break;
 
-                case "ToolVerifyTitle": zh = "离线包事前校验"; en = "Offline Reply Pre-Validator"; ja = "応答パッケージ事前検証"; break;
+                case "ToolVerifyTitle": zh = "离线包校验"; en = "Package Verify"; ja = "パッケージ検証"; break;
                 case "ToolOpenFile": zh = "选择文件"; en = "Open File"; ja = "ファイル選択"; break;
-                case "ToolInspectPaste": zh = "校验文本"; en = "Validate Text"; ja = "テキスト検証"; break;
+                case "ToolInspectPaste": zh = "校验文本"; en = "Verify Text"; ja = "テキスト検証"; break;
                 case "VerifyPass": zh = "✓ 校验通过"; en = "✓ VALID"; ja = "✓ 検証合格"; break;
                 case "VerifyFail": zh = "✗ 校验未通过"; en = "✗ INVALID"; ja = "✗ 検証エラー"; break;
-                case "VerifyEmpty": zh = "尚未选择验证内容"; en = "No package selected"; ja = "検証対象が未選択です"; break;
+                case "VerifyEmpty": zh = "未选择文件"; en = "No package selected"; ja = "未選択"; break;
                 case "VerifyFileFilter": zh = "离线包文件 (*.json;*.zip;*.xml;*.fsc;*.der;*.cer;*.crt)|*.json;*.zip;*.xml;*.fsc;*.der;*.cer;*.crt|所有文件 (*.*)|*.*"; en = "Offline Packages (*.json;*.zip;*.xml;*.fsc;*.der;*.cer;*.crt)|*.json;*.zip;*.xml;*.fsc;*.der;*.cer;*.crt|All Files (*.*)|*.*"; ja = "応答パッケージ (*.json;*.zip;*.xml;*.fsc;*.der;*.cer;*.crt)|*.json;*.zip;*.xml;*.fsc;*.der;*.cer;*.crt|すべてのファイル (*.*)|*.*"; break;
 
                 case "StatusReady": zh = "就绪"; en = "Ready"; ja = "適用可能"; break;
@@ -297,6 +320,7 @@ namespace Bridge.SfaPatch
 
         private InstallerEngine engine;
         private readonly IstaOptimizer optimizer;
+        private readonly IIstaLauncher launcher;
         private readonly ToolTip toolTip = new ToolTip();
 
         private readonly Label headerTitle;
@@ -305,6 +329,42 @@ namespace Bridge.SfaPatch
         private readonly Panel[] tabIndicators = new Panel[3];
         private readonly Panel[] tabPanels = new Panel[3];
         private int activeTabIndex;
+
+        private readonly Label wbIstaStatusLabel, wbIstaPathLabel, wbWatchSummaryLabel;
+        private readonly Button launchIstaBtn;
+        private readonly LinkLabel wbNoticeLink;
+        private readonly Label bagTitleLabel, bagCountLabel, bagEmptyLabel, bagStatusLabel;
+        private readonly TextBox bagVinBox;
+        private readonly Button bagAddBtn, bagClearBtn, bagOpenDirBtn;
+        private readonly ListBox bagListBox;
+        private readonly List<VehicleBagSummary> currentBags = new List<VehicleBagSummary>();
+        private string lastBagStatusKind = String.Empty;
+        private string lastBagVin = String.Empty;
+        private int lastBagItemCount;
+        private InspectedNotice lastBagErrorNotice;
+        private string lastBagErrorKey = String.Empty;
+
+        private CapsuleWindow activeCapsule;
+        private bool closingFromCapsule;
+
+        private readonly CheckBox chkWatchEnabled, chkAutoExport;
+        private readonly TextBox watchDirBox;
+        private readonly Button watchBrowseBtn, watchOpenBtn, settingsSaveBtn;
+        private readonly Label timeoutLabel, settingsStatusLabel;
+        private readonly NumericUpDown timeoutInput;
+        private string lastSettingsStatusKey;
+        private bool lastSettingsError;
+
+        private readonly Label verifyTitleLabel, verifyBadgeLabel, verifyVinLabel;
+        private readonly TextBox verifyVinBox, verifyInputBox, verifyResultBox;
+        private readonly Button verifyOpenBtn, verifyInspectBtn, verifySaveBagBtn;
+        private InspectedPackageReport lastInspectReport;
+        private string[] lastInspectedFilePaths;
+
+        private readonly Button[] deploySubButtons = new Button[2];
+        private readonly Panel[] deploySubIndicators = new Panel[2];
+        private readonly Panel[] deploySubPanels = new Panel[2];
+        private int activeDeploySubTabIndex;
 
         private readonly Label dirTitleLabel, versionLabel, status;
         private readonly TextBox pathBox;
@@ -325,22 +385,11 @@ namespace Bridge.SfaPatch
         private int lastOptCount;
         private bool lastOptError;
 
-        private readonly CheckBox chkWatchEnabled, chkAutoExport;
-        private readonly TextBox watchDirBox;
-        private readonly Button watchBrowseBtn, watchOpenBtn, settingsSaveBtn;
-        private readonly Label timeoutLabel, settingsStatusLabel;
-        private readonly NumericUpDown timeoutInput;
-        private string lastSettingsStatusKey;
-        private bool lastSettingsError;
-
-        private readonly Label verifyTitleLabel, verifyBadgeLabel, verifyVinLabel;
-        private readonly TextBox verifyVinBox, verifyInputBox, verifyResultBox;
-        private readonly Button verifyOpenBtn, verifyInspectBtn;
-        private InspectedPackageReport lastInspectReport;
-
         internal bool Busy { get; private set; }
         internal OperationResult LastResult { get; private set; }
         internal int ActiveTabIndex { get { return activeTabIndex; } }
+        internal int ActiveDeploySubTabIndex { get { return activeDeploySubTabIndex; } }
+        internal CapsuleWindow ActiveCapsule { get { return activeCapsule; } }
 
         private Font MakeFont(string familyName, float size, FontStyle style)
         {
@@ -364,13 +413,19 @@ namespace Bridge.SfaPatch
         }
 
         internal InstallerWindow(string root)
-            : this(root, null)
+            : this(root, null, null)
         {
         }
 
         internal InstallerWindow(string root, IstaOptimizer optimizer)
+            : this(root, optimizer, null)
+        {
+        }
+
+        internal InstallerWindow(string root, IstaOptimizer optimizer, IIstaLauncher launcher)
         {
             this.optimizer = optimizer ?? new IstaOptimizer();
+            this.launcher = launcher ?? new RealIstaLauncher();
 
             string detected = IstaPathDetector.DetectBest(root);
             selectedRoot = detected;
@@ -470,16 +525,315 @@ namespace Bridge.SfaPatch
             Panel tabHost = new Panel { Dock = DockStyle.Fill, BackColor = CanvasGray, Margin = Padding.Empty, Padding = Padding.Empty };
             rootLayout.Controls.Add(tabHost, 0, 2);
 
+            Panel wbRoot = new Panel { Dock = DockStyle.Fill, BackColor = CanvasGray, Margin = Padding.Empty, AllowDrop = true };
+            TableLayoutPanel wbOuter = new TableLayoutPanel { Dock = DockStyle.Fill, Padding = new Padding(20, 14, 20, 12), Margin = Padding.Empty, ColumnCount = 1, RowCount = 4 };
+            wbOuter.RowStyles.Add(new RowStyle(SizeType.Absolute, 68));
+            wbOuter.RowStyles.Add(new RowStyle(SizeType.Absolute, 10));
+            wbOuter.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+            wbOuter.RowStyles.Add(new RowStyle(SizeType.Absolute, 30));
+
+            Panel wbLaunchCard = new Panel { Dock = DockStyle.Fill, BackColor = Color.White, Padding = new Padding(16, 12, 14, 12), Margin = Padding.Empty };
+            TableLayoutPanel wbLaunchGrid = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 1, Margin = Padding.Empty };
+            wbLaunchGrid.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+            wbLaunchGrid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+            wbLaunchGrid.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 122));
+
+            TableLayoutPanel wbInfoCol = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 2, Margin = new Padding(0, 0, 12, 0) };
+            wbInfoCol.RowStyles.Add(new RowStyle(SizeType.Percent, 52));
+            wbInfoCol.RowStyles.Add(new RowStyle(SizeType.Percent, 48));
+            wbIstaStatusLabel = new Label { Dock = DockStyle.Fill, Font = MakeFont(Font, FontStyle.Bold), TextAlign = ContentAlignment.MiddleLeft, AutoEllipsis = true };
+            wbIstaPathLabel = new Label { Dock = DockStyle.Fill, ForeColor = TextMuted, Font = MakeFont("Consolas", 8.5f, FontStyle.Regular), TextAlign = ContentAlignment.MiddleLeft, AutoEllipsis = true };
+            wbInfoCol.Controls.Add(wbIstaStatusLabel, 0, 0);
+            wbInfoCol.Controls.Add(wbIstaPathLabel, 0, 1);
+            wbLaunchGrid.Controls.Add(wbInfoCol, 0, 0);
+
+            launchIstaBtn = FlatButton("", true);
+            launchIstaBtn.Margin = new Padding(0, 3, 0, 3);
+            launchIstaBtn.Click += delegate { LaunchIstaAndFold(1000); };
+            wbLaunchGrid.Controls.Add(launchIstaBtn, 1, 0);
+            wbLaunchCard.Controls.Add(wbLaunchGrid);
+            wbOuter.Controls.Add(wbLaunchCard, 0, 0);
+            wbOuter.Controls.Add(new Panel { Dock = DockStyle.Fill, BackColor = CanvasGray }, 0, 1);
+
+            Panel bagCard = new Panel { Dock = DockStyle.Fill, BackColor = Color.White, Padding = new Padding(16, 12, 14, 12), Margin = Padding.Empty, AllowDrop = true };
+            TableLayoutPanel bagGrid = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 3, Margin = Padding.Empty };
+            bagGrid.RowStyles.Add(new RowStyle(SizeType.Absolute, 32));
+            bagGrid.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+            bagGrid.RowStyles.Add(new RowStyle(SizeType.Absolute, 32));
+
+            TableLayoutPanel bagHeader = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 5, RowCount = 1, Margin = Padding.Empty };
+            bagHeader.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+            bagHeader.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 104));
+            bagHeader.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+            bagHeader.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 44));
+            bagHeader.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 158));
+            bagHeader.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 110));
+
+            bagTitleLabel = new Label { Dock = DockStyle.Fill, Font = MakeFont(Font, FontStyle.Bold), TextAlign = ContentAlignment.MiddleLeft };
+            bagCountLabel = new Label { Dock = DockStyle.Fill, ForeColor = TextMuted, TextAlign = ContentAlignment.MiddleLeft };
+            Label bagVinLbl = new Label { Dock = DockStyle.Fill, Text = "VIN", ForeColor = TextMuted, TextAlign = ContentAlignment.MiddleRight, Margin = new Padding(0, 0, 4, 0) };
+            Panel bagVinWrap = new Panel { Dock = DockStyle.Fill, BackColor = CanvasGray, Margin = new Padding(0, 2, 8, 2), Padding = new Padding(6, 5, 6, 3) };
+            bagVinBox = new TextBox { Dock = DockStyle.Fill, BorderStyle = BorderStyle.None, BackColor = CanvasGray, ForeColor = TextPrimary, MaxLength = 17, CharacterCasing = CharacterCasing.Upper, Font = MakeFont("Consolas", 9f, FontStyle.Regular) };
+            bagVinWrap.Controls.Add(bagVinBox);
+            bagAddBtn = FlatButton("", true);
+            bagAddBtn.Margin = new Padding(0, 1, 0, 1);
+            bagAddBtn.Click += delegate { AddBagFilesDialog(); };
+
+            bagHeader.Controls.Add(bagTitleLabel, 0, 0);
+            bagHeader.Controls.Add(bagCountLabel, 1, 0);
+            bagHeader.Controls.Add(bagVinLbl, 2, 0);
+            bagHeader.Controls.Add(bagVinWrap, 3, 0);
+            bagHeader.Controls.Add(bagAddBtn, 4, 0);
+            bagGrid.Controls.Add(bagHeader, 0, 0);
+
+            Panel bagListWrap = new Panel { Dock = DockStyle.Fill, BackColor = CanvasGray, Margin = new Padding(0, 8, 0, 8), Padding = new Padding(6), AllowDrop = true };
+            bagListBox = new ListBox {
+                Dock = DockStyle.Fill,
+                BorderStyle = BorderStyle.None,
+                BackColor = CanvasGray,
+                ForeColor = TextPrimary,
+                Font = MakeFont("Consolas", 9.5f, FontStyle.Regular),
+                IntegralHeight = false,
+                AllowDrop = true
+            };
+            bagListBox.SelectedIndexChanged += delegate {
+                int idx = bagListBox.SelectedIndex;
+                if (idx >= 0 && idx < currentBags.Count) {
+                    bagVinBox.Text = currentBags[idx].Vin;
+                }
+            };
+            bagEmptyLabel = new Label {
+                Dock = DockStyle.Fill,
+                ForeColor = TextMuted,
+                Font = MakeFont(Font, FontStyle.Bold),
+                TextAlign = ContentAlignment.MiddleCenter,
+                AllowDrop = true
+            };
+            bagListWrap.Controls.Add(bagEmptyLabel);
+            bagListWrap.Controls.Add(bagListBox);
+            bagGrid.Controls.Add(bagListWrap, 0, 1);
+
+            TableLayoutPanel bagFooter = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 3, RowCount = 1, Margin = Padding.Empty };
+            bagFooter.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+            bagFooter.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+            bagFooter.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 84));
+            bagFooter.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 106));
+            bagStatusLabel = new Label { Dock = DockStyle.Fill, Font = MakeFont(Font, FontStyle.Bold), TextAlign = ContentAlignment.MiddleLeft, AutoEllipsis = true };
+            bagClearBtn = FlatButton("", false);
+            bagClearBtn.Margin = new Padding(6, 1, 6, 1);
+            bagClearBtn.Click += delegate { ClearSelectedOrAllBags(); };
+            bagOpenDirBtn = FlatButton("", false);
+            bagOpenDirBtn.Margin = new Padding(0, 1, 0, 1);
+            bagOpenDirBtn.Click += delegate { OpenBagsFolder(); };
+            bagFooter.Controls.Add(bagStatusLabel, 0, 0);
+            bagFooter.Controls.Add(bagClearBtn, 1, 0);
+            bagFooter.Controls.Add(bagOpenDirBtn, 2, 0);
+            bagGrid.Controls.Add(bagFooter, 0, 2);
+
+            bagCard.Controls.Add(bagGrid);
+            wbOuter.Controls.Add(bagCard, 0, 2);
+
+            TableLayoutPanel wbBottom = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 1, Margin = new Padding(0, 6, 0, 0) };
+            wbBottom.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+            wbBottom.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+            wbBottom.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 96));
+            wbWatchSummaryLabel = new Label { Dock = DockStyle.Fill, ForeColor = TextMuted, TextAlign = ContentAlignment.MiddleLeft, AutoEllipsis = true };
+            wbNoticeLink = new LinkLabel { Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleRight, LinkColor = TextMuted, ActiveLinkColor = PrimaryBlue, LinkBehavior = LinkBehavior.HoverUnderline };
+            wbNoticeLink.LinkClicked += delegate { ShowNotices(); };
+            wbBottom.Controls.Add(wbWatchSummaryLabel, 0, 0);
+            wbBottom.Controls.Add(wbNoticeLink, 1, 0);
+            wbOuter.Controls.Add(wbBottom, 0, 3);
+
+            wbRoot.Controls.Add(wbOuter);
+            tabPanels[0] = wbRoot;
+            tabHost.Controls.Add(wbRoot);
+
+            WireBagDragDrop(wbRoot);
+            WireBagDragDrop(bagCard);
+            WireBagDragDrop(bagListWrap);
+            WireBagDragDrop(bagListBox);
+            WireBagDragDrop(bagEmptyLabel);
+
+            Panel verifyTabRoot = new Panel { Dock = DockStyle.Fill, BackColor = CanvasGray, Visible = false, Margin = Padding.Empty, AllowDrop = true };
+            TableLayoutPanel toolsOuter = new TableLayoutPanel { Dock = DockStyle.Fill, Padding = new Padding(20, 12, 20, 14), Margin = Padding.Empty, ColumnCount = 1, RowCount = 3 };
+            toolsOuter.RowStyles.Add(new RowStyle(SizeType.Absolute, 168));
+            toolsOuter.RowStyles.Add(new RowStyle(SizeType.Absolute, 10));
+            toolsOuter.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+
+            Panel settingsCard = new Panel { Dock = DockStyle.Fill, BackColor = Color.White, Padding = new Padding(14, 10, 14, 8), Margin = Padding.Empty };
+            TableLayoutPanel settingsGrid = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 5, Margin = Padding.Empty };
+            settingsGrid.RowStyles.Add(new RowStyle(SizeType.Absolute, 28));
+            settingsGrid.RowStyles.Add(new RowStyle(SizeType.Absolute, 32));
+            settingsGrid.RowStyles.Add(new RowStyle(SizeType.Absolute, 28));
+            settingsGrid.RowStyles.Add(new RowStyle(SizeType.Absolute, 34));
+            settingsGrid.RowStyles.Add(new RowStyle(SizeType.Absolute, 26));
+
+            chkWatchEnabled = new CheckBox { Dock = DockStyle.Fill, Margin = Padding.Empty, Font = MakeFont(Font, FontStyle.Bold), ForeColor = TextPrimary };
+            settingsGrid.Controls.Add(chkWatchEnabled, 0, 0);
+
+            TableLayoutPanel watchRow = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 3, RowCount = 1, Margin = Padding.Empty };
+            watchRow.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+            watchRow.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+            watchRow.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 78));
+            watchRow.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 74));
+            Panel watchBoxWrap = new Panel { Dock = DockStyle.Fill, BackColor = CanvasGray, Margin = new Padding(0, 2, 6, 2), Padding = new Padding(8, 6, 8, 4) };
+            watchDirBox = new TextBox { Dock = DockStyle.Fill, BorderStyle = BorderStyle.None, BackColor = CanvasGray, ForeColor = TextPrimary, Font = MakeFont("Consolas", 9f, FontStyle.Regular) };
+            watchBoxWrap.Controls.Add(watchDirBox);
+            watchBrowseBtn = FlatButton("", false);
+            watchBrowseBtn.Margin = new Padding(0, 2, 6, 2);
+            watchBrowseBtn.Click += delegate { BrowseWatchFolder(); };
+            watchOpenBtn = FlatButton("", false);
+            watchOpenBtn.Margin = new Padding(0, 2, 0, 2);
+            watchOpenBtn.Click += delegate { OpenWatchFolder(); };
+            watchRow.Controls.Add(watchBoxWrap, 0, 0);
+            watchRow.Controls.Add(watchBrowseBtn, 1, 0);
+            watchRow.Controls.Add(watchOpenBtn, 2, 0);
+            settingsGrid.Controls.Add(watchRow, 0, 1);
+
+            chkAutoExport = new CheckBox { Dock = DockStyle.Fill, Margin = Padding.Empty, ForeColor = TextPrimary };
+            settingsGrid.Controls.Add(chkAutoExport, 0, 2);
+
+            TableLayoutPanel timeoutRow = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 4, RowCount = 1, Margin = Padding.Empty };
+            timeoutRow.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+            timeoutRow.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 172));
+            timeoutRow.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 82));
+            timeoutRow.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+            timeoutRow.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 96));
+            timeoutLabel = new Label { Dock = DockStyle.Fill, ForeColor = TextPrimary, TextAlign = ContentAlignment.MiddleLeft };
+            timeoutInput = new NumericUpDown { Dock = DockStyle.Fill, Minimum = 60, Maximum = 3600, Increment = 30, Value = 600, BorderStyle = BorderStyle.FixedSingle, Margin = new Padding(0, 4, 0, 2) };
+            settingsSaveBtn = FlatButton("", true);
+            settingsSaveBtn.Margin = new Padding(0, 2, 0, 2);
+            settingsSaveBtn.Click += delegate { SaveToolSettings(); };
+            timeoutRow.Controls.Add(timeoutLabel, 0, 0);
+            timeoutRow.Controls.Add(timeoutInput, 1, 0);
+            timeoutRow.Controls.Add(new Panel { Dock = DockStyle.Fill }, 2, 0);
+            timeoutRow.Controls.Add(settingsSaveBtn, 3, 0);
+            settingsGrid.Controls.Add(timeoutRow, 0, 3);
+
+            settingsStatusLabel = new Label { Dock = DockStyle.Fill, Font = MakeFont(Font, FontStyle.Bold), TextAlign = ContentAlignment.MiddleLeft, AutoEllipsis = true };
+            settingsGrid.Controls.Add(settingsStatusLabel, 0, 4);
+            settingsCard.Controls.Add(settingsGrid);
+            toolsOuter.Controls.Add(settingsCard, 0, 0);
+            toolsOuter.Controls.Add(new Panel { Dock = DockStyle.Fill, BackColor = CanvasGray }, 0, 1);
+
+            Panel verifyCard = new Panel { Dock = DockStyle.Fill, BackColor = Color.White, Padding = new Padding(14, 10, 14, 10), Margin = Padding.Empty, AllowDrop = true };
+            TableLayoutPanel verifyGrid = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 4, Margin = Padding.Empty };
+            verifyGrid.RowStyles.Add(new RowStyle(SizeType.Absolute, 24));
+            verifyGrid.RowStyles.Add(new RowStyle(SizeType.Absolute, 34));
+            verifyGrid.RowStyles.Add(new RowStyle(SizeType.Absolute, 58));
+            verifyGrid.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+
+            TableLayoutPanel verifyHeader = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 1, Margin = Padding.Empty };
+            verifyHeader.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+            verifyHeader.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 36));
+            verifyHeader.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 64));
+            verifyTitleLabel = new Label { Dock = DockStyle.Fill, Font = MakeFont(Font, FontStyle.Bold), TextAlign = ContentAlignment.MiddleLeft };
+            verifyBadgeLabel = new Label { Dock = DockStyle.Fill, Font = MakeFont(Font, FontStyle.Bold), TextAlign = ContentAlignment.MiddleRight, ForeColor = TextMuted };
+            verifyHeader.Controls.Add(verifyTitleLabel, 0, 0);
+            verifyHeader.Controls.Add(verifyBadgeLabel, 1, 0);
+            verifyGrid.Controls.Add(verifyHeader, 0, 0);
+
+            TableLayoutPanel verifyBar = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 6, RowCount = 1, Margin = Padding.Empty };
+            verifyBar.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+            verifyBar.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 38));
+            verifyBar.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 148));
+            verifyBar.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+            verifyBar.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 108));
+            verifyBar.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 116));
+            verifyBar.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 102));
+            verifyVinLabel = new Label { Dock = DockStyle.Fill, Text = "VIN", Margin = Padding.Empty, ForeColor = TextMuted, TextAlign = ContentAlignment.MiddleLeft };
+            Panel vinBoxWrap = new Panel { Dock = DockStyle.Fill, BackColor = CanvasGray, Margin = new Padding(0, 2, 0, 2), Padding = new Padding(6, 6, 6, 4) };
+            verifyVinBox = new TextBox { Dock = DockStyle.Fill, BorderStyle = BorderStyle.None, BackColor = CanvasGray, ForeColor = TextPrimary, MaxLength = 17, CharacterCasing = CharacterCasing.Upper, Font = MakeFont("Consolas", 8.5f, FontStyle.Regular) };
+            vinBoxWrap.Controls.Add(verifyVinBox);
+            verifyOpenBtn = FlatButton("", false);
+            verifyOpenBtn.Margin = new Padding(0, 2, 6, 2);
+            verifyOpenBtn.Click += delegate { OpenPackageFileDialog(); };
+            verifyInspectBtn = FlatButton("", true);
+            verifyInspectBtn.Margin = new Padding(0, 2, 6, 2);
+            verifyInspectBtn.Click += delegate { RunTextInspection(); };
+            verifySaveBagBtn = FlatButton("", false);
+            verifySaveBagBtn.Enabled = false;
+            verifySaveBagBtn.Margin = new Padding(0, 2, 0, 2);
+            verifySaveBagBtn.Click += delegate { SaveInspectedToBag(); };
+            verifyBar.Controls.Add(verifyVinLabel, 0, 0);
+            verifyBar.Controls.Add(vinBoxWrap, 1, 0);
+            verifyBar.Controls.Add(new Panel { Dock = DockStyle.Fill }, 2, 0);
+            verifyBar.Controls.Add(verifyOpenBtn, 3, 0);
+            verifyBar.Controls.Add(verifyInspectBtn, 4, 0);
+            verifyBar.Controls.Add(verifySaveBagBtn, 5, 0);
+            verifyGrid.Controls.Add(verifyBar, 0, 1);
+
+            Panel inputWrap = new Panel { Dock = DockStyle.Fill, BackColor = CanvasGray, Margin = new Padding(0, 4, 0, 4), Padding = new Padding(8, 5, 8, 5) };
+            verifyInputBox = new TextBox { Dock = DockStyle.Fill, Multiline = true, MaxLength = 0, BorderStyle = BorderStyle.None, BackColor = CanvasGray, ForeColor = TextPrimary, ScrollBars = ScrollBars.Vertical, Font = MakeFont("Consolas", 8.5f, FontStyle.Regular), AllowDrop = true };
+            inputWrap.Controls.Add(verifyInputBox);
+            verifyGrid.Controls.Add(inputWrap, 0, 2);
+
+            Panel resultWrap = new Panel { Dock = DockStyle.Fill, BackColor = CanvasGray, Margin = Padding.Empty, Padding = new Padding(8, 5, 8, 5) };
+            verifyResultBox = new TextBox { Dock = DockStyle.Fill, Multiline = true, ReadOnly = true, TabStop = false, BorderStyle = BorderStyle.None, BackColor = CanvasGray, ForeColor = TextPrimary, ScrollBars = ScrollBars.Vertical, Font = MakeFont("Consolas", 8.5f, FontStyle.Regular), AllowDrop = true };
+            resultWrap.Controls.Add(verifyResultBox);
+            verifyGrid.Controls.Add(resultWrap, 0, 3);
+            verifyCard.Controls.Add(verifyGrid);
+            toolsOuter.Controls.Add(verifyCard, 0, 2);
+            verifyTabRoot.Controls.Add(toolsOuter);
+            tabPanels[1] = verifyTabRoot;
+            tabHost.Controls.Add(verifyTabRoot);
+
+            WirePackageDragDrop(verifyTabRoot);
+            WirePackageDragDrop(verifyCard);
+            WirePackageDragDrop(verifyInputBox);
+            WirePackageDragDrop(verifyResultBox);
+
+            Panel deployRoot = new Panel { Dock = DockStyle.Fill, BackColor = CanvasGray, Visible = false, Margin = Padding.Empty };
+            TableLayoutPanel deployLayout = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 2, Margin = Padding.Empty, Padding = Padding.Empty };
+            deployLayout.RowStyles.Add(new RowStyle(SizeType.Absolute, 32));
+            deployLayout.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+
+            Panel deploySubBar = new Panel { Dock = DockStyle.Fill, BackColor = Color.White, Margin = Padding.Empty, Padding = new Padding(20, 0, 20, 0) };
+            TableLayoutPanel deploySubGrid = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 3, RowCount = 1, Margin = Padding.Empty, BackColor = Color.White };
+            deploySubGrid.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+            deploySubGrid.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 110));
+            deploySubGrid.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 110));
+            deploySubGrid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+
+            for (int s = 0; s < 2; s++) {
+                int subIdx = s;
+                Panel cell = new Panel { Dock = DockStyle.Fill, BackColor = Color.White, Margin = Padding.Empty };
+                Panel ind = new Panel { Dock = DockStyle.Bottom, Height = 2, BackColor = DividerGray, Margin = Padding.Empty };
+                Button subBtn = new Button {
+                    Dock = DockStyle.Fill,
+                    FlatStyle = FlatStyle.Flat,
+                    BackColor = Color.White,
+                    ForeColor = TextMuted,
+                    Font = MakeFont(Font, FontStyle.Bold),
+                    Margin = Padding.Empty,
+                    TabStop = true
+                };
+                subBtn.FlatAppearance.BorderSize = 0;
+                subBtn.FlatAppearance.MouseOverBackColor = CanvasGray;
+                subBtn.FlatAppearance.MouseDownBackColor = DividerGray;
+                subBtn.Click += delegate { if (!Busy) SelectDeploySubTab(subIdx); };
+                cell.Controls.Add(subBtn);
+                cell.Controls.Add(ind);
+                deploySubButtons[subIdx] = subBtn;
+                deploySubIndicators[subIdx] = ind;
+                deploySubGrid.Controls.Add(cell, subIdx, 0);
+            }
+            deploySubBar.Controls.Add(deploySubGrid);
+            deployLayout.Controls.Add(deploySubBar, 0, 0);
+
+            Panel deployHost = new Panel { Dock = DockStyle.Fill, BackColor = CanvasGray, Margin = Padding.Empty };
+            deployLayout.Controls.Add(deployHost, 0, 1);
+
             Panel patchRoot = new Panel { Dock = DockStyle.Fill, BackColor = CanvasGray, Margin = Padding.Empty };
             TableLayoutPanel patchLayout = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 2, Margin = Padding.Empty };
             patchLayout.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
-            patchLayout.RowStyles.Add(new RowStyle(SizeType.Absolute, 50));
+            patchLayout.RowStyles.Add(new RowStyle(SizeType.Absolute, 48));
 
-            TableLayoutPanel patchContent = new TableLayoutPanel { Dock = DockStyle.Fill, Padding = new Padding(20, 12, 20, 6), Margin = Padding.Empty, ColumnCount = 1, RowCount = 4 };
-            patchContent.RowStyles.Add(new RowStyle(SizeType.Absolute, 22));
-            patchContent.RowStyles.Add(new RowStyle(SizeType.Absolute, 36));
+            TableLayoutPanel patchContent = new TableLayoutPanel { Dock = DockStyle.Fill, Padding = new Padding(20, 10, 20, 4), Margin = Padding.Empty, ColumnCount = 1, RowCount = 4 };
+            patchContent.RowStyles.Add(new RowStyle(SizeType.Absolute, 20));
+            patchContent.RowStyles.Add(new RowStyle(SizeType.Absolute, 34));
             patchContent.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
-            patchContent.RowStyles.Add(new RowStyle(SizeType.Absolute, 28));
+            patchContent.RowStyles.Add(new RowStyle(SizeType.Absolute, 26));
 
             TableLayoutPanel dirHeader = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 1, Margin = Padding.Empty };
             dirHeader.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
@@ -496,7 +850,7 @@ namespace Bridge.SfaPatch
             pathRow.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
             pathRow.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 80));
 
-            Panel pathPanel = new Panel { Dock = DockStyle.Fill, BackColor = Color.White, BorderStyle = BorderStyle.None, Margin = new Padding(0, 2, 8, 2), Padding = new Padding(10, 7, 10, 5) };
+            Panel pathPanel = new Panel { Dock = DockStyle.Fill, BackColor = Color.White, BorderStyle = BorderStyle.None, Margin = new Padding(0, 2, 8, 2), Padding = new Padding(10, 6, 10, 4) };
             pathBox = new TextBox { Dock = DockStyle.Fill, BorderStyle = BorderStyle.None, ReadOnly = true, TabStop = false, BackColor = Color.White, ForeColor = ForeColor, Font = MakeFont("Consolas", 9.5f, FontStyle.Regular) };
             pathPanel.Controls.Add(pathBox);
 
@@ -507,7 +861,7 @@ namespace Bridge.SfaPatch
             pathRow.Controls.Add(browse, 1, 0);
             patchContent.Controls.Add(pathRow, 0, 1);
 
-            Panel moduleBox = new Panel { Dock = DockStyle.Fill, BackColor = Color.White, BorderStyle = BorderStyle.None, Padding = new Padding(14, 8, 14, 8), Margin = new Padding(0, 8, 0, 0) };
+            Panel moduleBox = new Panel { Dock = DockStyle.Fill, BackColor = Color.White, BorderStyle = BorderStyle.None, Padding = new Padding(14, 6, 14, 6), Margin = new Padding(0, 6, 0, 0) };
             moduleGrid = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 11 };
             moduleGrid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 64));
             moduleGrid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 36));
@@ -524,11 +878,11 @@ namespace Bridge.SfaPatch
             moduleBox.Controls.Add(moduleGrid);
             patchContent.Controls.Add(moduleBox, 0, 2);
 
-            status = new Label { Dock = DockStyle.Fill, Font = MakeFont(Font, FontStyle.Bold), TextAlign = ContentAlignment.MiddleLeft, Margin = new Padding(0, 4, 0, 0) };
+            status = new Label { Dock = DockStyle.Fill, Font = MakeFont(Font, FontStyle.Bold), TextAlign = ContentAlignment.MiddleLeft, Margin = new Padding(0, 2, 0, 0) };
             patchContent.Controls.Add(status, 0, 3);
             patchLayout.Controls.Add(patchContent, 0, 0);
 
-            TableLayoutPanel patchFooter = new TableLayoutPanel { Dock = DockStyle.Fill, BackColor = CanvasGray, Padding = new Padding(20, 4, 20, 12), Margin = Padding.Empty, ColumnCount = 4, RowCount = 1 };
+            TableLayoutPanel patchFooter = new TableLayoutPanel { Dock = DockStyle.Fill, BackColor = CanvasGray, Padding = new Padding(20, 4, 20, 10), Margin = Padding.Empty, ColumnCount = 4, RowCount = 1 };
             patchFooter.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
             patchFooter.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
             patchFooter.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 96));
@@ -546,17 +900,17 @@ namespace Bridge.SfaPatch
             patchFooter.Controls.Add(install, 3, 0);
             patchLayout.Controls.Add(patchFooter, 0, 1);
             patchRoot.Controls.Add(patchLayout);
-            tabPanels[0] = patchRoot;
-            tabHost.Controls.Add(patchRoot);
+            deploySubPanels[0] = patchRoot;
+            deployHost.Controls.Add(patchRoot);
 
             Panel optRoot = new Panel { Dock = DockStyle.Fill, BackColor = CanvasGray, Visible = false, Margin = Padding.Empty };
-            TableLayoutPanel optOuter = new TableLayoutPanel { Dock = DockStyle.Fill, Padding = new Padding(20, 16, 20, 14), Margin = Padding.Empty, ColumnCount = 1, RowCount = 4 };
-            optOuter.RowStyles.Add(new RowStyle(SizeType.Absolute, 224));
+            TableLayoutPanel optOuter = new TableLayoutPanel { Dock = DockStyle.Fill, Padding = new Padding(20, 14, 20, 12), Margin = Padding.Empty, ColumnCount = 1, RowCount = 4 };
+            optOuter.RowStyles.Add(new RowStyle(SizeType.Absolute, 216));
             optOuter.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
             optOuter.RowStyles.Add(new RowStyle(SizeType.Absolute, 28));
             optOuter.RowStyles.Add(new RowStyle(SizeType.Absolute, 36));
 
-            Panel optCard = new Panel { Dock = DockStyle.Fill, BackColor = Color.White, Padding = new Padding(16, 12, 16, 12), Margin = Padding.Empty };
+            Panel optCard = new Panel { Dock = DockStyle.Fill, BackColor = Color.White, Padding = new Padding(16, 10, 16, 10), Margin = Padding.Empty };
             TableLayoutPanel optGrid = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 3, RowCount = 4, Margin = Padding.Empty };
             optGrid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 60));
             optGrid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 16));
@@ -570,7 +924,7 @@ namespace Bridge.SfaPatch
             };
             for (int i = 0; i < optGroups.Length; i++) {
                 OptimizationGroupId gid = optGroups[i];
-                optGrid.RowStyles.Add(new RowStyle(SizeType.Absolute, 50));
+                optGrid.RowStyles.Add(new RowStyle(SizeType.Absolute, 48));
                 CheckBox cb = new CheckBox {
                     Dock = DockStyle.Fill,
                     Checked = true,
@@ -597,8 +951,8 @@ namespace Bridge.SfaPatch
             TableLayoutPanel optFooter = new TableLayoutPanel { Dock = DockStyle.Fill, Margin = Padding.Empty, ColumnCount = 3, RowCount = 1 };
             optFooter.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
             optFooter.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-            optFooter.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 134));
-            optFooter.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 142));
+            optFooter.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 110));
+            optFooter.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 116));
             optRestore = FlatButton("", false);
             optRestore.Margin = new Padding(0, 0, 8, 0);
             optRestore.Click += delegate { ExecuteOptimizeRestore(); };
@@ -609,134 +963,17 @@ namespace Bridge.SfaPatch
             optFooter.Controls.Add(optApply, 2, 0);
             optOuter.Controls.Add(optFooter, 0, 3);
             optRoot.Controls.Add(optOuter);
-            tabPanels[1] = optRoot;
-            tabHost.Controls.Add(optRoot);
+            deploySubPanels[1] = optRoot;
+            deployHost.Controls.Add(optRoot);
 
-            Panel toolsRoot = new Panel { Dock = DockStyle.Fill, BackColor = CanvasGray, Visible = false, Margin = Padding.Empty, AllowDrop = true };
-            TableLayoutPanel toolsOuter = new TableLayoutPanel { Dock = DockStyle.Fill, Padding = new Padding(20, 12, 20, 14), Margin = Padding.Empty, ColumnCount = 1, RowCount = 3 };
-            toolsOuter.RowStyles.Add(new RowStyle(SizeType.Absolute, 168));
-            toolsOuter.RowStyles.Add(new RowStyle(SizeType.Absolute, 10));
-            toolsOuter.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
-
-            Panel settingsCard = new Panel { Dock = DockStyle.Fill, BackColor = Color.White, Padding = new Padding(14, 10, 14, 8), Margin = Padding.Empty };
-            TableLayoutPanel settingsGrid = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 5, Margin = Padding.Empty };
-            settingsGrid.RowStyles.Add(new RowStyle(SizeType.Absolute, 28));
-            settingsGrid.RowStyles.Add(new RowStyle(SizeType.Absolute, 32));
-            settingsGrid.RowStyles.Add(new RowStyle(SizeType.Absolute, 28));
-            settingsGrid.RowStyles.Add(new RowStyle(SizeType.Absolute, 34));
-            settingsGrid.RowStyles.Add(new RowStyle(SizeType.Absolute, 26));
-
-            chkWatchEnabled = new CheckBox { Dock = DockStyle.Fill, Margin = Padding.Empty, Font = MakeFont(Font, FontStyle.Bold), ForeColor = TextPrimary };
-            settingsGrid.Controls.Add(chkWatchEnabled, 0, 0);
-
-            TableLayoutPanel watchRow = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 3, RowCount = 1, Margin = Padding.Empty };
-            watchRow.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
-            watchRow.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-            watchRow.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 76));
-            watchRow.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 72));
-            Panel watchBoxWrap = new Panel { Dock = DockStyle.Fill, BackColor = CanvasGray, Margin = new Padding(0, 2, 6, 2), Padding = new Padding(8, 6, 8, 4) };
-            watchDirBox = new TextBox { Dock = DockStyle.Fill, BorderStyle = BorderStyle.None, BackColor = CanvasGray, ForeColor = TextPrimary, Font = MakeFont("Consolas", 9f, FontStyle.Regular) };
-            watchBoxWrap.Controls.Add(watchDirBox);
-            watchBrowseBtn = FlatButton("", false);
-            watchBrowseBtn.Margin = new Padding(0, 2, 6, 2);
-            watchBrowseBtn.Click += delegate { BrowseWatchFolder(); };
-            watchOpenBtn = FlatButton("", false);
-            watchOpenBtn.Margin = new Padding(0, 2, 0, 2);
-            watchOpenBtn.Click += delegate { OpenWatchFolder(); };
-            watchRow.Controls.Add(watchBoxWrap, 0, 0);
-            watchRow.Controls.Add(watchBrowseBtn, 1, 0);
-            watchRow.Controls.Add(watchOpenBtn, 2, 0);
-            settingsGrid.Controls.Add(watchRow, 0, 1);
-
-            chkAutoExport = new CheckBox { Dock = DockStyle.Fill, Margin = Padding.Empty, ForeColor = TextPrimary };
-            settingsGrid.Controls.Add(chkAutoExport, 0, 2);
-
-            TableLayoutPanel timeoutRow = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 4, RowCount = 1, Margin = Padding.Empty };
-            timeoutRow.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
-            timeoutRow.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 172));
-            timeoutRow.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 82));
-            timeoutRow.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-            timeoutRow.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 120));
-            timeoutLabel = new Label { Dock = DockStyle.Fill, ForeColor = TextPrimary, TextAlign = ContentAlignment.MiddleLeft };
-            timeoutInput = new NumericUpDown { Dock = DockStyle.Fill, Minimum = 60, Maximum = 3600, Increment = 30, Value = 600, BorderStyle = BorderStyle.FixedSingle, Margin = new Padding(0, 4, 0, 2) };
-            settingsSaveBtn = FlatButton("", true);
-            settingsSaveBtn.Margin = new Padding(0, 2, 0, 2);
-            settingsSaveBtn.Click += delegate { SaveToolSettings(); };
-            timeoutRow.Controls.Add(timeoutLabel, 0, 0);
-            timeoutRow.Controls.Add(timeoutInput, 1, 0);
-            timeoutRow.Controls.Add(new Panel { Dock = DockStyle.Fill }, 2, 0);
-            timeoutRow.Controls.Add(settingsSaveBtn, 3, 0);
-            settingsGrid.Controls.Add(timeoutRow, 0, 3);
-
-            settingsStatusLabel = new Label { Dock = DockStyle.Fill, Font = MakeFont(Font, FontStyle.Bold), TextAlign = ContentAlignment.MiddleLeft, AutoEllipsis = true };
-            settingsGrid.Controls.Add(settingsStatusLabel, 0, 4);
-            settingsCard.Controls.Add(settingsGrid);
-            toolsOuter.Controls.Add(settingsCard, 0, 0);
-            toolsOuter.Controls.Add(new Panel { Dock = DockStyle.Fill, BackColor = CanvasGray }, 0, 1);
-
-            Panel verifyCard = new Panel { Dock = DockStyle.Fill, BackColor = Color.White, Padding = new Padding(14, 10, 14, 10), Margin = Padding.Empty, AllowDrop = true };
-            TableLayoutPanel verifyGrid = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 4, Margin = Padding.Empty };
-            verifyGrid.RowStyles.Add(new RowStyle(SizeType.Absolute, 24));
-            verifyGrid.RowStyles.Add(new RowStyle(SizeType.Absolute, 34));
-            verifyGrid.RowStyles.Add(new RowStyle(SizeType.Absolute, 64));
-            verifyGrid.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
-
-            TableLayoutPanel verifyHeader = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 1, Margin = Padding.Empty };
-            verifyHeader.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
-            verifyHeader.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 60));
-            verifyHeader.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 40));
-            verifyTitleLabel = new Label { Dock = DockStyle.Fill, Font = MakeFont(Font, FontStyle.Bold), TextAlign = ContentAlignment.MiddleLeft };
-            verifyBadgeLabel = new Label { Dock = DockStyle.Fill, Font = MakeFont(Font, FontStyle.Bold), TextAlign = ContentAlignment.MiddleRight, ForeColor = TextMuted };
-            verifyHeader.Controls.Add(verifyTitleLabel, 0, 0);
-            verifyHeader.Controls.Add(verifyBadgeLabel, 1, 0);
-            verifyGrid.Controls.Add(verifyHeader, 0, 0);
-
-            TableLayoutPanel verifyBar = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 5, RowCount = 1, Margin = Padding.Empty };
-            verifyBar.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
-            verifyBar.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 52));
-            verifyBar.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 164));
-            verifyBar.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-            verifyBar.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 116));
-            verifyBar.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 118));
-            verifyVinLabel = new Label { Dock = DockStyle.Fill, Text = "VIN17", Margin = Padding.Empty, ForeColor = TextMuted, TextAlign = ContentAlignment.MiddleLeft };
-            Panel vinBoxWrap = new Panel { Dock = DockStyle.Fill, BackColor = CanvasGray, Margin = new Padding(0, 2, 0, 2), Padding = new Padding(8, 6, 8, 4) };
-            verifyVinBox = new TextBox { Dock = DockStyle.Fill, BorderStyle = BorderStyle.None, BackColor = CanvasGray, ForeColor = TextPrimary, MaxLength = 17, CharacterCasing = CharacterCasing.Upper, Font = MakeFont("Consolas", 9f, FontStyle.Regular) };
-            vinBoxWrap.Controls.Add(verifyVinBox);
-            verifyOpenBtn = FlatButton("", false);
-            verifyOpenBtn.Margin = new Padding(0, 2, 6, 2);
-            verifyOpenBtn.Click += delegate { OpenPackageFileDialog(); };
-            verifyInspectBtn = FlatButton("", true);
-            verifyInspectBtn.Margin = new Padding(0, 2, 0, 2);
-            verifyInspectBtn.Click += delegate { RunTextInspection(); };
-            verifyBar.Controls.Add(verifyVinLabel, 0, 0);
-            verifyBar.Controls.Add(vinBoxWrap, 1, 0);
-            verifyBar.Controls.Add(new Panel { Dock = DockStyle.Fill }, 2, 0);
-            verifyBar.Controls.Add(verifyOpenBtn, 3, 0);
-            verifyBar.Controls.Add(verifyInspectBtn, 4, 0);
-            verifyGrid.Controls.Add(verifyBar, 0, 1);
-
-            Panel inputWrap = new Panel { Dock = DockStyle.Fill, BackColor = CanvasGray, Margin = new Padding(0, 4, 0, 4), Padding = new Padding(8, 5, 8, 5) };
-            verifyInputBox = new TextBox { Dock = DockStyle.Fill, Multiline = true, MaxLength = 0, BorderStyle = BorderStyle.None, BackColor = CanvasGray, ForeColor = TextPrimary, ScrollBars = ScrollBars.Vertical, Font = MakeFont("Consolas", 8.5f, FontStyle.Regular), AllowDrop = true };
-            inputWrap.Controls.Add(verifyInputBox);
-            verifyGrid.Controls.Add(inputWrap, 0, 2);
-
-            Panel resultWrap = new Panel { Dock = DockStyle.Fill, BackColor = CanvasGray, Margin = Padding.Empty, Padding = new Padding(8, 5, 8, 5) };
-            verifyResultBox = new TextBox { Dock = DockStyle.Fill, Multiline = true, ReadOnly = true, TabStop = false, BorderStyle = BorderStyle.None, BackColor = CanvasGray, ForeColor = TextPrimary, ScrollBars = ScrollBars.Vertical, Font = MakeFont("Consolas", 8.5f, FontStyle.Regular), AllowDrop = true };
-            resultWrap.Controls.Add(verifyResultBox);
-            verifyGrid.Controls.Add(resultWrap, 0, 3);
-            verifyCard.Controls.Add(verifyGrid);
-            toolsOuter.Controls.Add(verifyCard, 0, 2);
-            toolsRoot.Controls.Add(toolsOuter);
-            tabPanels[2] = toolsRoot;
-            tabHost.Controls.Add(toolsRoot);
-
-            WirePackageDragDrop(toolsRoot);
-            WirePackageDragDrop(verifyCard);
-            WirePackageDragDrop(verifyInputBox);
-            WirePackageDragDrop(verifyResultBox);
+            deployRoot.Controls.Add(deployLayout);
+            tabPanels[2] = deployRoot;
+            tabHost.Controls.Add(deployRoot);
 
             LoadSettingsIntoToolsTab();
             RefreshOptimizeStatus();
+            RefreshVehicleBags();
+            SelectDeploySubTab(0);
             SelectTab(0);
             ApplyLocalization();
 
@@ -747,9 +984,16 @@ namespace Bridge.SfaPatch
                 else {
                     status.ForeColor = TextMuted;
                     status.Text = InstallerText.Get("SelectFolderPrompt");
+                    RenderWorkbenchSummary();
                 }
             };
-            FormClosing += delegate(object sender, FormClosingEventArgs e) { if (Busy) e.Cancel = true; };
+            FormClosing += delegate(object sender, FormClosingEventArgs e) {
+                if (Busy) {
+                    e.Cancel = true;
+                    return;
+                }
+                CloseActiveCapsule(false);
+            };
         }
 
         internal void SelectTab(int index)
@@ -762,13 +1006,56 @@ namespace Bridge.SfaPatch
                 tabButtons[i].ForeColor = active ? PrimaryBlue : TextMuted;
                 tabIndicators[i].BackColor = active ? PrimaryBlue : DividerGray;
             }
+            if (index == 0) {
+                RefreshVehicleBags();
+                RenderWorkbenchSummary();
+            } else if (index == 2 && activeDeploySubTabIndex == 1) {
+                RefreshOptimizeStatus();
+            }
+        }
+
+        internal void SelectDeploySubTab(int index)
+        {
+            if (index < 0 || index > 1) return;
+            activeDeploySubTabIndex = index;
+            for (int i = 0; i < 2; i++) {
+                bool active = (i == index);
+                deploySubPanels[i].Visible = active;
+                deploySubButtons[i].ForeColor = active ? PrimaryBlue : TextMuted;
+                deploySubIndicators[i].BackColor = active ? PrimaryBlue : DividerGray;
+            }
             if (index == 1) RefreshOptimizeStatus();
+        }
+
+        internal void LaunchIstaForTest(int pollIntervalMs)
+        {
+            LaunchIstaAndFold(pollIntervalMs);
+        }
+
+        internal VehicleBagImportResult ImportFilesToBagForTest(string[] files, string expectedVin)
+        {
+            VehicleBagImportResult res = VehicleBagStore.ImportFiles(files, expectedVin);
+            ApplyBagImportResult(res);
+            return res;
+        }
+
+        internal void ClearBagsForTest()
+        {
+            VehicleBagStore.ClearAllBags();
+            lastBagStatusKind = "cleared";
+            RefreshVehicleBags();
+        }
+
+        internal VehicleBagImportResult TriggerSaveInspectToBagForTest()
+        {
+            return SaveInspectedToBag();
         }
 
         internal void SetToolsInputsForTest(string pasteText, string expectedVin)
         {
             verifyVinBox.Text = expectedVin ?? "";
             verifyInputBox.Text = pasteText ?? "";
+            lastInspectedFilePaths = null;
         }
 
         internal void TriggerOptimizeApplyForTest()
@@ -826,9 +1113,21 @@ namespace Bridge.SfaPatch
             Text = InstallerText.Get("Title");
             headerTitle.Text = InstallerText.Get("Title");
             toolTip.SetToolTip(langToggle, InstallerText.LanguageName(InstallerText.CurrentLanguage));
-            tabButtons[0].Text = InstallerText.Get("TabPatch");
-            tabButtons[1].Text = InstallerText.Get("TabOptimize");
-            tabButtons[2].Text = InstallerText.Get("TabTools");
+            tabButtons[0].Text = InstallerText.Get("TabWorkbench");
+            tabButtons[1].Text = InstallerText.Get("TabVerify");
+            tabButtons[2].Text = InstallerText.Get("TabDeploy");
+            deploySubButtons[0].Text = InstallerText.Get("TabPatch");
+            deploySubButtons[1].Text = InstallerText.Get("TabOptimize");
+
+            launchIstaBtn.Text = InstallerText.Get("LaunchIstaBtn");
+            bagTitleLabel.Text = InstallerText.Get("BagTitle");
+            bagAddBtn.Text = InstallerText.Get("BagAddBtn");
+            bagClearBtn.Text = InstallerText.Get("BagClearBtn");
+            bagOpenDirBtn.Text = InstallerText.Get("BagOpenDirBtn");
+            bagEmptyLabel.Text = InstallerText.Get("BagEmpty");
+            wbNoticeLink.Text = InstallerText.Get("Notices");
+            RenderBagList();
+            RenderWorkbenchSummary();
 
             dirTitleLabel.Text = InstallerText.Get("DirLabel");
             browse.Text = InstallerText.Get("Browse");
@@ -868,7 +1167,277 @@ namespace Bridge.SfaPatch
             verifyTitleLabel.Text = InstallerText.Get("ToolVerifyTitle");
             verifyOpenBtn.Text = InstallerText.Get("ToolOpenFile");
             verifyInspectBtn.Text = InstallerText.Get("ToolInspectPaste");
+            verifySaveBagBtn.Text = InstallerText.Get("VerifySaveBagBtn");
             RenderInspectResult();
+
+            if (activeCapsule != null && !activeCapsule.IsDisposed) {
+                activeCapsule.ApplyLocalization();
+            }
+        }
+
+        private void LaunchIstaAndFold(int pollIntervalMs)
+        {
+            if (Busy) return;
+            if (activeCapsule != null && !activeCapsule.IsDisposed) {
+                activeCapsule.Activate();
+                return;
+            }
+            string errorKey;
+            IIstaProcessWatcher watcher = launcher.LaunchOrAttach(selectedRoot, out errorKey);
+            if (watcher == null) {
+                lastBagStatusKind = "key";
+                lastBagErrorKey = errorKey ?? "ErrIstaLaunchFailed";
+                RenderBagStatus();
+                return;
+            }
+
+            CapsuleWindow capsule = new CapsuleWindow(watcher, pollIntervalMs);
+            activeCapsule = capsule;
+            capsule.ExpandRequested += delegate {
+                if (activeCapsule == capsule && !capsule.IsDisposed) {
+                    capsule.Close();
+                }
+            };
+            capsule.IstaExited += delegate {
+                closingFromCapsule = true;
+            };
+            capsule.FormClosed += delegate {
+                bool exitAll = closingFromCapsule || capsule.ExitedWithIsta;
+                closingFromCapsule = false;
+                if (activeCapsule == capsule) activeCapsule = null;
+                capsule.Dispose();
+                if (IsDisposed) return;
+                if (exitAll) {
+                    Close();
+                } else {
+                    Show();
+                    Activate();
+                    RefreshVehicleBags();
+                    RenderWorkbenchSummary();
+                }
+            };
+
+            Hide();
+            capsule.Show();
+        }
+
+        private void CloseActiveCapsule(bool exitParent)
+        {
+            CapsuleWindow c = activeCapsule;
+            if (c == null) return;
+            activeCapsule = null;
+            closingFromCapsule = exitParent;
+            if (!c.IsDisposed) {
+                try { c.Close(); }
+                catch (Exception) { }
+                c.Dispose();
+            }
+        }
+
+        private void RenderWorkbenchSummary()
+        {
+            wbIstaPathLabel.Text = selectedRoot ?? InstallerText.Get("NoDirSelected");
+            if (LastResult != null && !String.IsNullOrEmpty(LastResult.messageKey)) {
+                string msg = InstallerText.Get(LastResult.messageKey, LastResult.message);
+                if (!String.IsNullOrWhiteSpace(LastResult.istaVersion)) {
+                    msg += " · " + LastResult.istaVersion;
+                }
+                wbIstaStatusLabel.Text = msg;
+                wbIstaStatusLabel.ForeColor = LastResult.ok ? StatusGreen : StatusRed;
+            } else if (engine != null) {
+                wbIstaStatusLabel.Text = InstallerText.Get("StatusReady");
+                wbIstaStatusLabel.ForeColor = TextPrimary;
+            } else {
+                wbIstaStatusLabel.Text = InstallerText.Get("SelectFolderPrompt");
+                wbIstaStatusLabel.ForeColor = TextMuted;
+            }
+
+            InstallerSettings s = InstallerSettings.Load();
+            if (s.WatchEnabled && !String.IsNullOrWhiteSpace(s.WatchDirectory)) {
+                wbWatchSummaryLabel.Text = String.Format(CultureInfo.InvariantCulture, InstallerText.Get("WbWatchOn"), s.WatchDirectory);
+            } else {
+                wbWatchSummaryLabel.Text = InstallerText.Get("WbWatchOff");
+            }
+        }
+
+        private void RefreshVehicleBags()
+        {
+            currentBags.Clear();
+            IList<VehicleBagSummary> loaded = VehicleBagStore.ListBags();
+            for (int i = 0; i < loaded.Count; i++) {
+                currentBags.Add(loaded[i]);
+            }
+            RenderBagList();
+        }
+
+        private void RenderBagList()
+        {
+            bagCountLabel.Text = String.Format(CultureInfo.InvariantCulture, InstallerText.Get("BagCountBadge"), currentBags.Count);
+            bagListBox.Items.Clear();
+            for (int i = 0; i < currentBags.Count; i++) {
+                VehicleBagSummary bag = currentBags[i];
+                string countText = String.Format(CultureInfo.InvariantCulture, InstallerText.Get("BagFileCount"), bag.Items.Count);
+                string certTag = bag.HasExpiredCert
+                    ? " · " + InstallerText.Get("PkgCert_Expired")
+                    : (bag.HasExpiringSoonCert ? " · " + InstallerText.Get("PkgCert_ExpiringSoon") : "");
+                string updated = bag.UpdatedUtc != DateTime.MinValue
+                    ? bag.UpdatedUtc.ToLocalTime().ToString("yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture)
+                    : "";
+                bagListBox.Items.Add(bag.Vin + "   " + countText + certTag + (String.IsNullOrEmpty(updated) ? "" : "   " + updated));
+            }
+            bool empty = currentBags.Count == 0;
+            bagEmptyLabel.Visible = empty;
+            bagListBox.Visible = !empty;
+            bagClearBtn.Enabled = !Busy && !empty;
+            RenderBagStatus();
+        }
+
+        private void RenderBagStatus()
+        {
+            if (lastBagStatusKind == "imported") {
+                bagStatusLabel.Text = String.Format(CultureInfo.InvariantCulture, InstallerText.Get("BagImported"), lastBagVin, lastBagItemCount);
+                bagStatusLabel.ForeColor = StatusGreen;
+            } else if (lastBagStatusKind == "cleared") {
+                bagStatusLabel.Text = InstallerText.Get("BagCleared");
+                bagStatusLabel.ForeColor = StatusGreen;
+            } else if (lastBagStatusKind == "notice" && lastBagErrorNotice != null) {
+                bagStatusLabel.Text = FormatInspectedNotice(lastBagErrorNotice);
+                bagStatusLabel.ForeColor = StatusRed;
+            } else if (lastBagStatusKind == "key" && !String.IsNullOrEmpty(lastBagErrorKey)) {
+                bagStatusLabel.Text = InstallerText.Get(lastBagErrorKey);
+                bagStatusLabel.ForeColor = StatusRed;
+            } else {
+                bagStatusLabel.Text = String.Empty;
+                bagStatusLabel.ForeColor = StatusGreen;
+            }
+        }
+
+        private void WireBagDragDrop(Control target)
+        {
+            target.DragEnter += delegate(object s, DragEventArgs e) {
+                if (!Busy && e.Data != null && e.Data.GetDataPresent(DataFormats.FileDrop)) {
+                    e.Effect = DragDropEffects.Copy;
+                }
+            };
+            target.DragDrop += delegate(object s, DragEventArgs e) {
+                if (Busy || e.Data == null) return;
+                string[] dropped = e.Data.GetData(DataFormats.FileDrop) as string[];
+                if (dropped == null || dropped.Length == 0) return;
+                string[] expanded = ExpandFilesOrDirectory(dropped);
+                if (expanded.Length == 0) return;
+                string expectedVin = bagVinBox.Text == null ? "" : bagVinBox.Text.Trim();
+                VehicleBagImportResult res = VehicleBagStore.ImportFiles(expanded, expectedVin);
+                ApplyBagImportResult(res);
+            };
+        }
+
+        private static string[] ExpandFilesOrDirectory(string[] dropped)
+        {
+            List<string> files = new List<string>();
+            for (int i = 0; i < dropped.Length; i++) {
+                string p = dropped[i];
+                if (String.IsNullOrWhiteSpace(p)) continue;
+                try {
+                    if (Directory.Exists(p)) {
+                        WorkbenchStorage.RejectReparseAncestors(p);
+                        string[] dirFiles = Directory.GetFiles(p);
+                        for (int j = 0; j < dirFiles.Length; j++) files.Add(dirFiles[j]);
+                    } else if (File.Exists(p)) {
+                        files.Add(p);
+                    }
+                }
+                catch (Exception) { }
+            }
+            return files.ToArray();
+        }
+
+        private void AddBagFilesDialog()
+        {
+            if (Busy) return;
+            using (OpenFileDialog dlg = new OpenFileDialog()) {
+                dlg.Filter = InstallerText.Get("VerifyFileFilter");
+                dlg.Multiselect = true;
+                if (dlg.ShowDialog(this) != DialogResult.OK || dlg.FileNames == null || dlg.FileNames.Length == 0) return;
+                string expectedVin = bagVinBox.Text == null ? "" : bagVinBox.Text.Trim();
+                VehicleBagImportResult res = VehicleBagStore.ImportFiles(dlg.FileNames, expectedVin);
+                ApplyBagImportResult(res);
+            }
+        }
+
+        private void ApplyBagImportResult(VehicleBagImportResult res)
+        {
+            if (res == null) return;
+            if (res.Ok) {
+                lastBagStatusKind = "imported";
+                lastBagVin = res.Vin ?? String.Empty;
+                lastBagItemCount = res.Summary != null ? res.Summary.Items.Count : res.AddedCount;
+                if (!String.IsNullOrEmpty(res.Vin)) bagVinBox.Text = res.Vin;
+            } else {
+                lastBagStatusKind = "notice";
+                lastBagErrorNotice = new InspectedNotice(res.ErrorCode, res.ErrorCode, res.ErrorArgs);
+            }
+            RefreshVehicleBags();
+        }
+
+        private void ClearSelectedOrAllBags()
+        {
+            if (Busy) return;
+            int idx = bagListBox.SelectedIndex;
+            if (idx >= 0 && idx < currentBags.Count) {
+                VehicleBagStore.ClearBag(currentBags[idx].Vin);
+            } else {
+                VehicleBagStore.ClearAllBags();
+            }
+            lastBagStatusKind = "cleared";
+            RefreshVehicleBags();
+        }
+
+        private void OpenBagsFolder()
+        {
+            if (Busy) return;
+            try {
+                WorkbenchStorage.TryEnsureSharedProtectedRoot();
+                string dir = WorkbenchStorage.VehicleBagsRoot;
+                if (Directory.Exists(dir)) {
+                    using (Process.Start("explorer.exe", "\"" + dir + "\"")) { }
+                }
+            }
+            catch (Exception) { }
+        }
+
+        private VehicleBagImportResult SaveInspectedToBag()
+        {
+            if (Busy || lastInspectReport == null || !lastInspectReport.IsValid) return null;
+            string expectedVin = verifyVinBox.Text == null ? "" : verifyVinBox.Text.Trim();
+            if (String.IsNullOrEmpty(expectedVin) && !String.IsNullOrEmpty(lastInspectReport.Vin) && VehicleBagStore.IsValidVin17(lastInspectReport.Vin)) {
+                expectedVin = lastInspectReport.Vin;
+            }
+            VehicleBagImportResult res;
+            if (lastInspectedFilePaths != null && lastInspectedFilePaths.Length > 0) {
+                res = VehicleBagStore.ImportFiles(lastInspectedFilePaths, expectedVin);
+            } else {
+                string rawText = verifyInputBox.Text ?? "";
+                string ext = rawText.TrimStart().StartsWith("<", StringComparison.Ordinal) ? ".xml" : ".json";
+                string tempFile = Path.Combine(Path.GetTempPath(), "verified-" + Guid.NewGuid().ToString("N") + ext);
+                try {
+                    File.WriteAllText(tempFile, rawText, new UTF8Encoding(false));
+                    res = VehicleBagStore.ImportFiles(new[] { tempFile }, expectedVin);
+                }
+                finally {
+                    try { if (File.Exists(tempFile)) File.Delete(tempFile); }
+                    catch (Exception) { }
+                }
+            }
+            ApplyBagImportResult(res);
+            if (res.Ok) {
+                verifyBadgeLabel.Text = String.Format(CultureInfo.InvariantCulture, InstallerText.Get("BagImported"), res.Vin, res.Summary != null ? res.Summary.Items.Count : res.AddedCount);
+                verifyBadgeLabel.ForeColor = StatusGreen;
+            } else {
+                InspectedNotice noticeItem = new InspectedNotice(res.ErrorCode, res.ErrorCode, res.ErrorArgs);
+                verifyBadgeLabel.Text = FormatInspectedNotice(noticeItem);
+                verifyBadgeLabel.ForeColor = StatusRed;
+            }
+            return res;
         }
 
         private void BrowseFolder()
@@ -974,6 +1543,7 @@ namespace Bridge.SfaPatch
             lastSettingsStatusKey = ok ? "ToolSettingsSaved" : "ToolSettingsSaveFail";
             lastSettingsError = !ok;
             RenderSettingsFeedback();
+            RenderWorkbenchSummary();
         }
 
         private void RenderSettingsFeedback()
@@ -1105,10 +1675,12 @@ namespace Bridge.SfaPatch
         private void InspectPackageFile(string filePath)
         {
             string expectedVin = verifyVinBox.Text == null ? "" : verifyVinBox.Text.Trim();
+            lastInspectedFilePaths = new[] { filePath };
             try {
                 lastInspectReport = PackageInspector.InspectFile(filePath, expectedVin);
             }
             catch (Exception) {
+                lastInspectedFilePaths = null;
                 InspectedPackageReport err = new InspectedPackageReport();
                 err.ErrorItems.Add(new InspectedNotice("ErrPkgReadFail", InstallerText.Get("ErrPkgReadFail")));
                 err.Errors.Add(InstallerText.Get("ErrPkgReadFail"));
@@ -1120,6 +1692,7 @@ namespace Bridge.SfaPatch
         private void RunTextInspection()
         {
             string expectedVin = verifyVinBox.Text == null ? "" : verifyVinBox.Text.Trim();
+            lastInspectedFilePaths = null;
             try {
                 lastInspectReport = PackageInspector.InspectText(verifyInputBox.Text, expectedVin);
             }
@@ -1134,6 +1707,7 @@ namespace Bridge.SfaPatch
 
         private void RenderInspectResult()
         {
+            verifySaveBagBtn.Enabled = !Busy && lastInspectReport != null && lastInspectReport.IsValid;
             if (lastInspectReport == null) {
                 verifyBadgeLabel.Text = "";
                 verifyBadgeLabel.ForeColor = TextMuted;
@@ -1263,6 +1837,7 @@ namespace Bridge.SfaPatch
         protected override void Dispose(bool disposing)
         {
             if (disposing) {
+                CloseActiveCapsule(false);
                 if (engine != null) engine.Dispose();
                 toolTip.Dispose();
                 for (int i = 0; i < ownedFonts.Count; i++) {
@@ -1279,6 +1854,11 @@ namespace Bridge.SfaPatch
             headerClose.Enabled = enabled;
             browse.Enabled = enabled;
             for (int i = 0; i < 3; i++) tabButtons[i].Enabled = enabled;
+            for (int i = 0; i < 2; i++) deploySubButtons[i].Enabled = enabled;
+            launchIstaBtn.Enabled = enabled;
+            bagAddBtn.Enabled = enabled;
+            bagClearBtn.Enabled = enabled && currentBags.Count > 0;
+            bagOpenDirBtn.Enabled = enabled;
             optApply.Enabled = enabled;
             optRestore.Enabled = enabled && optimizer.HasAnyBackup() > 0;
             watchBrowseBtn.Enabled = enabled;
@@ -1286,6 +1866,7 @@ namespace Bridge.SfaPatch
             settingsSaveBtn.Enabled = enabled;
             verifyOpenBtn.Enabled = enabled;
             verifyInspectBtn.Enabled = enabled;
+            verifySaveBagBtn.Enabled = enabled && lastInspectReport != null && lastInspectReport.IsValid;
             if (!enabled) {
                 install.Enabled = false;
                 restore.Enabled = false;
@@ -1331,6 +1912,7 @@ namespace Bridge.SfaPatch
                     lbl.Text = "—";
                     lbl.ForeColor = TextMuted;
                 }
+                RenderWorkbenchSummary();
                 return;
             }
             versionLabel.Text = String.IsNullOrWhiteSpace(res.istaVersion) ? "" : res.istaVersion;
@@ -1360,6 +1942,7 @@ namespace Bridge.SfaPatch
                     pair.Value.ForeColor = TextMuted;
                 }
             }
+            RenderWorkbenchSummary();
         }
 
         private void ShowNotices()

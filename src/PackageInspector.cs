@@ -769,21 +769,6 @@ namespace Bridge.IstaManualAuth
             }
         }
 
-        private static string ReadAddressString(JsonObject obj, params string[] keys)
-        {
-            string str = GetFirstNonEmptyString(obj, keys);
-            if (!String.IsNullOrEmpty(str)) return str;
-            for (int i = 0; i < keys.Length; i++) {
-                JsonNode node = GetValueIgnoreCase(obj, keys[i]);
-                if (node == null) continue;
-                long? num = node.AsInt64();
-                if (num.HasValue && num.Value >= 0) {
-                    return "0x" + num.Value.ToString("X2", CultureInfo.InvariantCulture);
-                }
-            }
-            return null;
-        }
-
         private static void InspectZipBytes(byte[] bytes, InspectedPackageReport report, DateTime utcNow)
         {
             MemoryStream ms = new MemoryStream(bytes, false);

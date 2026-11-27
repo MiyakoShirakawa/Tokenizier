@@ -84,7 +84,6 @@ namespace Bridge.IstaManualAuth
             lock (scope.Slot) {
                 if (!Object.ReferenceEquals(scope.Slot.Active, scope)) return;
                 try {
-                    // A failed calculation must not leave its partially assigned targets for a retry.
                     if (!scope.Complete) Clear(scope);
                 }
                 finally { scope.Slot.Active = null; }
@@ -109,7 +108,6 @@ namespace Bridge.IstaManualAuth
 
         private static void Clear(Scope scope)
         {
-            // The original TAL and current ECU status belong to the surrounding programming workflow.
             Property(scope.Data, "SecureTokens").SetValue(scope.Data, null, null);
             Property(scope.Data, "TargetFeatures").SetValue(scope.Data, null, null);
         }

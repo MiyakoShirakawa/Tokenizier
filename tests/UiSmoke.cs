@@ -42,8 +42,24 @@ internal static class UiSmoke
     private static void CaptureWindow(AuthWindow window, string name)
     {
         window.UpdateLayout();
-        RenderTargetBitmap bitmap = new RenderTargetBitmap((int)window.ActualWidth, (int)window.ActualHeight, 96, 96, System.Windows.Media.PixelFormats.Pbgra32);
-        bitmap.Render(window);
+        int width = Math.Max(1, (int)Math.Ceiling(window.ActualWidth > 0 ? window.ActualWidth : window.Width));
+        int height = Math.Max(1, (int)Math.Ceiling(window.ActualHeight > 0 ? window.ActualHeight : window.Height));
+        UIElement content = window.Content as UIElement;
+        if (content != null) {
+            content.Measure(new Size(width, height));
+            content.Arrange(new Rect(0, 0, width, height));
+            content.UpdateLayout();
+        }
+        System.Windows.Media.DrawingVisual dv = new System.Windows.Media.DrawingVisual();
+        using (System.Windows.Media.DrawingContext dc = dv.RenderOpen()) {
+            dc.DrawRectangle(window.Background ?? System.Windows.Media.Brushes.White, null, new Rect(0, 0, width, height));
+            if (content != null) {
+                System.Windows.Media.VisualBrush vb = new System.Windows.Media.VisualBrush(content) { Stretch = System.Windows.Media.Stretch.None };
+                dc.DrawRectangle(vb, null, new Rect(0, 0, width, height));
+            }
+        }
+        RenderTargetBitmap bitmap = new RenderTargetBitmap(width, height, 96, 96, System.Windows.Media.PixelFormats.Pbgra32);
+        bitmap.Render(dv);
         PngBitmapEncoder encoder = new PngBitmapEncoder(); encoder.Frames.Add(BitmapFrame.Create(bitmap));
         using (FileStream file = File.Create(Path.Combine(root, name + ".png"))) encoder.Save(file);
     }
@@ -83,7 +99,17 @@ internal static class UiSmoke
                 Assert(waiting.FontWeight == FontWeights.Bold, "waiting status uses bold type");
                 Assert(Children(window).OfType<TextBlock>().Any(t => System.Text.RegularExpressions.Regex.IsMatch(t.Text, @"^\d{2}:\d{2}$")), "live MM:SS countdown timer is displayed");
                 Assert(!Children(window).OfType<TextBlock>().Any(t => t.Text.Contains("拖入此处")), "no explanatory drop hint prose is shown");
-                Assert(reply.ActualWidth > 240 && reply.ActualHeight >= 200, "reply editor remains usable at dialog size");
+                Assert(Children(window).OfType<TextBlock>().Any(t => t.Text == "1. 发送请求") &&
+                       Children(window).OfType<TextBlock>().Any(t => t.Text == "2. 拖入回复") &&
+                       Children(window).OfType<TextBlock>().Any(t => t.Text == "3. 核对提交"),
+                    "3-step drag-drop cards show localized step headers");
+                Assert(Children(window).OfType<TextBlock>().Any(t => t.Text == "待导入"), "default plain overlay hides raw JSON waiting state");
+                Assert(reply.Visibility == Visibility.Collapsed, "raw JSON editor collapsed by default");
+                Click(window, "原文");
+                window.UpdateLayout();
+                Assert(reply.Visibility == Visibility.Visible && reply.ActualWidth > 240 && reply.ActualHeight >= 200, "raw toggle reveals usable reply editor at dialog size");
+                Click(window, "原文");
+                window.UpdateLayout();
                 Assert(!saveButton.IsEnabled, "blank reply cannot submit");
 
                 Click(window, "文/A");
@@ -114,7 +140,14 @@ internal static class UiSmoke
                     if (!copied) await System.Threading.Tasks.Task.Delay(100);
                 }
                 Assert(copied, "copy exports complete request text");
-                if (screenshot) CaptureWindow(window, "popup");
+                if (screenshot) {
+                    CaptureWindow(window, "popup");
+                    Click(window, "原文");
+                    window.UpdateLayout();
+                    CaptureWindow(window, "popup-raw");
+                    Click(window, "原文");
+                    window.UpdateLayout();
+                }
                 if (save) {
                     string expected = reply.Text;
                     Click(window, "提交");
@@ -185,11 +218,10 @@ internal static class UiSmoke
     [STAThread]
     private static int Main()
     {
+        System.Windows.Media.RenderOptions.ProcessRenderMode = System.Windows.Interop.RenderMode.SoftwareOnly;
         root = Path.Combine(Path.GetTempPath(), "IstaManualAuthUI-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(root);
-        string settingsPath = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), @"BridgeMobility\IstaManualAuth\settings.json");
-        bool hadSettings = File.Exists(settingsPath);
-        byte[] savedSettings = hadSettings ? File.ReadAllBytes(settingsPath) : null;
+        WorkbenchStorage.OverrideRootForTest = Path.Combine(root, "workbench-storage");
         try {
             Application app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
             RunWindow(true, false, true);
@@ -223,11 +255,7 @@ internal static class UiSmoke
         }
         catch (Exception error) { Console.Error.WriteLine(error); return 1; }
         finally {
-            try {
-                if (hadSettings) File.WriteAllBytes(settingsPath, savedSettings);
-                else if (File.Exists(settingsPath)) File.Delete(settingsPath);
-            }
-            catch (Exception) { }
+            WorkbenchStorage.OverrideRootForTest = null;
         }
     }
 
