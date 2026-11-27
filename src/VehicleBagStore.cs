@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
 using System.IO.Compression;
+using System.Security.Cryptography;
 using System.Text;
 
 namespace Bridge.IstaManualAuth
@@ -132,7 +133,9 @@ namespace Bridge.IstaManualAuth
                             byte[] raw = Convert.FromBase64String(b64);
                             if (raw.Length > 0 && raw.Length <= MaxPayloadBytes) {
                                 if (String.IsNullOrEmpty(name)) {
-                                    name = String.Equals(bundleKind, "kdsjson", StringComparison.Ordinal) ? "KdsReply.json" : "ReplyArchive.zip";
+                                    name = String.Equals(bundleKind, "kdsjson", StringComparison.Ordinal)
+                                        ? "KdsReply_" + cleanVin + "_" + ComputeShortSha256Hex(raw) + ".json"
+                                        : "ReplyArchive_" + cleanVin + "_" + ComputeShortSha256Hex(raw) + ".zip";
                                 }
                                 string dest = Path.Combine(tempDir, name);
                                 File.WriteAllBytes(dest, raw);
@@ -144,8 +147,9 @@ namespace Bridge.IstaManualAuth
                     string safeKind = SanitizeFileName(String.IsNullOrEmpty(kind) ? "Reply" : kind);
                     if (String.IsNullOrEmpty(safeKind)) safeKind = "Reply";
                     string ext = trimmed.StartsWith("<", StringComparison.Ordinal) ? ".xml" : ".json";
-                    string dest = Path.Combine(tempDir, safeKind + "_" + cleanVin + ext);
-                    File.WriteAllText(dest, rawReply, new UTF8Encoding(false));
+                    byte[] rawBytes = new UTF8Encoding(false).GetBytes(rawReply);
+                    string dest = Path.Combine(tempDir, safeKind + "_" + cleanVin + "_" + ComputeShortSha256Hex(rawBytes) + ext);
+                    File.WriteAllBytes(dest, rawBytes);
                     tempFiles.Add(dest);
                 }
                 if (tempFiles.Count == 0) return false;
@@ -284,12 +288,14 @@ namespace Bridge.IstaManualAuth
             }
 
             try {
+                Dictionary<string, string> renamedStems = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
                 for (int i = 0; i < staged.Count; i++) {
                     StagedEntry entry = staged[i];
-                    string target = Path.Combine(bagDir, entry.SafeName);
+                    string finalName = ResolveBagDestinationName(bagDir, entry, renamedStems);
+                    string target = Path.Combine(bagDir, finalName);
                     WorkbenchStorage.WriteProtectedFileAtomic(bagDir, target, entry.Bytes);
-                    itemMap[entry.SafeName] = new VehicleBagItem {
-                        FileName = entry.SafeName,
+                    itemMap[finalName] = new VehicleBagItem {
+                        FileName = finalName,
                         Kind = entry.Kind,
                         ItemCount = entry.ItemCount,
                         CertValidity = entry.CertValidity,
@@ -1000,6 +1006,79 @@ namespace Bridge.IstaManualAuth
                 if (String.Equals(pendingCerts[i].Key, name, StringComparison.OrdinalIgnoreCase)) return true;
             }
             return false;
+        }
+
+        private static string ResolveBagDestinationName(string bagDir, StagedEntry entry, Dictionary<string, string> renamedStems)
+        {
+            string safeName = entry.SafeName;
+            string stem = Path.GetFileNameWithoutExtension(safeName);
+            string ext = Path.GetExtension(safeName);
+            bool isStemPaired = String.Equals(ext, ".fsc", StringComparison.OrdinalIgnoreCase) ||
+                                String.Equals(ext, ".der", StringComparison.OrdinalIgnoreCase) ||
+                                String.Equals(ext, ".cer", StringComparison.OrdinalIgnoreCase) ||
+                                String.Equals(ext, ".crt", StringComparison.OrdinalIgnoreCase);
+
+            string mappedStem;
+            if (isStemPaired && !String.IsNullOrEmpty(stem) && renamedStems.TryGetValue(stem, out mappedStem)) {
+                string pairedName = SanitizeFileName(mappedStem + ext);
+                if (!String.IsNullOrEmpty(pairedName)) return pairedName;
+            }
+
+            if (String.Equals(ext, ".ncd", StringComparison.OrdinalIgnoreCase) ||
+                String.Equals(safeName, "fp.xml", StringComparison.OrdinalIgnoreCase)) {
+                return safeName;
+            }
+
+            string candidatePath = Path.Combine(bagDir, safeName);
+            if (!File.Exists(candidatePath)) {
+                return safeName;
+            }
+
+            try {
+                byte[] existing = WorkbenchStorage.ReadFileBytesSafe(bagDir, candidatePath, MaxPayloadBytes);
+                if (AreBytesEqual(existing, entry.Bytes)) {
+                    return safeName;
+                }
+            }
+            catch (Exception) { }
+
+            string hashedName = AppendHashToFileName(safeName, entry.Bytes);
+            if (!String.IsNullOrEmpty(hashedName)) {
+                if (isStemPaired && !String.IsNullOrEmpty(stem)) {
+                    renamedStems[stem] = Path.GetFileNameWithoutExtension(hashedName);
+                }
+                return hashedName;
+            }
+            return safeName;
+        }
+
+        private static bool AreBytesEqual(byte[] a, byte[] b)
+        {
+            if (a == null || b == null || a.Length != b.Length) return false;
+            for (int i = 0; i < a.Length; i++) {
+                if (a[i] != b[i]) return false;
+            }
+            return true;
+        }
+
+        private static string ComputeShortSha256Hex(byte[] bytes)
+        {
+            using (SHA256 sha = SHA256.Create()) {
+                byte[] hash = sha.ComputeHash(bytes ?? new byte[0]);
+                StringBuilder sb = new StringBuilder(12);
+                for (int i = 0; i < 6 && i < hash.Length; i++) {
+                    sb.Append(hash[i].ToString("x2", CultureInfo.InvariantCulture));
+                }
+                return sb.ToString();
+            }
+        }
+
+        private static string AppendHashToFileName(string fileName, byte[] bytes)
+        {
+            string stem = Path.GetFileNameWithoutExtension(fileName);
+            string ext = Path.GetExtension(fileName);
+            if (String.IsNullOrEmpty(stem)) stem = "Reply";
+            return SanitizeFileName(stem + "_" + ComputeShortSha256Hex(bytes) + ext);
         }
 
         private static string SanitizeFileName(string name)

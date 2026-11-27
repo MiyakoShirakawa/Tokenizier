@@ -463,10 +463,15 @@ internal static class CoreTests
 
         string bagReplyVin = "WBA76543210987654";
         string bagReplyJson = "{\"VIN17\":\"" + bagReplyVin + "\",\"MessageFormatVersion\":2,\"Status\":{\"Overall\":0,\"Detailed\":[]},\"TokenPackage\":[{\"Feature\":\"0x001A\",\"DiagnosisAddress\":\"0x12\",\"TokenId\":\"1\",\"TokenRaw\":\"0xAA\",\"SigningCert\":\"0xBB\"}]}";
+        string bagReplyJson2 = "{\"VIN17\":\"" + bagReplyVin + "\",\"MessageFormatVersion\":2,\"Status\":{\"Overall\":0,\"Detailed\":[]},\"TokenPackage\":[{\"Feature\":\"0x001B\",\"DiagnosisAddress\":\"0x40\",\"TokenId\":\"2\",\"TokenRaw\":\"0xCC\",\"SigningCert\":\"0xDD\"}]}";
         Check(VehicleBagStore.TrySaveVerifiedReply(bagReplyVin, "SfaPackage", bagReplyJson) &&
               VehicleBagStore.GetBag(bagReplyVin) != null &&
               VehicleBagStore.ListBagFiles(bagReplyVin).Length == 1,
             "VehicleBagStore TrySaveVerifiedReply persists verified reply into VIN bag");
+        Check(VehicleBagStore.TrySaveVerifiedReply(bagReplyVin, "SfaPackage", bagReplyJson2) &&
+              VehicleBagStore.TrySaveVerifiedReply(bagReplyVin, "SfaPackage", bagReplyJson2) &&
+              VehicleBagStore.ListBagFiles(bagReplyVin).Length == 2,
+            "VehicleBagStore TrySaveVerifiedReply preserves distinct targets of same kind without duplicating identical replies");
 
         RequestHistoryStore.ClearAll();
         byte[] histBytes1 = Encoding.UTF8.GetBytes("{\"vin17\":\"" + vin + "\",\"request\":\"first\"}");
