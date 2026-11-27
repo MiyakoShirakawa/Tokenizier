@@ -473,8 +473,8 @@ internal static class InstallerTests
                 "CapsuleExpandBtn","CapsuleRunning","CapsuleRunningVin",
                 "Browse","Install","DeployOneClickBtn","DeployUpgradeBtn","Restore","Close","Checking","Applying","Reverting",
                 "DeployChkOpt","DeployChkShortcut","DeployChkRestoreOpt","StatusUpgradeReady",
-                "ModApplied","ModNotPresent","ModUnsupported","OptEnetTitle","OptQuickTitle","OptDiagTitle","OptHygieneTitle",
-                "OptEnetDesc","OptQuickDesc","OptDiagDesc","OptHygieneDesc",
+                "ModApplied","ModNotPresent","ModUnsupported","OptEnetTitle","OptQuickTitle","OptDiagTitle","OptHygieneTitle","OptSingleTitle","OptBenchTitle",
+                "OptEnetDesc","OptQuickDesc","OptDiagDesc","OptHygieneDesc","OptSingleDesc","OptBenchDesc",
                 "OptPreset5mBtn","OptPreset10mBtn","OptPreset30mBtn",
                 "OptStateOn","OptStateOff","OptStatePartial","OptApply","OptRestore","OptReadyStatus","OptNoneSelected","ErrOptBackupCorrupt","OptCorruptResetConfirm","OptApplied","OptRestored",
                 "ToolWatchEnable","ToolAutoExport","ToolTimeout","ToolSaveSettings","ToolOpenDir","ToolSettingsSaved","ToolSettingsSaveFail",
@@ -492,14 +492,15 @@ internal static class InstallerTests
                 "ErrPkgZipNoFiles","ErrPkgZipUnknownEntry","ErrPkgZipInvalid","ErrPkgZipBadUtf8","ErrPkgXmlInvalid","ErrPkgXmlAppMismatch","ErrPkgXmlUiMismatch",
                 "ErrPkgFscInvalid","ErrPkgFscTooShort","ErrPkgFscNeedCert","ErrPkgFscBadSig","ErrPkgCertInvalid",
                 "ErrPkgCertNotYetValid","ErrPkgCertExpired",
-                "WarnPkgNonZeroOverall","WarnPkgNoFpXml","WarnPkgCertSoon","WarnPkgCertUnparsed",
+                "ErrPkgIbacVinRequired","ErrPkgIbacFormat","ErrPkgIbacKeyVersion","ErrPkgIbacInvalid","ErrPkgIbacOrderFormat","ErrPkgIbacOrderMismatch","ErrPkgIbacExpired",
+                "WarnPkgNonZeroOverall","WarnPkgNoFpXml","WarnPkgCertSoon","WarnPkgCertUnparsed","WarnPkgIbacSoon",
                 "PkgLabelKind","PkgLabelValid","PkgLabelVin","PkgLabelVinCheck","PkgLabelItems","PkgLabelStatus","PkgLabelTargets",
                 "PkgLabelCert","PkgLabelErrors","PkgLabelWarnings","PkgValidYes","PkgValidNo","PkgStatusOk","PkgStatusCode","PkgVinMatch","PkgVinMismatch","PkgMoreCount",
                 "BagPill_Sfa","BagPill_Kds","BagPill_Prot","BagPill_Diag","BagPill_Coding","BagPill_Ecu","BagPill_Fsc","BagPill_X509",
                 "PkgKind_Unknown","PkgKind_SfaToken","PkgKind_KdsOffline","PkgKind_ProgrammingProtection","PkgKind_Sec4Diag",
-                "PkgKind_SecureCodingJson","PkgKind_SecureCodingNcdZip","PkgKind_EcuValidation","PkgKind_FscSwt","PkgKind_X509Certificate",
+                "PkgKind_SecureCodingJson","PkgKind_SecureCodingNcdZip","PkgKind_EcuValidation","PkgKind_FscSwt","PkgKind_X509Certificate","PkgKind_IbacActivationCode",
                 "PkgCert_NotApplicable","PkgCert_Valid","PkgCert_ExpiringSoon","PkgCert_NotYetValid","PkgCert_Expired","PkgCert_Invalid",
-                "PkgCertRole_leaf","PkgCertRole_chain","PkgCertRole_pem","PkgCertRole_x509","PkgCertRole_fsc","PkgCertRole_ecu"
+                "PkgCertRole_leaf","PkgCertRole_chain","PkgCertRole_pem","PkgCertRole_x509","PkgCertRole_fsc","PkgCertRole_ecu","PkgCertRole_ibac"
             };
             string[] forbidden={
                 "バックエンド","Telemetry","telemetry","fallback","legacy","兼容层","内部异常","StackTrace",
@@ -738,22 +739,59 @@ internal static class InstallerTests
                         "Multi-file Verify rejects oversized files cleanly without reading into memory");
                     File.Delete(oversizedVerifyFile);
 
+                    string validIbacCode=IbacVerifier.GenerateCode("0084","8901234",DateTime.Now.Date.AddDays(30),5);
+                    window.SetToolsInputsForTest("0084:"+validIbacCode,"WBA12345678901234");
+                    window.TriggerTextInspectForTest();
+                    Button ibacSaveBtn=Controls(window).OfType<Button>().Single(b=>b.Text==InstallerText.Get("VerifySaveBagBtn"));
+                    Check(window.LastInspectReport!=null && window.LastInspectReport.IsValid &&
+                        window.LastInspectReport.Kind==InspectedPackageKind.IbacActivationCode &&
+                        !ibacSaveBtn.Enabled &&
+                        inspectResultBox.Text.Contains("0084") &&
+                        !inspectResultBox.Text.Contains("0001-01-01"),
+                        "Verify tab validates 15-digit IBAC code cleanly without 0001-01-01 and disables Save Bag");
+                    SaveControlBitmap(window,"installer-tab-verify-ibac.png");
+
                     window.SelectTab(3);
                     Check(window.ActiveTabIndex==3,"SelectTab(3) switches to Optimize tab");
+                    CheckBox[] optCheckBoxes=Controls(window).OfType<CheckBox>().Where(cb=>
+                        cb.Text==InstallerText.Get("OptEnetTitle") || cb.Text==InstallerText.Get("OptQuickTitle") ||
+                        cb.Text==InstallerText.Get("OptDiagTitle") || cb.Text==InstallerText.Get("OptHygieneTitle") ||
+                        cb.Text==InstallerText.Get("OptSingleTitle") || cb.Text==InstallerText.Get("OptBenchTitle")).ToArray();
+                    Check(optCheckBoxes.Length==6 && optCheckBoxes.Count(cb=>cb.Checked)==4,
+                        "Optimize tab displays 6 groups with 4 standard groups checked by default");
                     window.TriggerOptimizeApplyForTest();
-                    Check(mockStore.Data.Count==41 && File.Exists(optBackupPath),"Optimize Apply writes all 41 keys and backup snapshot to mock store");
+                    Check(mockStore.Data.Count==41 && File.Exists(optBackupPath),
+                        "Default Optimize Apply writes 41 standard keys to mock store");
+                    foreach(CheckBox ocb in optCheckBoxes) ocb.Checked=true;
+                    window.TriggerOptimizeApplyForTest();
+                    Check(mockStore.Data.Count==52,"Selecting all 6 Optimize groups writes all 52 keys");
+                    foreach(string code in new[] {"en-US","ja-JP","zh-CN"}) {
+                        langBtn.PerformClick();
+                        CheckBox[] localizedCbs=Controls(window).OfType<CheckBox>().Where(cb=>
+                            cb.Text==InstallerText.Get("OptEnetTitle") || cb.Text==InstallerText.Get("OptQuickTitle") ||
+                            cb.Text==InstallerText.Get("OptDiagTitle") || cb.Text==InstallerText.Get("OptHygieneTitle") ||
+                            cb.Text==InstallerText.Get("OptSingleTitle") || cb.Text==InstallerText.Get("OptBenchTitle")).ToArray();
+                        Check(localizedCbs.Length==6 && localizedCbs.All(cb=>
+                            cb.Visible && cb.Bottom<=cb.Parent.ClientSize.Height &&
+                            TextRenderer.MeasureText(cb.Text,cb.Font).Width+22<=cb.ClientSize.Width),
+                            "All 6 Optimize group checkboxes fit without clipping in "+code);
+                    }
                     SaveControlBitmap(window,"installer-tab-deploy-optimize.png");
                     window.TriggerOptimizeRestoreForTest();
                     Check(mockStore.Data.Count==0 && !File.Exists(optBackupPath),"Optimize Restore reverts mock store cleanly and removes backup");
 
-                    CheckBox[] optCheckBoxes=Controls(window).OfType<CheckBox>().Where(cb=>
+                    optCheckBoxes=Controls(window).OfType<CheckBox>().Where(cb=>
                         cb.Text==InstallerText.Get("OptEnetTitle") || cb.Text==InstallerText.Get("OptQuickTitle") ||
-                        cb.Text==InstallerText.Get("OptDiagTitle") || cb.Text==InstallerText.Get("OptHygieneTitle")).ToArray();
+                        cb.Text==InstallerText.Get("OptDiagTitle") || cb.Text==InstallerText.Get("OptHygieneTitle") ||
+                        cb.Text==InstallerText.Get("OptSingleTitle") || cb.Text==InstallerText.Get("OptBenchTitle")).ToArray();
                     foreach(CheckBox ocb in optCheckBoxes) ocb.Checked=false;
                     window.TriggerOptimizeApplyForTest();
                     Check(Controls(window).OfType<Label>().Any(l=>l.Text==InstallerText.Get("OptNoneSelected")),
                         "Optimize Apply with 0 groups checked warns user with OptNoneSelected");
-                    foreach(CheckBox ocb in optCheckBoxes) ocb.Checked=true;
+                    for(int oi=0;oi<optCheckBoxes.Length;oi++) {
+                        optCheckBoxes[oi].Checked=(optCheckBoxes[oi].Text!=InstallerText.Get("OptSingleTitle") &&
+                            optCheckBoxes[oi].Text!=InstallerText.Get("OptBenchTitle"));
+                    }
 
                     Directory.CreateDirectory(Path.GetDirectoryName(optBackupPath));
                     File.WriteAllText(optBackupPath,"{bad",new UTF8Encoding(false));
@@ -780,8 +818,8 @@ internal static class InstallerTests
                     Check(window.ActiveTabIndex==0,"one-click onboarding deploy auto-routes to Workbench tab (index 0)");
                     Check(mockStore.Data.Count==41 && File.Exists(optBackupPath),"one-click deploy enables all 41 registry optimizations");
                     Check(File.Exists(Path.Combine(testDesktop,"ISTA 离线工作台.lnk")),"one-click deploy creates desktop shortcut in isolated test folder");
-                    Check(Controls(window).OfType<Label>().Any(l=>l.Text.Contains(InstallerText.Get("WbPatchOn")) && l.Text.Contains("4/4")),
-                        "Workbench status bar reflects installed patch and 4/4 optimization state");
+                    Check(Controls(window).OfType<Label>().Any(l=>l.Text.Contains(InstallerText.Get("WbPatchOn")) && l.Text.Contains("4/6")),
+                        "Workbench status bar reflects installed patch and 4/6 optimization state");
                     SaveControlBitmap(window,"installer-"+caption.ToLowerInvariant()+".png");
                     window.SelectTab(2);
                     Check(window.LastResult.canRestore && !window.LastResult.canInstall,"installed UI offers restoration");

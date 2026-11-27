@@ -15,7 +15,9 @@ namespace Bridge.SfaPatch
         EnetProgramming = 0,
         OfflineQuickActions = 1,
         DiagnosticEnhancements = 2,
-        OfflineHygiene = 3
+        OfflineHygiene = 3,
+        SingleModuleProgramming = 4,
+        BenchLowVoltage = 5
     }
 
     public enum OptimizationGroupState
@@ -185,6 +187,13 @@ namespace Bridge.SfaPatch
 
     public sealed class IstaOptimizer
     {
+        public static readonly OptimizationGroupId[] StandardVehicleGroups = new OptimizationGroupId[] {
+            OptimizationGroupId.EnetProgramming,
+            OptimizationGroupId.OfflineQuickActions,
+            OptimizationGroupId.DiagnosticEnhancements,
+            OptimizationGroupId.OfflineHygiene
+        };
+
         public static readonly OptimizationEntry[] Entries = BuildCatalog();
         private static readonly HashSet<string> AllowedKeySet = BuildAllowedKeySet();
 
@@ -661,7 +670,20 @@ namespace Bridge.SfaPatch
                 new OptimizationEntry(OptimizationGroupId.OfflineHygiene, "BMW.Rheingold.ISTAGUI.OBFCMFEATURESWITCHER", "False"),
                 new OptimizationEntry(OptimizationGroupId.OfflineHygiene, "BMW.Rheingold.RheingoldSessionController.Logic.EnableSendingSpeedlinkData", "False"),
                 new OptimizationEntry(OptimizationGroupId.OfflineHygiene, "BMW.Rheingold.NtpTimeServer.Enabled", "False"),
-                new OptimizationEntry(OptimizationGroupId.OfflineHygiene, "BMW.Rheingold.Logging.HouseKeeping.Enabled", "True")
+                new OptimizationEntry(OptimizationGroupId.OfflineHygiene, "BMW.Rheingold.Logging.HouseKeeping.Enabled", "True"),
+
+                new OptimizationEntry(OptimizationGroupId.SingleModuleProgramming, "BMW.Rheingold.Programming.ExpertMode", "True"),
+
+                new OptimizationEntry(OptimizationGroupId.BenchLowVoltage, "BMW.Rheingold.Clamp30.Voltage.Min.Error.Pb", "0.0"),
+                new OptimizationEntry(OptimizationGroupId.BenchLowVoltage, "BMW.Rheingold.Clamp30.Voltage.Min.Warning.Pb", "0.0"),
+                new OptimizationEntry(OptimizationGroupId.BenchLowVoltage, "BMW.Rheingold.Clamp30.Voltage.Min.Error.PbNew", "0.0"),
+                new OptimizationEntry(OptimizationGroupId.BenchLowVoltage, "BMW.Rheingold.Clamp30.Voltage.Min.Warning.PbNew", "0.0"),
+                new OptimizationEntry(OptimizationGroupId.BenchLowVoltage, "BMW.Rheingold.Clamp30.Voltage.Min.Error.Lfp", "0.0"),
+                new OptimizationEntry(OptimizationGroupId.BenchLowVoltage, "BMW.Rheingold.Clamp30.Voltage.Min.Warning.Lfp", "0.0"),
+                new OptimizationEntry(OptimizationGroupId.BenchLowVoltage, "BMW.Rheingold.Clamp30.Voltage.Min.Error.LfpNcar", "0.0"),
+                new OptimizationEntry(OptimizationGroupId.BenchLowVoltage, "BMW.Rheingold.Clamp30.Voltage.Min.Warning.LfpNcar", "0.0"),
+                new OptimizationEntry(OptimizationGroupId.BenchLowVoltage, "BMW.Rheingold.ISTAGUI.Clamp15MinVoltage", "0.0"),
+                new OptimizationEntry(OptimizationGroupId.BenchLowVoltage, "BMW.Rheingold.Diagnostics.VehicleIdent.DoClampCheck", "False")
             };
         }
 

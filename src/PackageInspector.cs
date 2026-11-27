@@ -20,7 +20,8 @@ namespace Bridge.IstaManualAuth
         SecureCodingNcdZip = 6,
         EcuValidation = 7,
         FscSwt = 8,
-        X509Certificate = 9
+        X509Certificate = 9,
+        IbacActivationCode = 10
     }
 
     public enum CertValidityState
@@ -226,6 +227,10 @@ namespace Bridge.IstaManualAuth
                 InspectX509Bytes(der, "pem", report, utcNow);
                 return FinalizeReport(report, expectedVin);
             }
+            if (IbacVerifier.LooksLikeIbacInput(trimmed)) {
+                InspectIbacText(trimmed, expectedVin, report, utcNow);
+                return report;
+            }
 
             byte[] decoded;
             if (TryDecodeBase64(trimmed, out decoded) && decoded.Length > 0 && decoded.Length <= MaxPayloadBytes) {
@@ -291,8 +296,100 @@ namespace Bridge.IstaManualAuth
                 return FinalizeReport(report, expectedVin);
             }
 
+            string ibacText;
+            if (TryDecodeUtf8Ibac(bytes, out ibacText)) {
+                return InspectText(ibacText, expectedVin, report.SourceName, utcNow);
+            }
+
             AddError(report, "ErrPkgUnknownFormat", "Unsupported or unrecognized binary payload.");
             return FinalizeReport(report, expectedVin);
+        }
+
+        private static bool TryDecodeUtf8Ibac(byte[] bytes, out string text)
+        {
+            text = null;
+            byte[] clean = StripUtf8Bom(bytes);
+            if (clean.Length == 0 || clean.Length > 256) return false;
+            try {
+                UTF8Encoding strictUtf8 = new UTF8Encoding(false, true);
+                text = strictUtf8.GetString(clean);
+                return IbacVerifier.LooksLikeIbacInput(text);
+            }
+            catch (Exception) {
+                return false;
+            }
+        }
+
+        private static void InspectIbacText(string trimmed, string expectedVin, InspectedPackageReport report, DateTime utcNow)
+        {
+            report.Kind = InspectedPackageKind.IbacActivationCode;
+            DateTime compareLocal = utcNow.Kind == DateTimeKind.Utc ? utcNow.ToLocalTime() : utcNow;
+            IbacVerificationResult res = IbacVerifier.Verify(trimmed, expectedVin, compareLocal);
+
+            string normExpected = expectedVin == null ? string.Empty : expectedVin.Trim().ToUpperInvariant();
+            string unusedVin7;
+            bool hasValidExpectedVin = IbacVerifier.TryExtractVin7(normExpected, out unusedVin7);
+
+            if (res.IsValid) {
+                report.IsValid = true;
+                report.Vin = normExpected;
+                report.VinMatched = true;
+                report.ItemCount = 1;
+                report.OverallStatus = "OK";
+                report.TargetIds.Add("Order " + res.OrderCode + " (v" + res.KeyVersion.ToString(CultureInfo.InvariantCulture) + ")");
+                CertValidityState validity = (res.EndDate.Date - compareLocal.Date).TotalDays <= ExpiryWarningDays
+                    ? CertValidityState.ExpiringSoon
+                    : CertValidityState.Valid;
+                report.CertValidity = validity;
+                report.Certificates.Add(new InspectedCertInfo("ibac", "Order " + res.OrderCode, DateTime.MinValue, res.EndDate, validity));
+                if (validity == CertValidityState.ExpiringSoon) {
+                    AddWarning(
+                        report,
+                        "WarnPkgIbacSoon",
+                        String.Format(CultureInfo.InvariantCulture, "IBAC code expires within {0} days ({1:yyyy-MM-dd}).", ExpiryWarningDays, res.EndDate),
+                        ExpiryWarningDays.ToString(CultureInfo.InvariantCulture),
+                        res.EndDate.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture));
+                }
+                return;
+            }
+
+            report.IsValid = false;
+            if (res.ErrorCode == "ErrPkgIbacExpired") {
+                report.CertValidity = CertValidityState.Expired;
+                if (hasValidExpectedVin) {
+                    report.Vin = normExpected;
+                    report.VinMatched = true;
+                }
+                if (!String.IsNullOrEmpty(res.OrderCode)) {
+                    report.TargetIds.Add("Order " + res.OrderCode + " (v" + res.KeyVersion.ToString(CultureInfo.InvariantCulture) + ")");
+                    report.Certificates.Add(new InspectedCertInfo("ibac", "Order " + res.OrderCode, DateTime.MinValue, res.EndDate, CertValidityState.Expired));
+                }
+            } else if (res.ErrorCode == "ErrPkgIbacOrderMismatch") {
+                if (res.EndDate != DateTime.MinValue) {
+                    report.CertValidity = res.EndDate < compareLocal
+                        ? CertValidityState.Expired
+                        : ((res.EndDate.Date - compareLocal.Date).TotalDays <= ExpiryWarningDays ? CertValidityState.ExpiringSoon : CertValidityState.Valid);
+                    report.Certificates.Add(new InspectedCertInfo("ibac", "Order " + res.OrderCode, DateTime.MinValue, res.EndDate, report.CertValidity));
+                } else {
+                    report.CertValidity = CertValidityState.NotApplicable;
+                }
+                if (hasValidExpectedVin) {
+                    report.Vin = normExpected;
+                    report.VinMatched = true;
+                }
+                if (!String.IsNullOrEmpty(res.OrderCode)) {
+                    report.TargetIds.Add("Order " + res.OrderCode + " (v" + res.KeyVersion.ToString(CultureInfo.InvariantCulture) + ")");
+                }
+            } else if (res.ErrorCode == "ErrPkgIbacInvalid") {
+                report.CertValidity = CertValidityState.NotApplicable;
+                if (hasValidExpectedVin) {
+                    report.Vin = normExpected;
+                    report.VinMatched = false;
+                }
+            } else {
+                report.CertValidity = CertValidityState.NotApplicable;
+            }
+            AddError(report, res.ErrorCode, res.DefaultMessage, res.ErrorArgs);
         }
 
         private static void InspectJsonText(string jsonText, InspectedPackageReport report, DateTime utcNow)
@@ -1377,7 +1474,8 @@ namespace Bridge.IstaManualAuth
                     report.VinMatched = false;
                     AddError(report, "ErrPkgVinMissing", "Expected VIN '" + cleanExpected + "' could not be verified because payload contains no VIN.", cleanExpected);
                 } else {
-                    bool allowShort = report.Kind == InspectedPackageKind.FscSwt;
+                    bool allowShort = report.Kind == InspectedPackageKind.FscSwt ||
+                                      report.Kind == InspectedPackageKind.IbacActivationCode;
                     bool match = VinMatches(cleanExpected, report.Vin, allowShort);
                     report.VinMatched = match;
                     if (!match) {
@@ -1724,7 +1822,9 @@ namespace Bridge.IstaManualAuth
         private static void RecordPackageVin(InspectedPackageReport report, string vin, bool allowShortVin)
         {
             if (String.IsNullOrEmpty(vin)) return;
-            bool allowShort = allowShortVin || report.Kind == InspectedPackageKind.FscSwt;
+            bool allowShort = allowShortVin ||
+                              report.Kind == InspectedPackageKind.FscSwt ||
+                              report.Kind == InspectedPackageKind.IbacActivationCode;
             if (String.IsNullOrEmpty(report.Vin)) {
                 report.Vin = vin;
             } else if (!VinMatches(report.Vin, vin, allowShort)) {

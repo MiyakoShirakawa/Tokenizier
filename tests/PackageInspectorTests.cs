@@ -34,6 +34,7 @@ internal static class PackageInspectorTests
             RunSecureCodingTests(tempRoot);
             RunEcuValidationTests();
             RunFscAndXmlTests(tempRoot);
+            RunIbacVerificationTests(tempRoot);
             RunSecurityBoundaryTests(tempRoot);
             Console.WriteLine("Total PackageInspector checks passed: " + checks);
             return 0;
@@ -483,6 +484,92 @@ internal static class PackageInspectorTests
         byte[] crtBytes = CreateSelfSignedCert("260101000000Z", "300101000000Z", out rsa);
         InspectedPackageReport crtRep = PackageInspector.InspectBytes(crtBytes, "ca.crt", null, FixedNow);
         Check(crtRep.IsValid && crtRep.Kind == InspectedPackageKind.X509Certificate, "InspectBytes recognizes .crt certHint");
+    }
+
+    private static void RunIbacVerificationTests(string tempRoot)
+    {
+        DateTime localNow = FixedNow.Kind == DateTimeKind.Utc ? FixedNow.ToLocalTime() : FixedNow;
+        DateTime validEnd = localNow.Date.AddDays(30);
+        for (byte ver = 1; ver <= 13; ver++) {
+            string code = IbacVerifier.GenerateCode("0084", TestVin, validEnd, ver);
+            Check(code.Length == 15, "Generated IBAC v" + ver + " has 15 chars");
+            InspectedPackageReport r = PackageInspector.InspectText(code, TestVin, "ibac.txt", FixedNow);
+            Check(r.IsValid &&
+                  r.Kind == InspectedPackageKind.IbacActivationCode &&
+                  r.VinMatched == true &&
+                  r.Vin == TestVin &&
+                  r.ItemCount == 1 &&
+                  r.OverallStatus == "OK" &&
+                  r.CertValidity == CertValidityState.Valid &&
+                  r.TargetIds.Contains("Order 0084 (v" + ver + ")"),
+                "IBAC key version " + ver + " verifies validly against full VIN");
+        }
+
+        string sampleCode = IbacVerifier.GenerateCode("0084", "8901234", validEnd, 5);
+        string hyphenLowerPrefixed = "ibac: 0084:" + sampleCode.Substring(0, 5).ToLowerInvariant() + "-" +
+                                     sampleCode.Substring(5, 5).ToLowerInvariant() + "-" +
+                                     sampleCode.Substring(10, 5).ToLowerInvariant();
+        InspectedPackageReport rShortVin = PackageInspector.InspectText(hyphenLowerPrefixed, "8901234", "clipboard.txt", FixedNow);
+        Check(rShortVin.IsValid && rShortVin.Kind == InspectedPackageKind.IbacActivationCode &&
+              rShortVin.Vin == "8901234" && rShortVin.VinMatched == true,
+            "IBAC supports lowercase hyphenated IBAC:ORDER:CODE with 7-char short VIN");
+
+        string spacedOrderAndCode = "0084 " + sampleCode.Substring(0, 5) + " " + sampleCode.Substring(5, 5) + " " + sampleCode.Substring(10, 5);
+        InspectedPackageReport rSpacedOrder = PackageInspector.InspectText(spacedOrderAndCode, TestVin, "clipboard.txt", FixedNow);
+        Check(rSpacedOrder.IsValid && rSpacedOrder.Kind == InspectedPackageKind.IbacActivationCode,
+            "IBAC supports space-separated order and grouped code");
+
+        string spacedCodeOnly = sampleCode.Substring(0, 5) + " " + sampleCode.Substring(5, 5) + " " + sampleCode.Substring(10, 5);
+        InspectedPackageReport rSpacedOnly = PackageInspector.InspectText(spacedCodeOnly, TestVin, "clipboard.txt", FixedNow);
+        Check(rSpacedOnly.IsValid && rSpacedOnly.Kind == InspectedPackageKind.IbacActivationCode,
+            "IBAC supports 5+5+5 space-grouped code without order prefix");
+
+        InspectedPackageReport rOrderMismatch = PackageInspector.InspectText("0099:" + sampleCode, TestVin, "clipboard.txt", FixedNow);
+        Check(!rOrderMismatch.IsValid && rOrderMismatch.VinMatched == true &&
+              rOrderMismatch.ErrorItems.Any(e => e.Code == "ErrPkgIbacOrderMismatch" && e.Args.Length == 2 && e.Args[0] == "0099" && e.Args[1] == "0084"),
+            "IBAC rejects mismatched expected order code");
+
+        InspectedPackageReport rBadOrderFmt = PackageInspector.InspectText("ZZZZ:" + sampleCode, TestVin, "clipboard.txt", FixedNow);
+        Check(!rBadOrderFmt.IsValid && rBadOrderFmt.ErrorItems.Any(e => e.Code == "ErrPkgIbacOrderFormat"),
+            "IBAC rejects non-hex order prefix");
+
+        InspectedPackageReport rNoVin = PackageInspector.InspectText(sampleCode, "", "clipboard.txt", FixedNow);
+        Check(!rNoVin.IsValid && rNoVin.ErrorItems.Any(e => e.Code == "ErrPkgIbacVinRequired"),
+            "IBAC requires 17-char or 7-char VIN");
+
+        InspectedPackageReport rWrongVin = PackageInspector.InspectText(sampleCode, OtherVin, "clipboard.txt", FixedNow);
+        Check(!rWrongVin.IsValid && rWrongVin.VinMatched == false &&
+              rWrongVin.ErrorItems.Any(e => e.Code == "ErrPkgIbacInvalid"),
+            "IBAC rejects mismatched VIN");
+
+        string expiredCode = IbacVerifier.GenerateCode("0084", TestVin, localNow.Date.AddDays(-1), 7);
+        InspectedPackageReport rExpired = PackageInspector.InspectText(expiredCode, TestVin, "clipboard.txt", FixedNow);
+        Check(!rExpired.IsValid && rExpired.CertValidity == CertValidityState.Expired && rExpired.VinMatched == true &&
+              rExpired.ErrorItems.Any(e => e.Code == "ErrPkgIbacExpired"),
+            "IBAC rejects expired activation code with CertValidityState.Expired");
+
+        DateTime soonEnd = localNow.Date.AddDays(3);
+        string soonCode = IbacVerifier.GenerateCode("0084", TestVin, soonEnd, 9);
+        InspectedPackageReport rSoon = PackageInspector.InspectText(soonCode, TestVin, "clipboard.txt", FixedNow);
+        Check(rSoon.IsValid && rSoon.CertValidity == CertValidityState.ExpiringSoon &&
+              rSoon.WarningItems.Any(w => w.Code == "WarnPkgIbacSoon" && w.Args.Length == 2 &&
+              w.Args[1] == soonEnd.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture)),
+            "IBAC expiring within 7 days surfaces WarnPkgIbacSoon warning");
+
+        InspectedPackageReport rBadChars = PackageInspector.InspectText("IBAC:0084:INVALID_1111111", TestVin, "clipboard.txt", FixedNow);
+        Check(!rBadChars.IsValid && rBadChars.ErrorItems.Any(e => e.Code == "ErrPkgIbacFormat"),
+            "IBAC rejects invalid Base32 characters when prefixed with IBAC:");
+
+        string badVerCode = sampleCode.Substring(0, 13) + "7A";
+        InspectedPackageReport rBadVer = PackageInspector.InspectText(badVerCode, TestVin, "clipboard.txt", FixedNow);
+        Check(!rBadVer.IsValid && (rBadVer.ErrorItems.Any(e => e.Code == "ErrPkgIbacKeyVersion") || rBadVer.ErrorItems.Any(e => e.Code == "ErrPkgIbacInvalid")),
+            "IBAC rejects tampered key-version tail safely");
+
+        string ibacFile = Path.Combine(tempRoot, "ibac-sample.txt");
+        File.WriteAllText(ibacFile, sampleCode, Encoding.UTF8);
+        InspectedPackageReport rFile = PackageInspector.InspectFile(ibacFile, TestVin, FixedNow);
+        Check(rFile.IsValid && rFile.Kind == InspectedPackageKind.IbacActivationCode,
+            "PackageInspector.InspectFile supports .txt file containing IBAC code");
     }
 
     private static void RunSecurityBoundaryTests(string tempRoot)

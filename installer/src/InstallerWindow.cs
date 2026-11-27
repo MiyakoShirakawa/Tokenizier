@@ -98,7 +98,7 @@ namespace Bridge.SfaPatch
                 case "WbPatchOn": zh = "✓ 补丁：已安装"; en = "✓ Patch: Installed"; ja = "✓ パッチ：適用済"; break;
                 case "WbPatchUpgrade": zh = "! 补丁：可更新"; en = "! Patch: Update"; ja = "! パッチ：更新可"; break;
                 case "WbPatchOff": zh = "! 补丁：未安装"; en = "! Patch: Not installed"; ja = "! パッチ：未適用"; break;
-                case "WbOptSummary": zh = "优化 {0}/4"; en = "Opt {0}/4"; ja = "最適化 {0}/4"; break;
+                case "WbOptSummary": zh = "优化 {0}/6"; en = "Opt {0}/6"; ja = "最適化 {0}/6"; break;
                 case "WbWatchOn": zh = "监听：{0}"; en = "Watch: {0}"; ja = "監視：{0}"; break;
                 case "WbWatchOff": zh = "监听：未启用"; en = "Watch: Off"; ja = "監視：無効"; break;
 
@@ -140,7 +140,7 @@ namespace Bridge.SfaPatch
                 case "ModNotPresent": zh = "— 无此模块"; en = "— Absent"; ja = "— 対象外"; break;
                 case "ModUnsupported": zh = "✗ 不兼容"; en = "✗ Unsupported"; ja = "✗ 非対応"; break;
 
-                case "DeployChkOpt": zh = "同步启用全部 4 组离线优化"; en = "Also enable all 4 optimization groups"; ja = "4種の最適化を同時に適用"; break;
+                case "DeployChkOpt": zh = "同步启用 4 组常规离线优化"; en = "Also enable 4 standard optimizations"; ja = "4種の基本最適化を同時に適用"; break;
                 case "DeployChkShortcut": zh = "创建桌面快捷方式"; en = "Create desktop shortcut"; ja = "デスクトップにショートカット作成"; break;
                 case "DeployChkRestoreOpt": zh = "恢复时同步还原注册表优化"; en = "Also restore registry optimizations"; ja = "復元時にレジストリ最適化も戻す"; break;
                 case "StatusUpgradeReady": zh = "检测到新版补丁，可直接更新。"; en = "Update available; ready to upgrade."; ja = "新しいパッチへ更新できます。"; break;
@@ -165,6 +165,10 @@ namespace Bridge.SfaPatch
                 case "OptQuickDesc": zh = "在车辆管理与特殊操作中直接显示 SFA、设码、证书、KDS 与导航 FSC 入口。"; en = "Surfaces SFA, coding, cert, KDS, and navigation FSC actions directly."; ja = "車両管理画面に SFA・コーディング・証明書・KDS・ナビ FSC 項目を表示します。"; break;
                 case "OptDiagDesc": zh = "显示隐藏诊断对象、未知故障码、完整测试路径及故障内存专家视图。"; en = "Shows hidden diagnostic nodes, unknown faults, full paths, and expert view."; ja = "非表示診断項目・未知故障コード・完全パス・エキスパート表示を有効化します。"; break;
                 case "OptHygieneDesc": zh = "强制纯离线模式并关闭 FASTA、TRIC、OBFCM、Speedlink 与 NTP 联网等待。"; en = "Enforces offline mode and mutes FASTA, TRIC, OBFCM, Speedlink, and NTP waits."; ja = "純オフライン固定にし、FASTA・TRIC・OBFCM・Speedlink・NTP 通信を抑止します。"; break;
+                case "OptSingleTitle": zh = "单模块编程与设码切换"; en = "Single-Module Programming & Coding"; ja = "単体モジュール書換・コーディング切替"; break;
+                case "OptSingleDesc": zh = "在编程计划中开放单个控制单元的刷写与设码勾选，无需整车捆绑执行。"; en = "Allows selecting individual ECU flash and coding actions in the plan."; ja = "プラン画面で個別ユニットの書換・コーディング選択を許可します。"; break;
+                case "OptBenchTitle": zh = "桌面低电压限制解除"; en = "Bench Low-Voltage Bypass"; ja = "ベンチ低電圧制限解除"; break;
+                case "OptBenchDesc": zh = "下调诊断与编程最低电压门槛并跳过端子检查，适用于桌面单模块作业。"; en = "Lowers minimum voltage limits and skips terminal checks for bench setups."; ja = "診断・書換時の最低電圧閾値を緩和し、ベンチ作業での制限を解除します。"; break;
                 case "OptStateOn": zh = "✓ 已启用"; en = "✓ Active"; ja = "✓ 有効"; break;
                 case "OptStateOff": zh = "— 未启用"; en = "— Inactive"; ja = "— 未適用"; break;
                 case "OptStatePartial": zh = "! 部分启用"; en = "! Partial"; ja = "! 一部適用"; break;
@@ -249,6 +253,7 @@ namespace Bridge.SfaPatch
                 case "PkgKind_FscSwt": zh = "FSC / SWT 激活码"; en = "FSC / SWT Activation"; ja = "FSC / SWT 有効化コード"; break;
                 case "PkgKind_KdsOffline": zh = "KDS 离线防盗响应"; en = "KDS Offline"; ja = "KDS オフライン応答"; break;
                 case "PkgKind_X509Certificate": zh = "X.509 数字证书"; en = "X.509 Certificate"; ja = "X.509 証明書"; break;
+                case "PkgKind_IbacActivationCode": zh = "15 位 IBAC 激活码"; en = "15-Digit IBAC Code"; ja = "15桁 IBAC 有効化コード"; break;
 
                 case "PkgCert_NotApplicable": zh = "无"; en = "None"; ja = "なし"; break;
                 case "PkgCert_Valid": zh = "有效"; en = "Valid"; ja = "有効"; break;
@@ -263,6 +268,7 @@ namespace Bridge.SfaPatch
                 case "PkgCertRole_x509": zh = "X.509 证书"; en = "X.509 Cert"; ja = "X.509 証明書"; break;
                 case "PkgCertRole_fsc": zh = "FSC 签名证书"; en = "FSC Cert"; ja = "FSC 証明書"; break;
                 case "PkgCertRole_ecu": zh = "ECU #{0}"; en = "ECU #{0}"; ja = "ECU #{0}"; break;
+                case "PkgCertRole_ibac": zh = "IBAC 有效期"; en = "IBAC Validity"; ja = "IBAC 有効期限"; break;
 
                 case "PkgLabelKind": zh = "类型"; en = "Type"; ja = "種別"; break;
                 case "PkgLabelValid": zh = "状态"; en = "Status"; ja = "判定"; break;
@@ -337,11 +343,19 @@ namespace Bridge.SfaPatch
                 case "ErrPkgCertInvalid": zh = "证书内容无效（{0}）。"; en = "Certificate data is invalid ({0})."; ja = "証明書データ（{0}）が不正です。"; break;
                 case "ErrPkgCertNotYetValid": zh = "证书“{0}”尚未生效（生效日 {1}）。"; en = "Certificate '{0}' is not yet valid (starts {1})."; ja = "証明書「{0}」は有効期間前です（開始 {1}）。"; break;
                 case "ErrPkgCertExpired": zh = "证书“{0}”已过期（到期日 {1}）。"; en = "Certificate '{0}' has expired (expired {1})."; ja = "証明書「{0}」は期限切れです（期限 {1}）。"; break;
+                case "ErrPkgIbacVinRequired": zh = "校验 IBAC 激活码前需在上方填写车架号（17 位或后 7 位）。"; en = "Enter the 17-char VIN or last 7 characters to verify an IBAC code."; ja = "IBAC コードの検証には車台番号（17桁または下7桁）の入力が必要です。"; break;
+                case "ErrPkgIbacFormat": zh = "IBAC 激活码须为 15 位有效字符（A-Z、2-7）。"; en = "IBAC code must be 15 valid characters (A-Z, 2-7)."; ja = "IBAC コードは 15 桁の有効文字（A-Z、2-7）で入力してください。"; break;
+                case "ErrPkgIbacKeyVersion": zh = "不支持的 IBAC 密钥版本（{0}）。"; en = "Unsupported IBAC key version ({0})."; ja = "未対応の IBAC キーバージョン（{0}）です。"; break;
+                case "ErrPkgIbacInvalid": zh = "IBAC 激活码校验未通过，请核对激活码与车架号是否匹配。"; en = "IBAC verification failed; check that the code matches the VIN."; ja = "IBAC コードの検証に失敗しました。コードと車台番号を確認してください。"; break;
+                case "ErrPkgIbacOrderFormat": zh = "IBAC 工单码格式无效（需为 4 位十六进制，如 0084）。"; en = "Invalid IBAC order code format (expected 4 hex digits, e.g. 0084)."; ja = "IBAC オーダーコードの形式が不正です（4桁の16進数、例：0084）。"; break;
+                case "ErrPkgIbacOrderMismatch": zh = "IBAC 工单码不匹配：预期 {0}，解码为 {1}。"; en = "IBAC order code mismatch: expected {0}, decoded {1}."; ja = "IBAC オーダーコードが一致しません（指定：{0}、復号：{1}）。"; break;
+                case "ErrPkgIbacExpired": zh = "IBAC 激活码已过期（到期日 {0}）。"; en = "IBAC code has expired (expired {0})."; ja = "IBAC コードは有効期限切れです（期限 {0}）。"; break;
 
                 case "WarnPkgNonZeroOverall": zh = "返回状态代码 {0}，部分项目可能未就绪。"; en = "Result code is {0}; some items may not apply."; ja = "結果コード {0} のため一部適用されない場合があります。"; break;
                 case "WarnPkgNoFpXml": zh = "设码压缩包未包含车辆配置档案。"; en = "Precomputed coding archive has no vehicle order file."; ja = "コーディングアーカイブに車両構成ファイルが含まれていません。"; break;
                 case "WarnPkgCertSoon": zh = "证书“{0}”将在 {1} 天内过期（{2}）。"; en = "Certificate '{0}' expires within {1} days ({2})."; ja = "証明書「{0}」は {1} 日以内に期限切れとなります（{2}）。"; break;
                 case "WarnPkgCertUnparsed": zh = "未能解析部分证书信息（{0}）。"; en = "Could not inspect certificate details ({0})."; ja = "証明書情報（{0}）の一部を読み取れませんでした。"; break;
+                case "WarnPkgIbacSoon": zh = "IBAC 激活码将在 {0} 天内过期（{1}）。"; en = "IBAC code expires within {0} days ({1})."; ja = "IBAC コードは {0} 日以内に期限切れとなります（{1}）。"; break;
 
                 default: return fallback ?? key;
             }
@@ -1077,14 +1091,14 @@ namespace Bridge.SfaPatch
             tabHost.Controls.Add(patchRoot);
 
             Panel optRoot = new Panel { Dock = DockStyle.Fill, BackColor = CanvasGray, Visible = false, Margin = Padding.Empty };
-            TableLayoutPanel optOuter = new TableLayoutPanel { Dock = DockStyle.Fill, Padding = new Padding(18, 12, 18, 10), Margin = Padding.Empty, ColumnCount = 1, RowCount = 4 };
-            optOuter.RowStyles.Add(new RowStyle(SizeType.Absolute, 356));
+            TableLayoutPanel optOuter = new TableLayoutPanel { Dock = DockStyle.Fill, Padding = new Padding(18, 10, 18, 8), Margin = Padding.Empty, ColumnCount = 1, RowCount = 4 };
+            optOuter.RowStyles.Add(new RowStyle(SizeType.Absolute, 404));
             optOuter.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
-            optOuter.RowStyles.Add(new RowStyle(SizeType.Absolute, 28));
+            optOuter.RowStyles.Add(new RowStyle(SizeType.Absolute, 26));
             optOuter.RowStyles.Add(new RowStyle(SizeType.Absolute, 36));
 
-            Panel optCard = new Panel { Dock = DockStyle.Fill, BackColor = Color.White, Padding = new Padding(16, 10, 16, 10), Margin = Padding.Empty };
-            TableLayoutPanel optGrid = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 3, RowCount = 8, Margin = Padding.Empty };
+            Panel optCard = new Panel { Dock = DockStyle.Fill, BackColor = Color.White, Padding = new Padding(14, 6, 14, 6), Margin = Padding.Empty };
+            TableLayoutPanel optGrid = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 3, RowCount = 12, Margin = Padding.Empty };
             optGrid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 64));
             optGrid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 14));
             optGrid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 22));
@@ -1093,17 +1107,19 @@ namespace Bridge.SfaPatch
                 OptimizationGroupId.EnetProgramming,
                 OptimizationGroupId.OfflineQuickActions,
                 OptimizationGroupId.DiagnosticEnhancements,
-                OptimizationGroupId.OfflineHygiene
+                OptimizationGroupId.OfflineHygiene,
+                OptimizationGroupId.SingleModuleProgramming,
+                OptimizationGroupId.BenchLowVoltage
             };
             for (int i = 0; i < optGroups.Length; i++) {
                 OptimizationGroupId gid = optGroups[i];
                 int topRow = i * 2;
                 int descRow = i * 2 + 1;
-                optGrid.RowStyles.Add(new RowStyle(SizeType.Absolute, 34));
-                optGrid.RowStyles.Add(new RowStyle(SizeType.Absolute, 48));
+                optGrid.RowStyles.Add(new RowStyle(SizeType.Absolute, 26));
+                optGrid.RowStyles.Add(new RowStyle(SizeType.Absolute, 38));
                 CheckBox cb = new CheckBox {
                     Dock = DockStyle.Fill,
-                    Checked = true,
+                    Checked = i < 4,
                     ForeColor = TextPrimary,
                     Font = MakeFont(Font, FontStyle.Bold),
                     TextAlign = ContentAlignment.MiddleLeft
@@ -1114,7 +1130,7 @@ namespace Bridge.SfaPatch
                     Dock = DockStyle.Fill,
                     ForeColor = TextMuted,
                     Font = MakeFont(Font.FontFamily, 8.5f, FontStyle.Regular),
-                    Padding = new Padding(20, 0, 0, 6),
+                    Padding = new Padding(20, 0, 0, 2),
                     TextAlign = ContentAlignment.TopLeft
                 };
                 optChecks[gid] = cb;
@@ -1454,10 +1470,14 @@ namespace Bridge.SfaPatch
             optChecks[OptimizationGroupId.OfflineQuickActions].Text = InstallerText.Get("OptQuickTitle");
             optChecks[OptimizationGroupId.DiagnosticEnhancements].Text = InstallerText.Get("OptDiagTitle");
             optChecks[OptimizationGroupId.OfflineHygiene].Text = InstallerText.Get("OptHygieneTitle");
+            optChecks[OptimizationGroupId.SingleModuleProgramming].Text = InstallerText.Get("OptSingleTitle");
+            optChecks[OptimizationGroupId.BenchLowVoltage].Text = InstallerText.Get("OptBenchTitle");
             optDescs[OptimizationGroupId.EnetProgramming].Text = InstallerText.Get("OptEnetDesc");
             optDescs[OptimizationGroupId.OfflineQuickActions].Text = InstallerText.Get("OptQuickDesc");
             optDescs[OptimizationGroupId.DiagnosticEnhancements].Text = InstallerText.Get("OptDiagDesc");
             optDescs[OptimizationGroupId.OfflineHygiene].Text = InstallerText.Get("OptHygieneDesc");
+            optDescs[OptimizationGroupId.SingleModuleProgramming].Text = InstallerText.Get("OptSingleDesc");
+            optDescs[OptimizationGroupId.BenchLowVoltage].Text = InstallerText.Get("OptBenchDesc");
             optApply.Text = InstallerText.Get("OptApply");
             optRestore.Text = InstallerText.Get("OptRestore");
             RefreshOptimizeStatus();
@@ -2466,6 +2486,10 @@ namespace Bridge.SfaPatch
                         lbl.ForeColor = TextMuted;
                     }
                 }
+                CheckBox cb;
+                if (optChecks.TryGetValue(s.GroupId, out cb) && s.State == OptimizationGroupState.Enabled) {
+                    cb.Checked = true;
+                }
             }
             BackupInspection backupInfo = optimizer.InspectBackup();
             optRestore.Enabled = !Busy && backupInfo.Health != BackupHealth.None;
@@ -2796,7 +2820,7 @@ namespace Bridge.SfaPatch
 
         private void RenderInspectResult()
         {
-            verifySaveBagBtn.Enabled = !Busy && lastInspectReport != null && lastInspectReport.IsValid;
+            verifySaveBagBtn.Enabled = !Busy && lastInspectReport != null && lastInspectReport.IsValid && lastInspectReport.Kind != InspectedPackageKind.IbacActivationCode;
             if (lastInspectReport == null) {
                 verifyBadgeLabel.Text = "";
                 verifyBadgeLabel.ForeColor = TextMuted;
@@ -2905,7 +2929,7 @@ namespace Bridge.SfaPatch
         private static string FormatCertRole(string role)
         {
             if (String.IsNullOrEmpty(role)) return "";
-            if (role == "leaf" || role == "pem" || role == "x509" || role == "fsc") {
+            if (role == "leaf" || role == "pem" || role == "x509" || role == "fsc" || role == "ibac") {
                 return InstallerText.Get("PkgCertRole_" + role, role);
             }
             if (role.StartsWith("chain:", StringComparison.Ordinal)) {
@@ -3009,7 +3033,7 @@ namespace Bridge.SfaPatch
             preset30mBtn.Enabled = enabled;
             verifyOpenBtn.Enabled = enabled;
             verifyInspectBtn.Enabled = enabled;
-            verifySaveBagBtn.Enabled = enabled && lastInspectReport != null && lastInspectReport.IsValid;
+            verifySaveBagBtn.Enabled = enabled && lastInspectReport != null && lastInspectReport.IsValid && lastInspectReport.Kind != InspectedPackageKind.IbacActivationCode;
             chkDeployIncludeOpt.Enabled = enabled;
             chkDeployCreateShortcut.Enabled = enabled;
             UpdateDeployRestoreOptCheckbox();
@@ -3047,12 +3071,7 @@ namespace Bridge.SfaPatch
                 if (action == "Apply" && LastResult != null && LastResult.ok) {
                     if (chkDeployIncludeOpt.Checked) {
                         try {
-                            optimizer.ApplyGroups(new[] {
-                                OptimizationGroupId.EnetProgramming,
-                                OptimizationGroupId.OfflineQuickActions,
-                                OptimizationGroupId.DiagnosticEnhancements,
-                                OptimizationGroupId.OfflineHygiene
-                            });
+                            optimizer.ApplyGroups(IstaOptimizer.StandardVehicleGroups);
                         }
                         catch (Exception ex) {
                             optSyncFailed = true;
