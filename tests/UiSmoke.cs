@@ -215,6 +215,8 @@ internal static class UiSmoke
             CapturePhase1Badge("SecureCoding", "{\"fa\":\"<fa/>\",\"calcEcuData\":{\"ecuData\":[{\"btld\":\"btld_00001234_001_001_001\",\"cafd\":[\"cafd_0000aaaa_001_001_001\"]}]}}", "request.json", "authwindow-securecoding");
             CapturePhase1Badge("EcuValidation", "{\"vin\":\"TEST0000000000000\",\"ecuValidationRequest\":[{\"ecu\":\"IPB\"}]}", "ValidationRequest.json", "authwindow-ecuvalidation");
             CapturePhase1Badge("FscActivate", "{\"vin\":\"TEST0000000000000\",\"needed\":[{\"appNo\":\"009C\",\"upgradeIndex\":\"0001\"},{\"appNo\":\"00A0\",\"upgradeIndex\":\"0001\"}]}", "FscRequest.json", "authwindow-fscactivate");
+            CapturePhase1Badge("KdsOffline", "{\"vin17\":\"TEST0000000000000\",\"flow\":\"KdsOffline\"}", "KdsRequest.json", "authwindow-kdsoffline");
+            RunKdsMultiJsonStaging();
             app.Shutdown();
             Console.WriteLine("UI smoke passed. Evidence: " + root);
             return 0;
@@ -456,5 +458,74 @@ internal static class UiSmoke
         window.Loaded += delegate { timer.Start(); };
         window.ShowDialog(); timer.Stop();
         if (failure != null) throw failure;
+    }
+
+    private static void RunKdsMultiJsonStaging()
+    {
+        string vin = "TEST0000000000000";
+        string watchDir = Path.Combine(root, "kds-ui-watch");
+        Directory.CreateDirectory(watchDir);
+        Strings.CurrentLanguage = UiLanguage.ZhCn;
+        UserSettings testSettings = new UserSettings {
+            Language = "zh-CN", TimeoutSeconds = 600, WatchEnabled = true, AutoExportToWatch = false, WatchDirectory = watchDir
+        };
+        string reqPayload = "{\"vin17\":\"" + vin + "\",\"flow\":\"KdsOffline\"}";
+        AuthRequest request = AuthRequest.Create("KdsOffline", reqPayload, Encoding.UTF8.GetBytes(reqPayload), vin, "KdsRequest.json");
+        AuthWindow window = new AuthWindow(request, new CaptureStore(Path.Combine(root, "sessions-kds-ui")),
+            delegate(string text) { return new PreparedReply { KdsOfflineZipBytes = ReplyAdapter.ParseKdsOfflineArchive(request, text) }; },
+            CancellationToken.None, AuthWindow.ReplyTimeout, testSettings);
+        window.WindowStartupLocation = WindowStartupLocation.CenterScreen;
+        DispatcherTimer timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(200) };
+        string jsonText = "{\"VIN17\":\"" + vin + "\",\"MessageFormatVersion\":2,\"Token\":\"ok\"}";
+        timer.Tick += async delegate {
+            timer.Stop();
+            try {
+                TextBox box = Children(window).OfType<TextBox>().Single();
+                File.WriteAllText(Path.Combine(watchDir, "KdsId_0x12_response.json"), jsonText, new UTF8Encoding(false));
+                bool firstStaged = await WaitUntilAsync(delegate {
+                    return box.Text.Contains("KdsId_0x12_response.json") &&
+                        Children(window).OfType<TextBlock>().Any(t => t.Text == Strings.Get("StatusWatchStaged"));
+                }, 5000);
+                await System.Threading.Tasks.Task.Delay(150);
+                Assert(firstStaged && window.IsVisible && window.Outcome.Action != CaptureAction.Saved,
+                    "AuthWindow stages single KdsOffline .json without auto-submitting");
+                Button saveButton = Children(window).OfType<Button>().Single(b => Convert.ToString(b.Content) == "提交");
+                Assert(saveButton.IsEnabled && box.Text.Contains("KdsId_0x12_response.json") &&
+                    Children(window).OfType<TextBlock>().Any(t => t.Text == Strings.Get("StatusWatchStaged")),
+                    "AuthWindow keeps Submit enabled and shows StatusWatchStaged after single KdsOffline .json staging");
+
+                File.WriteAllText(Path.Combine(watchDir, "KdsId_0x40_response.json"), jsonText, new UTF8Encoding(false));
+                bool secondStaged = await WaitUntilAsync(delegate {
+                    return box.Text.Contains("KdsId_0x40_response.json");
+                }, 5000);
+                await System.Threading.Tasks.Task.Delay(150);
+                Assert(secondStaged && window.IsVisible && window.Outcome.Action != CaptureAction.Saved &&
+                    box.Text.Contains("KdsId_0x12_response.json") && box.Text.Contains("KdsId_0x40_response.json"),
+                    "AuthWindow stages both KdsOffline .json ECUs cleanly without auto-closing");
+                Click(window, "提交");
+            }
+            catch (Exception error) { failure = error; window.Close(); }
+        };
+        window.Loaded += delegate { timer.Start(); };
+        window.ShowDialog(); timer.Stop();
+        if (failure != null) throw failure;
+        Assert(window.Outcome.Action == CaptureAction.Saved && window.Outcome.Reply != null &&
+            window.Outcome.Reply.KdsOfflineZipBytes != null, "AuthWindow submits staged multi-ECU KdsOffline archive");
+        using (MemoryStream ms = new MemoryStream(window.Outcome.Reply.KdsOfflineZipBytes, false))
+        using (ZipArchive arch = new ZipArchive(ms, ZipArchiveMode.Read)) {
+            Assert(arch.Entries.Count == 2 && arch.GetEntry("KdsId_0x12_response.json") != null &&
+                arch.GetEntry("KdsId_0x40_response.json") != null,
+                "AuthWindow manual Submit delivers both KdsOffline ECUs intact");
+        }
+    }
+
+    private static async System.Threading.Tasks.Task<bool> WaitUntilAsync(Func<bool> condition, int timeoutMs)
+    {
+        DateTime deadline = DateTime.UtcNow.AddMilliseconds(timeoutMs);
+        while (DateTime.UtcNow < deadline) {
+            if (condition()) return true;
+            await System.Threading.Tasks.Task.Delay(50);
+        }
+        return condition();
     }
 }

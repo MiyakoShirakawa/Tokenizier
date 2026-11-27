@@ -131,11 +131,16 @@ internal static class AdapterTests
         try {
             Strings.CurrentLanguage = UiLanguage.ZhCn;
             string zh = Strings.Get("Submit");
+            string kdsZh = Strings.Get("BadgeKdsOffline");
             Strings.CurrentLanguage = UiLanguage.EnUs;
             string en = Strings.Get("Submit");
+            string kdsEn = Strings.Get("BadgeKdsOffline");
             Strings.CurrentLanguage = UiLanguage.JaJp;
             string ja = Strings.Get("Submit");
-            Check(zh != en && en != ja && zh != ja, "runtime language switcher supplies distinct ZH/EN/JA strings");
+            string kdsJa = Strings.Get("BadgeKdsOffline");
+            Check(zh != en && en != ja && zh != ja &&
+                kdsZh == "KDS 离线防盗" && kdsEn == "KDS Offline" && kdsJa == "KDS オフライン",
+                "runtime language switcher supplies distinct ZH/EN/JA strings including BadgeKdsOffline");
         } finally { Strings.CurrentLanguage = orig; }
 
         bool dupThrown = false;
@@ -470,6 +475,22 @@ internal static class AdapterTests
                     "WatchFolderMonitor detects companion .der + .fsc pair for FscActivate");
             }
 
+            byte[] fscBytes9CUpg2 = BuildSignedFscBytes(0x009C, 0x0002, Vin, rsa);
+            string huPayload = "{\"vin\":\"" + Vin + "\",\"flow\":\"ActivateHeadUnit\",\"needed\":[{\"appNo\":\"009C\",\"upgradeIndex\":\"0002\"}]}";
+            AuthRequest huReq = AuthRequest.Create("FscActivate", huPayload, Encoding.UTF8.GetBytes(huPayload), Vin, "FscRequest.json");
+            string huUp2Xml = "<fscProvided><vinShort>" + Vin.Substring(Vin.Length - 7) + "</vinShort><fscItem><swID><applicationNo>009C</applicationNo><upgradeIndex>0002</upgradeIndex></swID><diagnoseAddr>63</diagnoseAddr><fsc code=\"Base64\">" + Convert.ToBase64String(fscBytes9CUpg2) + "</fsc></fscItem><certificate code=\"Base64\">" + Convert.ToBase64String(certDer) + "</certificate></fscProvided>";
+            string huReqMin1Payload = "{\"vin\":\"" + Vin + "\",\"flow\":\"ActivateHeadUnit\",\"needed\":[{\"appNo\":\"009C\",\"upgradeIndex\":\"0001\"}]}";
+            AuthRequest huReqMin1 = AuthRequest.Create("FscActivate", huReqMin1Payload, Encoding.UTF8.GetBytes(huReqMin1Payload), Vin, "FscRequest.json");
+            FscImportReplyItem[] higherUi = ReplyAdapter.ParseFscImport(huReqMin1, huUp2Xml);
+            verify(higherUi.Length == 1 && higherUi[0].UpgradeIndex == 2, "ActivateHeadUnit flow accepts higher upgradeIndex >= requested");
+            deny(delegate { ReplyAdapter.ParseFscImport(huReq, validXml); }, "ActivateHeadUnit flow rejects lower upgradeIndex < requested");
+
+            string hddReqCertPayload = "{\"vin\":\"" + Vin + "\",\"flow\":\"HddDownloadFsc\",\"needed\":[{\"appNo\":\"009C\",\"upgradeIndex\":\"0001\",\"requireCert\":true}]}";
+            AuthRequest hddReqCert = AuthRequest.Create("FscActivate", hddReqCertPayload, Encoding.UTF8.GetBytes(hddReqCertPayload), Vin, "FscRequest.json");
+            string huUp2NoCertXml = "<fscProvided><vinShort>" + Vin.Substring(Vin.Length - 7) + "</vinShort><fscItem><swID><applicationNo>009C</applicationNo><upgradeIndex>0002</upgradeIndex></swID><diagnoseAddr>63</diagnoseAddr><fsc code=\"Base64\">" + Convert.ToBase64String(fscBytes9CUpg2) + "</fsc></fscItem></fscProvided>";
+            deny(delegate { ReplyAdapter.ParseFscImport(hddReqCert, huUp2NoCertXml); }, "HddDownloadFsc requireCert=true rejects higher upgradeIndex XML without certificate");
+            verify(ReplyAdapter.ParseFscImport(hddReqCert, huUp2Xml).Length == 1, "HddDownloadFsc requireCert=true accepts higher upgradeIndex XML with certificate");
+
             string emptyCertWatch = Path.Combine(root, "fsc-watch-emptycert");
             Directory.CreateDirectory(emptyCertWatch);
             File.WriteAllBytes(Path.Combine(emptyCertWatch, "00_empty.der"), new byte[0]);
@@ -482,7 +503,6 @@ internal static class AdapterTests
                 verify(gotEmptyCert.Wait(2000) && emptyCertReceived.Count > 0 && ReplyAdapter.ParseFscImport(fscReq, emptyCertReceived[0][0]).Length == 1,
                     "WatchFolderMonitor FscActivate skips 0-byte companion cert without aborting valid pair");
             }
-
             string dirtyWatchDir = Path.Combine(root, "fsc-watch-dirty");
             Directory.CreateDirectory(dirtyWatchDir);
             string staleOtherZip = Path.Combine(dirtyWatchDir, "00_other_car.zip");
@@ -615,8 +635,280 @@ internal static class AdapterTests
                 "FilterMatchingFscItems continues past earlier cert-less match to pick valid cert-bearing FSC");
             deny(delegate { ReplyAdapter.ParseFscImport(salapaReq, noCertProvidedXml); },
                 "FilterMatchingFscItems still rejects cert-less match when no cert-bearing candidate exists");
+
+            string shortVin7 = Vin.Substring(Vin.Length - 7);
+            string shortVinPayload = "{\"vin\":\"" + shortVin7 + "\"}";
+            AuthRequest shortVinReq = AuthRequest.Create("FscActivate", shortVinPayload, Encoding.UTF8.GetBytes(shortVinPayload), shortVin7, "FscRequest.json");
+            byte[] vin17DirFscZip = BuildStoredZipBytes(Vin + "/009C0001.fsc", fscBytes9C, Vin + "/cert.der", certDer);
+            string vin17DirFscBundle = "{\"__bridgeBundle\":\"fsc\",\"files\":[{\"name\":\"vin17_nav.zip\",\"b64\":\"" + Convert.ToBase64String(vin17DirFscZip) + "\"}]}";
+            FscImportReplyItem[] shortVinItems = ReplyAdapter.ParseFscImport(shortVinReq, vin17DirFscBundle);
+            verify(shortVinItems != null && shortVinItems.Length == 1 && shortVinItems[0].ApplicationNoHex == "009C",
+                "ParseFscImport with 7-char svin accepts <VIN17>/... .zip FSC bundle via VinMatches");
+
+            byte[] wrongVin17DirFscZip = BuildStoredZipBytes("WBA99999999999999/009C0001.fsc", fscBytes9C, "WBA99999999999999/cert.der", certDer);
+            string wrongVin17DirBundle = "{\"__bridgeBundle\":\"fsc\",\"files\":[{\"name\":\"wrong_vin17_nav.zip\",\"b64\":\"" + Convert.ToBase64String(wrongVin17DirFscZip) + "\"}]}";
+            deny(delegate { ReplyAdapter.ParseFscImport(shortVinReq, wrongVin17DirBundle); },
+                "ParseFscImport with 7-char svin rejects <WrongVIN17>/... .zip FSC bundle");
+
+            string topReqCertPayload = "{\"vin\":\"" + Vin + "\",\"requireCert\":true}";
+            AuthRequest topReqCert = AuthRequest.Create("FscActivate", topReqCertPayload, Encoding.UTF8.GetBytes(topReqCertPayload), Vin, "FscRequest.json");
+            deny(delegate { ReplyAdapter.ParseFscImport(topReqCert, noCertProvidedXml); },
+                "ParseFscImport rejects cert-less XML when top-level requireCert=true");
+
+            string mixedCertDupBundle = "{\"__bridgeBundle\":\"fsc\",\"files\":[{\"name\":\"00_nocert.xml\",\"b64\":\"" + Convert.ToBase64String(Encoding.UTF8.GetBytes(noCertProvidedXml)) + "\"},{\"name\":\"zz_withcert.xml\",\"b64\":\"" + Convert.ToBase64String(Encoding.UTF8.GetBytes(validXml)) + "\"}]}";
+            FscImportReplyItem[] reqCertMixed = ReplyAdapter.ParseFscImport(topReqCert, mixedCertDupBundle);
+            verify(reqCertMixed != null && reqCertMixed.Length == 1 && reqCertMixed[0].CertBytes != null && reqCertMixed[0].CertBytes.Length > 0,
+                "ParseFscImport with top-level requireCert=true picks cert-bearing duplicate over earlier cert-less XML");
+
+            string noReqCertPayload = "{\"vin\":\"" + Vin + "\"}";
+            AuthRequest noReqCert = AuthRequest.Create("FscActivate", noReqCertPayload, Encoding.UTF8.GetBytes(noReqCertPayload), Vin, "FscRequest.json");
+            FscImportReplyItem[] optCertMixed = ReplyAdapter.ParseFscImport(noReqCert, mixedCertDupBundle);
+            verify(optCertMixed != null && optCertMixed.Length == 1 && optCertMixed[0].CertBytes != null && optCertMixed[0].CertBytes.Length > 0,
+                "FilterMatchingFscItems prefers later cert-bearing duplicate even when requireCert is absent");
         }
         finally { rsa.Dispose(); }
+
+        added += RunKdsOfflineAdapterTests(root);
+
+        return added;
+    }
+
+    private static int RunKdsOfflineAdapterTests(string root)
+    {
+        int added = 0;
+        Action<bool, string> verify = delegate(bool cond, string label) { Check(cond, label); added++; };
+        Action<Action, string> deny = delegate(Action act, string label) { Reject(act, label); added++; };
+
+        string kdsReqJson = "{\"vin17\":\"" + Vin + "\",\"flow\":\"KdsOffline\"}";
+        AuthRequest kdsReq = AuthRequest.Create("KdsOffline", kdsReqJson, Encoding.UTF8.GetBytes(kdsReqJson), Vin, "KdsRequest.json");
+        RequestSummary kdsSum = RequestSummaryHelper.Summarize(kdsReq);
+        verify(kdsSum.KindLabel == Strings.Get("BadgeKdsOffline") && kdsSum.TargetsSummary == Vin,
+            "KdsOffline RequestSummary displays BadgeKdsOffline and VIN");
+
+        string leafName = "KdsId_0x12_response.json";
+        string kdsReplyJson = "{\"VIN17\":\"" + Vin + "\",\"MessageFormatVersion\":2,\"Token\":\"abc\"}";
+        string nestedZipPath = Path.Combine(root, "kds_nested.zip");
+        WriteZipFile(nestedZipPath, new System.Collections.Generic.Dictionary<string, byte[]> {
+            { "sub/dir/" + leafName, Encoding.UTF8.GetBytes(kdsReplyJson) },
+            { "readme.txt", Encoding.UTF8.GetBytes("info") }
+        });
+        byte[] cleanZip = ReplyAdapter.ParseKdsOfflineArchive(kdsReq, File.ReadAllBytes(nestedZipPath), "kds_nested.zip");
+        using (System.IO.MemoryStream ms = new System.IO.MemoryStream(cleanZip, false))
+        using (System.IO.Compression.ZipArchive arch = new System.IO.Compression.ZipArchive(ms, System.IO.Compression.ZipArchiveMode.Read)) {
+            verify(arch.Entries.Count == 1 && arch.Entries[0].FullName == leafName && arch.Entries[0].Name == leafName,
+                "ParseKdsOfflineArchive re-packs flat clean staging zip preserving leaf .json filename");
+        }
+
+        byte[] fromSingleJson = ReplyAdapter.ParseKdsOfflineArchive(kdsReq, kdsReplyJson, leafName);
+        using (System.IO.MemoryStream ms = new System.IO.MemoryStream(fromSingleJson, false))
+        using (System.IO.Compression.ZipArchive arch = new System.IO.Compression.ZipArchive(ms, System.IO.Compression.ZipArchiveMode.Read)) {
+            verify(arch.Entries.Count == 1 && arch.Entries[0].FullName == leafName,
+                "ParseKdsOfflineArchive wraps single JSON text into clean zip");
+        }
+        string kdsSingleFile = Path.Combine(root, leafName);
+        File.WriteAllText(kdsSingleFile, kdsReplyJson, new UTF8Encoding(false));
+        string[] jsonBundle = ReplyFileLoader.LoadCandidatesForKind(new[] { kdsSingleFile }, "KdsOffline");
+        byte[] fromBundleJson = ReplyAdapter.ParseKdsOfflineArchive(kdsReq, jsonBundle[0]);
+        using (System.IO.MemoryStream ms = new System.IO.MemoryStream(fromBundleJson, false))
+        using (System.IO.Compression.ZipArchive arch = new System.IO.Compression.ZipArchive(ms, System.IO.Compression.ZipArchiveMode.Read)) {
+            verify(arch.Entries.Count == 1 && arch.Entries[0].FullName == leafName,
+                "KdsOffline single .json via ReplyFileLoader preserves KdsId leaf name cleanly");
+        }
+        string[] zipBundle = ReplyFileLoader.LoadCandidatesForKind(new[] { nestedZipPath }, "KdsOffline");
+        verify(ReplyAdapter.ParseKdsOfflineArchive(kdsReq, zipBundle[0]).Length > 0,
+            "KdsOffline .zip via ReplyFileLoader validates and re-packs cleanly");
+
+        string traversalZip = Path.Combine(root, "kds_slip.zip");
+        WriteZipFile(traversalZip, new System.Collections.Generic.Dictionary<string, byte[]> {
+            { "../" + leafName, Encoding.UTF8.GetBytes(kdsReplyJson) }
+        });
+        deny(delegate { ReplyAdapter.ParseKdsOfflineArchive(kdsReq, File.ReadAllBytes(traversalZip), "slip.zip"); }, "KdsOffline rejects ../ traversal entry");
+
+        string rootedZip = Path.Combine(root, "kds_rooted.zip");
+        WriteZipFile(rootedZip, new System.Collections.Generic.Dictionary<string, byte[]> {
+            { "/abs/" + leafName, Encoding.UTF8.GetBytes(kdsReplyJson) }
+        });
+        deny(delegate { ReplyAdapter.ParseKdsOfflineArchive(kdsReq, File.ReadAllBytes(rootedZip), "rooted.zip"); }, "KdsOffline rejects rooted zip entry");
+
+        string noJsonZip = Path.Combine(root, "kds_nojson.zip");
+        WriteZipFile(noJsonZip, new System.Collections.Generic.Dictionary<string, byte[]> {
+            { "readme.txt", Encoding.UTF8.GetBytes("hello") }
+        });
+        deny(delegate { ReplyAdapter.ParseKdsOfflineArchive(kdsReq, File.ReadAllBytes(noJsonZip), "nojson.zip"); }, "KdsOffline rejects zip without .json entries");
+
+        string dupKeyZip = Path.Combine(root, "kds_dupkey.zip");
+        WriteZipFile(dupKeyZip, new System.Collections.Generic.Dictionary<string, byte[]> {
+            { leafName, Encoding.UTF8.GetBytes("{\"VIN17\":\"" + Vin + "\",\"a\":1,\"a\":2}") }
+        });
+        deny(delegate { ReplyAdapter.ParseKdsOfflineArchive(kdsReq, File.ReadAllBytes(dupKeyZip), "dup.zip"); }, "KdsOffline enforces StrictJson duplicate key rejection inside zip");
+
+        string wrongVinZip = Path.Combine(root, "kds_wrongvin.zip");
+        WriteZipFile(wrongVinZip, new System.Collections.Generic.Dictionary<string, byte[]> {
+            { leafName, Encoding.UTF8.GetBytes("{\"VIN17\":\"WRONG000000000001\"}") }
+        });
+        deny(delegate { ReplyAdapter.ParseKdsOfflineArchive(kdsReq, File.ReadAllBytes(wrongVinZip), "wrongvin.zip"); }, "KdsOffline rejects VIN17 mismatch inside zip");
+
+        System.Collections.Generic.Dictionary<string, byte[]> manyEntries = new System.Collections.Generic.Dictionary<string, byte[]>();
+        for (int i = 0; i < 65; i++) manyEntries["KdsId_0x" + i.ToString() + "_res.json"] = Encoding.UTF8.GetBytes(kdsReplyJson);
+        string tooManyZip = Path.Combine(root, "kds_65.zip");
+        WriteZipFile(tooManyZip, manyEntries);
+        deny(delegate { ReplyAdapter.ParseKdsOfflineArchive(kdsReq, File.ReadAllBytes(tooManyZip), "many.zip"); }, "KdsOffline rejects archive exceeding 64 entries");
+
+        deny(delegate { ReplyAdapter.ParseKdsOfflineArchive(kdsReq, "{\"VIN17\":\"WRONG000000000001\"}"); }, "KdsOffline rejects mismatched VIN17 JSON");
+        deny(delegate { ReplyAdapter.ParseKdsOfflineArchive(kdsReq, kdsReqJson, "KdsRequest.json"); }, "KdsOffline rejects KdsRequest.json echoed as reply");
+        deny(delegate { ReplyAdapter.ParseKdsOfflineArchive(kdsReq, "{\"VIN17\":\"" + Vin + "\"}", leafName); }, "KdsOffline rejects bare VIN17-only JSON without response fields");
+        deny(delegate { ReplyAdapter.ParseKdsOfflineArchive(kdsReq, kdsReplyJson); }, "KdsOffline rejects raw pasted JSON lacking KdsId");
+
+        string derivedJson = "{\"VIN17\":\"" + Vin + "\",\"KdsId\":\"0x12\",\"MessageFormatVersion\":2,\"Token\":\"abc\"}";
+        byte[] derivedZip = ReplyAdapter.ParseKdsOfflineArchive(kdsReq, derivedJson);
+        using (System.IO.MemoryStream ms = new System.IO.MemoryStream(derivedZip, false))
+        using (System.IO.Compression.ZipArchive arch = new System.IO.Compression.ZipArchive(ms, System.IO.Compression.ZipArchiveMode.Read)) {
+            verify(arch.Entries.Count == 1 && arch.Entries[0].FullName == "KdsId_0x12_response.json",
+                "ParseKdsOfflineArchive derives KdsId_0x<dec>_response.json from JSON KdsId field");
+        }
+
+        string zeroNonJsonZip = Path.Combine(root, "kds_zero_readme.zip");
+        WriteZipFile(zeroNonJsonZip, new System.Collections.Generic.Dictionary<string, byte[]> {
+            { "README.txt", new byte[0] },
+            { leafName, Encoding.UTF8.GetBytes(kdsReplyJson) }
+        });
+        verify(ReplyAdapter.ParseKdsOfflineArchive(kdsReq, File.ReadAllBytes(zeroNonJsonZip), "kds_zero_readme.zip").Length > 0,
+            "ParseKdsOfflineArchive tolerates 0-byte non-JSON files in ZIP");
+
+        string badEntryNameZip = Path.Combine(root, "kds_badname.zip");
+        WriteZipFile(badEntryNameZip, new System.Collections.Generic.Dictionary<string, byte[]> {
+            { "random.json", Encoding.UTF8.GetBytes(kdsReplyJson) }
+        });
+        deny(delegate { ReplyAdapter.ParseKdsOfflineArchive(kdsReq, File.ReadAllBytes(badEntryNameZip), "kds_badname.zip"); },
+            "ParseKdsOfflineArchive rejects ZIP entry missing KdsId filename pattern and JSON KdsId");
+
+        verify(typeof(EntryPoints).GetMethod("TryCollectKdsOfflineFromDirectory", BindingFlags.Static | BindingFlags.NonPublic | BindingFlags.Public) == null,
+            "KdsOffline removes stale pre-scan helper TryCollectKdsOfflineFromDirectory");
+
+        string kdsSeqWatch = Path.Combine(root, "kds-watch-seq");
+        Directory.CreateDirectory(kdsSeqWatch);
+        File.WriteAllText(Path.Combine(kdsSeqWatch, "KdsId_0x99_preexisting.json"), kdsReplyJson, new UTF8Encoding(false));
+        File.WriteAllText(Path.Combine(kdsSeqWatch, "KdsRequest.json"), kdsReqJson, new UTF8Encoding(false));
+        System.Collections.Generic.List<string[]> seqRec = new System.Collections.Generic.List<string[]>();
+        using (System.Threading.AutoResetEvent gotSeq = new System.Threading.AutoResetEvent(false))
+        using (WatchFolderMonitor monSeq = new WatchFolderMonitor(kdsSeqWatch, kdsReq, false, delegate(string[] c) { seqRec.Add(c); gotSeq.Set(); })) {
+            File.WriteAllText(Path.Combine(kdsSeqWatch, "KdsId_0x12_response.json"), kdsReplyJson, new UTF8Encoding(false));
+            monSeq.ScanNow();
+            verify(gotSeq.WaitOne(2000) && seqRec.Count == 1 && seqRec[0][0].StartsWith("{\"__bridgeBundle\":\"kdsjson\"", StringComparison.Ordinal),
+                "WatchFolderMonitor delivers first KdsOffline .json arrival as kdsjson");
+            File.WriteAllText(Path.Combine(kdsSeqWatch, "KdsId_0x40_response.json"), kdsReplyJson, new UTF8Encoding(false));
+            monSeq.ScanNow();
+            verify(gotSeq.WaitOne(2000) && seqRec.Count == 2 && seqRec[1][0].StartsWith("{\"__bridgeBundle\":\"kdsfiles\"", StringComparison.Ordinal),
+                "WatchFolderMonitor re-collects earlier + new KdsOffline .json arrivals into kdsfiles");
+            byte[] seqZip = ReplyAdapter.ParseKdsOfflineArchive(kdsReq, seqRec[1][0]);
+            using (System.IO.MemoryStream ms = new System.IO.MemoryStream(seqZip, false))
+            using (System.IO.Compression.ZipArchive arch = new System.IO.Compression.ZipArchive(ms, System.IO.Compression.ZipArchiveMode.Read)) {
+                verify(arch.Entries.Count == 2 && arch.GetEntry("KdsId_0x12_response.json") != null &&
+                    arch.GetEntry("KdsId_0x40_response.json") != null &&
+                    arch.GetEntry("KdsId_0x99_preexisting.json") == null,
+                    "WatchFolderMonitor sequential KdsOffline preserves both dropped ECUs while ignoring preexisting file");
+            }
+        }
+
+        string kdsWatch = Path.Combine(root, "kds-watch");
+        Directory.CreateDirectory(kdsWatch);
+        File.WriteAllText(Path.Combine(kdsWatch, "preexisting_unrelated.json"), "{\"note\":\"old\"}", new UTF8Encoding(false));
+        System.Collections.Generic.List<string[]> kdsWatchRec = new System.Collections.Generic.List<string[]>();
+        using (System.Threading.ManualResetEventSlim gotKds = new System.Threading.ManualResetEventSlim(false))
+        using (WatchFolderMonitor mon = new WatchFolderMonitor(kdsWatch, kdsReq, false, delegate(string[] c) { kdsWatchRec.Add(c); gotKds.Set(); })) {
+            File.Copy(nestedZipPath, Path.Combine(kdsWatch, "reply_kds.zip"));
+            mon.ScanNow();
+            verify(gotKds.Wait(2000) && kdsWatchRec.Count > 0 && ReplyAdapter.ParseKdsOfflineArchive(kdsReq, kdsWatchRec[0][0]).Length > 0,
+                "WatchFolderMonitor detects .zip reply for KdsOffline");
+        }
+
+        string kdsMultiWatch = Path.Combine(root, "kds-watch-multi");
+        Directory.CreateDirectory(kdsMultiWatch);
+        File.WriteAllText(Path.Combine(kdsMultiWatch, "00_stale.json"), "{\"stale\":true}", new UTF8Encoding(false));
+        System.Collections.Generic.List<string[]> kdsMultiRec = new System.Collections.Generic.List<string[]>();
+        using (System.Threading.ManualResetEventSlim gotMulti = new System.Threading.ManualResetEventSlim(false))
+        using (WatchFolderMonitor monMulti = new WatchFolderMonitor(kdsMultiWatch, kdsReq, false, delegate(string[] c) { kdsMultiRec.Add(c); gotMulti.Set(); })) {
+            File.WriteAllText(Path.Combine(kdsMultiWatch, "KdsId_0x12_response.json"), kdsReplyJson, new UTF8Encoding(false));
+            File.WriteAllText(Path.Combine(kdsMultiWatch, "KdsId_0x40_response.json"), kdsReplyJson, new UTF8Encoding(false));
+            monMulti.ScanNow();
+            verify(gotMulti.Wait(2000) && kdsMultiRec.Count > 0, "WatchFolderMonitor triggers on Stage 2 multi-JSON KdsOffline files");
+            byte[] stage2PackedZip = ReplyAdapter.ParseKdsOfflineArchive(kdsReq, kdsMultiRec[0][0]);
+            using (System.IO.MemoryStream ms = new System.IO.MemoryStream(stage2PackedZip, false))
+            using (System.IO.Compression.ZipArchive arch = new System.IO.Compression.ZipArchive(ms, System.IO.Compression.ZipArchiveMode.Read)) {
+                verify(arch.Entries.Count == 2 && arch.GetEntry("KdsId_0x12_response.json") != null && arch.GetEntry("KdsId_0x40_response.json") != null,
+                    "WatchFolderMonitor Stage 2 KdsOffline aggregates multi-JSON while ignoring pre-existing JSON");
+            }
+        }
+
+        string hex18Json = "{\"VIN17\":\"" + Vin + "\",\"KdsId\":18,\"MessageFormatVersion\":2,\"Token\":\"abc\"}";
+        byte[] hex18Zip = ReplyAdapter.ParseKdsOfflineArchive(kdsReq, hex18Json);
+        using (System.IO.MemoryStream ms = new System.IO.MemoryStream(hex18Zip, false))
+        using (System.IO.Compression.ZipArchive arch = new System.IO.Compression.ZipArchive(ms, System.IO.Compression.ZipArchiveMode.Read)) {
+            verify(arch.Entries.Count == 1 && arch.GetEntry("KdsId_0x12_response.json") != null,
+                "ResolveKdsEntryName formats integer KdsId 18 as hex KdsId_0x12_response.json");
+        }
+
+        string hex64Json = "{\"VIN17\":\"" + Vin + "\",\"KdsId\":64,\"MessageFormatVersion\":2,\"Token\":\"abc\"}";
+        byte[] hex64Zip = ReplyAdapter.ParseKdsOfflineArchive(kdsReq, hex64Json);
+        using (System.IO.MemoryStream ms = new System.IO.MemoryStream(hex64Zip, false))
+        using (System.IO.Compression.ZipArchive arch = new System.IO.Compression.ZipArchive(ms, System.IO.Compression.ZipArchiveMode.Read)) {
+            verify(arch.Entries.Count == 1 && arch.GetEntry("KdsId_0x40_response.json") != null,
+                "ResolveKdsEntryName formats integer KdsId 64 as hex KdsId_0x40_response.json");
+        }
+
+        string hex26Json = "{\"VIN17\":\"" + Vin + "\",\"KdsId\":26,\"MessageFormatVersion\":2,\"Token\":\"abc\"}";
+        deny(delegate { ReplyAdapter.ParseKdsOfflineArchive(kdsReq, hex26Json); },
+            "ResolveKdsEntryName rejects integer KdsId 26 (0x1A) incompatible with native digit regex");
+
+        byte[] largeKdsZip = BuildStoredZipBytes(leafName, Encoding.UTF8.GetBytes(kdsReplyJson), "padding_large.bin", new byte[13000000]);
+        string largeKdsBundle = "{\"__bridgeBundle\":\"kdszip\",\"name\":\"large_kds.zip\",\"b64\":\"" + Convert.ToBase64String(largeKdsZip) + "\"}";
+        verify(largeKdsBundle.Length > 16 * 1024 * 1024, "Large kdszip bundle string exceeds 16 MB Base64 char threshold");
+        verify(ReplyAdapter.ParseKdsOfflineArchive(kdsReq, largeKdsBundle).Length > 0,
+            "ReplyAdapter.ParseKdsOfflineArchive accepts >16 MB Base64 kdszip bundle");
+
+        string paddedVinJson = "{\"VIN17\":\" " + Vin + " \",\"MessageFormatVersion\":2,\"Token\":\"abc\"}";
+        deny(delegate { ReplyAdapter.ParseKdsOfflineArchive(kdsReq, paddedVinJson); },
+            "RequireKdsVin17 rejects whitespace-padded VIN17 matching native untrimmed ValidateResponseFile");
+
+        byte[] dupSamePatternZip = BuildStoredZipBytes(
+            "KdsId_0x12_attempt1.json", Encoding.UTF8.GetBytes(kdsReplyJson),
+            "KdsId_0x12_attempt2.json", Encoding.UTF8.GetBytes(kdsReplyJson));
+        deny(delegate { ReplyAdapter.ParseKdsOfflineArchive(kdsReq, dupSamePatternZip, "dup1.zip"); },
+            "ParseKdsOfflineArchive rejects duplicate numeric KdsId across distinct zip filenames");
+
+        byte[] dupZeroPadZip = BuildStoredZipBytes(
+            "KdsId_0x12_a.json", Encoding.UTF8.GetBytes(kdsReplyJson),
+            "KdsId_0x012_b.json", Encoding.UTF8.GetBytes(kdsReplyJson));
+        deny(delegate { ReplyAdapter.ParseKdsOfflineArchive(kdsReq, dupZeroPadZip, "dup2.zip"); },
+            "ParseKdsOfflineArchive rejects duplicate numeric KdsId with zero-padded hex 0x012 in zip");
+
+        byte[] kds18JsonBytes = Encoding.UTF8.GetBytes("{\"VIN17\":\"" + Vin + "\",\"KdsId\":18,\"MessageFormatVersion\":2,\"Token\":\"abc\"}");
+        byte[] dupMixedZip = BuildStoredZipBytes(
+            "KdsId_0x12_custom.json", Encoding.UTF8.GetBytes(kdsReplyJson),
+            "retry.json", kds18JsonBytes);
+        deny(delegate { ReplyAdapter.ParseKdsOfflineArchive(kdsReq, dupMixedZip, "dup3.zip"); },
+            "ParseKdsOfflineArchive rejects duplicate numeric KdsId mixing filename and JSON KdsId in zip");
+
+        string dupKdsFiles1 = "{\"__bridgeBundle\":\"kdsfiles\",\"files\":[" +
+            "{\"name\":\"KdsId_0x12_attempt1.json\",\"b64\":\"" + Convert.ToBase64String(Encoding.UTF8.GetBytes(kdsReplyJson)) + "\"}," +
+            "{\"name\":\"KdsId_0x12_attempt2.json\",\"b64\":\"" + Convert.ToBase64String(Encoding.UTF8.GetBytes(kdsReplyJson)) + "\"}" +
+            "]}";
+        deny(delegate { ReplyAdapter.ParseKdsOfflineArchive(kdsReq, dupKdsFiles1); },
+            "ParseKdsOfflineArchive kdsfiles rejects duplicate numeric KdsId across distinct filenames");
+
+        string dupKdsFiles2 = "{\"__bridgeBundle\":\"kdsfiles\",\"files\":[" +
+            "{\"name\":\"KdsId_0x12_a.json\",\"b64\":\"" + Convert.ToBase64String(Encoding.UTF8.GetBytes(kdsReplyJson)) + "\"}," +
+            "{\"name\":\"KdsId_0x012_b.json\",\"b64\":\"" + Convert.ToBase64String(Encoding.UTF8.GetBytes(kdsReplyJson)) + "\"}" +
+            "]}";
+        deny(delegate { ReplyAdapter.ParseKdsOfflineArchive(kdsReq, dupKdsFiles2); },
+            "ParseKdsOfflineArchive kdsfiles rejects zero-padded 0x012 duplicate KdsId");
+
+        string dupKdsFiles3 = "{\"__bridgeBundle\":\"kdsfiles\",\"files\":[" +
+            "{\"name\":\"KdsId_0x12_custom.json\",\"b64\":\"" + Convert.ToBase64String(Encoding.UTF8.GetBytes(kdsReplyJson)) + "\"}," +
+            "{\"name\":\"retry.json\",\"b64\":\"" + Convert.ToBase64String(kds18JsonBytes) + "\"}" +
+            "]}";
+        deny(delegate { ReplyAdapter.ParseKdsOfflineArchive(kdsReq, dupKdsFiles3); },
+            "ParseKdsOfflineArchive kdsfiles rejects mixed filename and JSON KdsId collision");
 
         return added;
     }

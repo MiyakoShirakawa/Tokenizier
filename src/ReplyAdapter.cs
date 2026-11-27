@@ -18,6 +18,7 @@ namespace Bridge.IstaManualAuth
         internal Sec4DiagReplyPayload CertificatePayload;
         internal object CertificateResponse;
         internal byte[] TokenBytes;
+        internal byte[] KdsOfflineZipBytes;
         internal SecureCodingReplyPayload SecureCodingPayload;
         internal string EcuValidationJsonText;
         internal FscImportReplyItem[] FscItems;
@@ -74,6 +75,7 @@ namespace Bridge.IstaManualAuth
             if (kind == "SfaPackage") return Strings.Get("KindSfaPackage");
             if (kind == "SfaNewFeature") return Strings.Get("KindSfaNewFeature");
             if (kind == "KdsToken") return Strings.Get("KindKds");
+            if (kind == "KdsOffline") return Strings.Get("BadgeKdsOffline");
             if (kind == "SecureCoding") return Strings.Get("KindSecureCoding");
             if (kind == "EcuValidation") return Strings.Get("KindEcuValidation");
             if (kind == "FscActivate") return Strings.Get("KindFscActivate");
@@ -99,6 +101,7 @@ namespace Bridge.IstaManualAuth
                 if (request.Kind == "SecureCoding") return ExtractSecureCodingTargets(obj);
                 if (request.Kind == "EcuValidation") return ExtractEcuValidationTargets(obj);
                 if (request.Kind == "FscActivate") return ExtractFscTargets(obj);
+                if (request.Kind == "KdsOffline") return String.IsNullOrEmpty(request.Vin) ? Strings.Get("BadgeKdsOffline") : request.Vin;
                 JsonArray groups = obj["TokenRequests"] as JsonArray;
                 if (groups == null || groups.Count == 0) return Strings.Get("TargetsNone");
                 List<string> items = new List<string>();
@@ -241,6 +244,315 @@ namespace Bridge.IstaManualAuth
 
     internal static class ReplyAdapter
     {
+        private static readonly System.Text.RegularExpressions.Regex KdsFileNameRegex =
+            new System.Text.RegularExpressions.Regex(@"KdsId_0x(?<KdsId>\d+)_", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+
+        internal static byte[] ParseKdsOfflineArchive(AuthRequest request, byte[] rawBytes, string sourceFileName)
+        {
+            if (request == null || request.Kind != "KdsOffline")
+                throw new InvalidOperationException(Strings.Get("ErrRequestMismatch"));
+            request.Verify();
+            if (String.IsNullOrWhiteSpace(request.Vin))
+                throw new InvalidOperationException(Strings.Get("ErrReqVehicleMismatch"));
+            if (rawBytes == null || rawBytes.Length == 0)
+                throw new InvalidOperationException(Strings.Get("ErrReplyEmpty"));
+            if (rawBytes.Length > WatchFolderMonitorMaxPayloadBytes())
+                throw new InvalidOperationException(Strings.Get("ErrZipTooLarge"));
+
+            bool isZip = (sourceFileName != null && sourceFileName.EndsWith(".zip", StringComparison.OrdinalIgnoreCase)) || LooksLikeZip(rawBytes);
+            if (isZip)
+                return ParseAndRepackKdsZip(request, rawBytes);
+
+            string jsonText;
+            try { jsonText = DecodeUtf8Strict(rawBytes); }
+            catch (DecoderFallbackException) { throw new InvalidOperationException(Strings.Get("ErrReplyFormat")); }
+            catch (ArgumentException) { throw new InvalidOperationException(Strings.Get("ErrReplyFormat")); }
+            return ParseKdsOfflineArchive(request, jsonText, sourceFileName);
+        }
+
+        internal static byte[] ParseKdsOfflineArchive(AuthRequest request, string text, string sourceFileName = null)
+        {
+            if (request == null || request.Kind != "KdsOffline")
+                throw new InvalidOperationException(Strings.Get("ErrRequestMismatch"));
+            request.Verify();
+            if (String.IsNullOrWhiteSpace(request.Vin))
+                throw new InvalidOperationException(Strings.Get("ErrReqVehicleMismatch"));
+            if (String.IsNullOrWhiteSpace(text))
+                throw new InvalidOperationException(Strings.Get("ErrReplyEmpty"));
+
+            JsonObject obj = ReadObject(text);
+            string bundleType = GetStringIgnoreCase(obj, "__bridgeBundle");
+            if (String.Equals(bundleType, "kdszip", StringComparison.Ordinal)) {
+                string zipB64 = RequireString(obj, "b64");
+                byte[] zipBytes;
+                try { zipBytes = Convert.FromBase64String(zipB64); }
+                catch (FormatException) { throw new InvalidOperationException(Strings.Get("ErrReplyFormat")); }
+                return ParseAndRepackKdsZip(request, zipBytes);
+            }
+            if (String.Equals(bundleType, "kdsjson", StringComparison.Ordinal)) {
+                string jsonB64 = RequireString(obj, "b64");
+                byte[] jsonBytes;
+                try { jsonBytes = Convert.FromBase64String(jsonB64); }
+                catch (FormatException) { throw new InvalidOperationException(Strings.Get("ErrReplyFormat")); }
+                return ParseKdsSingleJsonToZip(request, jsonBytes, GetStringIgnoreCase(obj, "name"));
+            }
+            if (String.Equals(bundleType, "kdsfiles", StringComparison.Ordinal)) {
+                JsonArray arr = RequestSummaryHelper.GetValueIgnoreCase(obj, "files") as JsonArray;
+                if (arr == null || arr.Count == 0)
+                    throw new InvalidOperationException(Strings.Get("ErrZipNoJson"));
+                if (arr.Count > 64)
+                    throw new InvalidOperationException(Strings.Get("ErrZipTooLarge"));
+                Dictionary<string, byte[]> cleanEntries = new Dictionary<string, byte[]>(StringComparer.OrdinalIgnoreCase);
+                HashSet<int> seenKdsIds = new HashSet<int>();
+                long total = 0;
+                for (int i = 0; i < arr.Count; i++) {
+                    JsonObject item = arr[i] as JsonObject;
+                    if (item == null) throw new InvalidOperationException(Strings.Get("ErrReplyFormat"));
+                    string rawName = RequireString(item, "name");
+                    string b64 = RequireString(item, "b64");
+                    byte[] raw;
+                    try { raw = Convert.FromBase64String(b64); }
+                    catch (FormatException) { throw new InvalidOperationException(Strings.Get("ErrReplyFormat")); }
+                    if (raw.Length == 0)
+                        throw new InvalidOperationException(Strings.Get("ErrReplyIncomplete"));
+                    total += raw.Length;
+                    if (raw.Length > WatchFolderMonitorMaxPayloadBytes() || total > WatchFolderMonitorMaxPayloadBytes())
+                        throw new InvalidOperationException(Strings.Get("ErrZipTooLarge"));
+                    JsonObject parsed;
+                    byte[] validated = ValidateKdsJsonEntryBytes(request, raw, out parsed);
+                    int entryKdsId;
+                    string entryName = ResolveKdsEntryName(rawName, parsed, out entryKdsId);
+                    if (!seenKdsIds.Add(entryKdsId) || cleanEntries.ContainsKey(entryName))
+                        throw new InvalidOperationException(Strings.Get("ErrReplyFormat"));
+                    cleanEntries[entryName] = validated;
+                }
+                return PackFlatJsonZip(cleanEntries);
+            }
+
+            ValidateKdsResponseObject(obj, request.Vin);
+            int unusedKdsId;
+            string leafName = ResolveKdsEntryName(sourceFileName, obj, out unusedKdsId);
+            byte[] utf8 = new UTF8Encoding(false, true).GetBytes(text);
+            if (utf8.Length > WatchFolderMonitorMaxPayloadBytes())
+                throw new InvalidOperationException(Strings.Get("ErrZipTooLarge"));
+            Dictionary<string, byte[]> single = new Dictionary<string, byte[]>(StringComparer.OrdinalIgnoreCase);
+            single[leafName] = utf8;
+            return PackFlatJsonZip(single);
+        }
+
+        internal static bool TryValidateKdsJsonEntry(AuthRequest request, byte[] rawBytes, string sourceFileName,
+            out string entryName, out int kdsId, out byte[] validatedBytes)
+        {
+            entryName = null;
+            kdsId = -1;
+            validatedBytes = null;
+            try {
+                if (request == null || rawBytes == null || rawBytes.Length == 0 || rawBytes.Length > WatchFolderMonitorMaxPayloadBytes())
+                    return false;
+                JsonObject parsed;
+                validatedBytes = ValidateKdsJsonEntryBytes(request, rawBytes, out parsed);
+                entryName = ResolveKdsEntryName(sourceFileName, parsed, out kdsId);
+                return true;
+            }
+            catch (Exception) {
+                entryName = null;
+                kdsId = -1;
+                validatedBytes = null;
+                return false;
+            }
+        }
+
+        internal static byte[] PackKdsJsonEntriesZip(Dictionary<string, byte[]> cleanEntries)
+        {
+            return PackFlatJsonZip(cleanEntries);
+        }
+
+        private static bool LooksLikeZip(byte[] rawBytes)
+        {
+            return rawBytes != null && rawBytes.Length >= 4 && rawBytes[0] == 0x50 && rawBytes[1] == 0x4B
+                && (rawBytes[2] == 0x03 || rawBytes[2] == 0x05);
+        }
+
+        private static string ResolveKdsLeafJsonName(string sourceName)
+        {
+            string trimmed = (sourceName ?? string.Empty).Trim();
+            if (trimmed.Contains("..") || trimmed.IndexOf('/') >= 0 || trimmed.IndexOf('\\') >= 0 || trimmed.IndexOf(':') >= 0)
+                throw new InvalidOperationException(Strings.Get("ErrReplyFormat"));
+            string safe = SanitizeFlatFileName(System.IO.Path.GetFileName(trimmed));
+            if (String.IsNullOrEmpty(safe) || !safe.EndsWith(".json", StringComparison.OrdinalIgnoreCase))
+                throw new InvalidOperationException(Strings.Get("ErrReplyFormat"));
+            return safe;
+        }
+
+        private static string ResolveKdsEntryName(string candidateFileName, JsonObject obj, out int kdsId)
+        {
+            kdsId = -1;
+            if (!String.IsNullOrWhiteSpace(candidateFileName)) {
+                string safe = ResolveKdsLeafJsonName(candidateFileName);
+                System.Text.RegularExpressions.Match match = KdsFileNameRegex.Match(safe);
+                if (match.Success) {
+                    if (!Int32.TryParse(match.Groups["KdsId"].Value, NumberStyles.HexNumber, CultureInfo.InvariantCulture, out kdsId))
+                        throw new InvalidOperationException(Strings.Get("ErrReplyFormat"));
+                    return safe;
+                }
+            }
+            if (obj != null) {
+                string[] idKeys = { "KdsId", "kdsId", "EcuId", "DiagnosisAddress", "DiagAddr" };
+                for (int i = 0; i < idKeys.Length; i++) {
+                    JsonNode node = RequestSummaryHelper.GetValueIgnoreCase(obj, idKeys[i]);
+                    if (node == null) continue;
+                    long? num = node.AsInt64();
+                    if (num.HasValue && num.Value >= 0 && num.Value <= 0xFFFF) {
+                        string hex = num.Value.ToString("X2", CultureInfo.InvariantCulture);
+                        if (!IsAsciiDigits(hex) || !Int32.TryParse(hex, NumberStyles.HexNumber, CultureInfo.InvariantCulture, out kdsId))
+                            throw new InvalidOperationException(Strings.Get("ErrReplyFormat"));
+                        return "KdsId_0x" + hex + "_response.json";
+                    }
+                    string raw = node.AsString();
+                    if (String.IsNullOrWhiteSpace(raw)) continue;
+                    string s = raw.Trim();
+                    if (s.StartsWith("0x", StringComparison.OrdinalIgnoreCase)) s = s.Substring(2);
+                    if (IsAsciiDigits(s) && Int32.TryParse(s, NumberStyles.HexNumber, CultureInfo.InvariantCulture, out kdsId))
+                        return "KdsId_0x" + s + "_response.json";
+                }
+            }
+            throw new InvalidOperationException(Strings.Get("ErrReplyFormat"));
+        }
+
+        private static bool IsAsciiDigits(string value)
+        {
+            if (String.IsNullOrEmpty(value)) return false;
+            for (int i = 0; i < value.Length; i++) {
+                if (value[i] < '0' || value[i] > '9') return false;
+            }
+            return true;
+        }
+
+        private static byte[] ParseKdsSingleJsonToZip(AuthRequest request, byte[] rawBytes, string candidateFileName)
+        {
+            if (rawBytes.Length == 0)
+                throw new InvalidOperationException(Strings.Get("ErrReplyEmpty"));
+            if (rawBytes.Length > WatchFolderMonitorMaxPayloadBytes())
+                throw new InvalidOperationException(Strings.Get("ErrZipTooLarge"));
+            JsonObject parsed;
+            byte[] validated = ValidateKdsJsonEntryBytes(request, rawBytes, out parsed);
+            int unusedKdsId;
+            string leafName = ResolveKdsEntryName(candidateFileName, parsed, out unusedKdsId);
+            Dictionary<string, byte[]> single = new Dictionary<string, byte[]>(StringComparer.OrdinalIgnoreCase);
+            single[leafName] = validated;
+            return PackFlatJsonZip(single);
+        }
+
+        private static byte[] ValidateKdsJsonEntryBytes(AuthRequest request, byte[] rawBytes, out JsonObject parsed)
+        {
+            string entryText;
+            try { entryText = DecodeUtf8Strict(rawBytes); }
+            catch (DecoderFallbackException) { throw new InvalidOperationException(Strings.Get("ErrReplyFormat")); }
+            catch (ArgumentException) { throw new InvalidOperationException(Strings.Get("ErrReplyFormat")); }
+            parsed = ReadObject(entryText);
+            ValidateKdsResponseObject(parsed, request.Vin);
+            return new UTF8Encoding(false, true).GetBytes(entryText);
+        }
+
+        private static void ValidateKdsResponseObject(JsonObject obj, string expectedVin)
+        {
+            if (obj == null)
+                throw new InvalidOperationException(Strings.Get("ErrReplyFormat"));
+            if (String.Equals(GetStringIgnoreCase(obj, "flow"), "KdsOffline", StringComparison.OrdinalIgnoreCase))
+                throw new InvalidOperationException(Strings.Get("ErrReplyFormat"));
+            string[] reqOnlyKeys = { "TokenRequests", "calculateNcd", "ncdRequest", "certReqProfile" };
+            for (int i = 0; i < reqOnlyKeys.Length; i++) {
+                if (RequestSummaryHelper.GetValueIgnoreCase(obj, reqOnlyKeys[i]) != null)
+                    throw new InvalidOperationException(Strings.Get("ErrReplyFormat"));
+            }
+            RequireKdsVin17(obj, expectedVin);
+            string[] responseKeys = {
+                "TokenPackage", "Token", "Tokens", "MessageFormatVersion", "Status",
+                "SecureToken", "SignedToken", "TokenRaw", "KdsResponse", "SfaPackage", "Response", "Data"
+            };
+            bool hasResponseField = false;
+            for (int i = 0; i < responseKeys.Length; i++) {
+                if (RequestSummaryHelper.GetValueIgnoreCase(obj, responseKeys[i]) != null) {
+                    hasResponseField = true;
+                    break;
+                }
+            }
+            if (!hasResponseField)
+                throw new InvalidOperationException(Strings.Get("ErrReplyIncomplete"));
+        }
+
+        private static void RequireKdsVin17(JsonObject obj, string expectedVin)
+        {
+            string vin = GetStringIgnoreCase(obj, "VIN17");
+            if (String.IsNullOrWhiteSpace(vin))
+                throw new InvalidOperationException(Strings.Get("ErrReplyIncomplete"));
+            if (String.IsNullOrWhiteSpace(expectedVin) || !String.Equals(vin, expectedVin.Trim(), StringComparison.OrdinalIgnoreCase))
+                throw new InvalidOperationException(Strings.Get("ErrVehicleMismatch"));
+        }
+
+        private static byte[] ParseAndRepackKdsZip(AuthRequest request, byte[] zipBytes)
+        {
+            if (zipBytes == null || zipBytes.Length == 0)
+                throw new InvalidOperationException(Strings.Get("ErrReplyEmpty"));
+            if (zipBytes.Length > WatchFolderMonitorMaxPayloadBytes())
+                throw new InvalidOperationException(Strings.Get("ErrZipTooLarge"));
+
+            Dictionary<string, byte[]> cleanEntries = new Dictionary<string, byte[]>(StringComparer.OrdinalIgnoreCase);
+            HashSet<int> seenKdsIds = new HashSet<int>();
+            long maxTotal = WatchFolderMonitorMaxPayloadBytes();
+            long totalUncompressed = 0;
+
+            try {
+                using (System.IO.MemoryStream msZip = new System.IO.MemoryStream(zipBytes, false))
+                using (System.IO.Compression.ZipArchive archive = new System.IO.Compression.ZipArchive(msZip, System.IO.Compression.ZipArchiveMode.Read)) {
+                    if (archive.Entries.Count > 64)
+                        throw new InvalidOperationException(Strings.Get("ErrZipTooLarge"));
+                    foreach (System.IO.Compression.ZipArchiveEntry entry in archive.Entries) {
+                        ValidateSafeZipEntryPath(entry.FullName);
+                        if (String.IsNullOrEmpty(entry.Name)) continue;
+                        string safeName = SanitizeFlatFileName(entry.Name);
+                        if (String.IsNullOrEmpty(safeName))
+                            throw new InvalidOperationException(Strings.Get("ErrReplyFormat"));
+                        ValidateZipPathVin(entry.FullName, request.Vin);
+                        if (!safeName.EndsWith(".json", StringComparison.OrdinalIgnoreCase))
+                            continue;
+                        byte[] data = ReadZipEntryBounded(entry, ref totalUncompressed);
+                        if (totalUncompressed > maxTotal)
+                            throw new InvalidOperationException(Strings.Get("ErrZipTooLarge"));
+                        JsonObject parsed;
+                        byte[] validated = ValidateKdsJsonEntryBytes(request, data, out parsed);
+                        int resolvedKdsId;
+                        string resolvedName = ResolveKdsEntryName(safeName, parsed, out resolvedKdsId);
+                        if (!seenKdsIds.Add(resolvedKdsId) || cleanEntries.ContainsKey(resolvedName))
+                            throw new InvalidOperationException(Strings.Get("ErrReplyFormat"));
+                        cleanEntries[resolvedName] = validated;
+                    }
+                }
+            }
+            catch (System.IO.InvalidDataException) {
+                throw new InvalidOperationException(Strings.Get("ErrReplyFormat"));
+            }
+
+            if (cleanEntries.Count == 0)
+                throw new InvalidOperationException(Strings.Get("ErrZipNoJson"));
+
+            return PackFlatJsonZip(cleanEntries);
+        }
+
+        private static byte[] PackFlatJsonZip(Dictionary<string, byte[]> entries)
+        {
+            using (System.IO.MemoryStream msOut = new System.IO.MemoryStream()) {
+                using (System.IO.Compression.ZipArchive outZip = new System.IO.Compression.ZipArchive(msOut, System.IO.Compression.ZipArchiveMode.Create, true)) {
+                    foreach (KeyValuePair<string, byte[]> kv in entries) {
+                        System.IO.Compression.ZipArchiveEntry entry = outZip.CreateEntry(kv.Key, System.IO.Compression.CompressionLevel.Optimal);
+                        using (System.IO.Stream s = entry.Open())
+                            s.Write(kv.Value, 0, kv.Value.Length);
+                    }
+                }
+                return msOut.ToArray();
+            }
+        }
+
         internal static SecureCodingReplyPayload ParseSecureCoding(AuthRequest request, string text)
         {
             if (String.IsNullOrWhiteSpace(text))
@@ -515,8 +827,13 @@ namespace Bridge.IstaManualAuth
                 throw new InvalidOperationException(Strings.Get("ErrReplyEmpty"));
 
             string expectedVin = request != null ? request.Vin : null;
+            bool allowHigherUpgrade = IsSingleUpgradeMinFlow(request);
+            bool requireAllCerts = IsTopLevelRequireCert(request);
             HashSet<string> requireCertIds;
-            HashSet<string> neededIds = ExtractNeededFscIds(request, out requireCertIds);
+            HashSet<string> allNeededIds = ExtractNeededFscIds(request, out requireCertIds);
+            HashSet<string> neededIds = allowHigherUpgrade ? new HashSet<string>(StringComparer.OrdinalIgnoreCase) : allNeededIds;
+            HashSet<int> requireCertAppNos = null;
+            List<KeyValuePair<int, int>> neededPairs = allowHigherUpgrade ? ExtractNeededFscPairs(request, out requireCertAppNos) : null;
             List<KeyValuePair<string, byte[]>> files = new List<KeyValuePair<string, byte[]>>();
             Exception firstIsolatedError = null;
             bool isolatePerFile = false;
@@ -619,7 +936,7 @@ namespace Bridge.IstaManualAuth
                 throw new InvalidOperationException(Strings.Get("ErrFscInvalid"));
             }
 
-            List<FscImportReplyItem> matched = FilterMatchingFscItems(candidates, expectedVin, neededIds, requireCertIds);
+            List<FscImportReplyItem> matched = FilterMatchingFscItems(candidates, expectedVin, neededIds, neededPairs, requireCertIds, requireCertAppNos, requireAllCerts);
             if (matched.Count == 0)
                 throw new InvalidOperationException(Strings.Get("ErrFscMismatch"));
             return matched.ToArray();
@@ -659,7 +976,7 @@ namespace Bridge.IstaManualAuth
                         string entrySafe = SanitizeFlatFileName(entry.Name);
                         if (String.IsNullOrEmpty(entrySafe))
                             throw SecurityFatal("ErrReplyFormat");
-                        if (!String.IsNullOrEmpty(expectedVin)) ValidateZipPathVin(entry.FullName, expectedVin);
+                        if (!String.IsNullOrEmpty(expectedVin)) ValidateZipPathVin(entry.FullName, expectedVin, true);
                         if (!IsFscOrCertOrXmlExtension(entrySafe)) continue;
                         byte[] data = ReadZipEntryBounded(entry, ref totalUncompressed);
                         stagedEntries.Add(new KeyValuePair<string, byte[]>(entry.FullName, data));
@@ -1031,6 +1348,57 @@ namespace Bridge.IstaManualAuth
             return false;
         }
 
+        private static bool IsSingleUpgradeMinFlow(AuthRequest request)
+        {
+            if (request == null || String.IsNullOrWhiteSpace(request.Payload)) return false;
+            try {
+                JsonObject obj = StrictJson.ParseObject(request.Payload);
+                string flow = RequestSummaryHelper.GetStringIgnoreCase(obj, "flow");
+                return String.Equals(flow, "ActivateHeadUnit", StringComparison.OrdinalIgnoreCase)
+                    || String.Equals(flow, "HddDownloadFsc", StringComparison.OrdinalIgnoreCase);
+            }
+            catch (Exception) { return false; }
+        }
+
+        private static bool IsTopLevelRequireCert(AuthRequest request)
+        {
+            if (request == null || String.IsNullOrWhiteSpace(request.Payload)) return false;
+            try {
+                JsonObject obj = StrictJson.ParseObject(request.Payload);
+                JsonNode reqCert = RequestSummaryHelper.GetValueIgnoreCase(obj, "requireCert");
+                bool? b = reqCert != null ? reqCert.AsBoolean() : null;
+                return b.HasValue && b.Value;
+            }
+            catch (Exception) { return false; }
+        }
+
+        private static List<KeyValuePair<int, int>> ExtractNeededFscPairs(AuthRequest request, out HashSet<int> requireCertAppNos)
+        {
+            List<KeyValuePair<int, int>> needed = new List<KeyValuePair<int, int>>();
+            requireCertAppNos = new HashSet<int>();
+            if (request == null || String.IsNullOrWhiteSpace(request.Payload)) return needed;
+            try {
+                JsonObject obj = StrictJson.ParseObject(request.Payload);
+                JsonArray arr = RequestSummaryHelper.GetValueIgnoreCase(obj, "needed") as JsonArray;
+                if (arr == null) return needed;
+                for (int i = 0; i < arr.Count; i++) {
+                    JsonObject item = arr[i] as JsonObject;
+                    if (item == null) continue;
+                    string appNoText = RequestSummaryHelper.GetStringIgnoreCase(item, "appNo");
+                    if (String.IsNullOrWhiteSpace(appNoText)) continue;
+                    int appNo = ParseHexWord(appNoText);
+                    string upgText = RequestSummaryHelper.GetStringIgnoreCase(item, "upgradeIndex");
+                    int upg = String.IsNullOrWhiteSpace(upgText) ? 0 : ParseHexWord(upgText);
+                    needed.Add(new KeyValuePair<int, int>(appNo, upg));
+                    JsonNode reqCert = RequestSummaryHelper.GetValueIgnoreCase(item, "requireCert");
+                    if (reqCert != null && reqCert.AsBoolean() == true)
+                        requireCertAppNos.Add(appNo);
+                }
+            }
+            catch (Exception) { }
+            return needed;
+        }
+
         private static HashSet<string> ExtractNeededFscIds(AuthRequest request, out HashSet<string> requireCertIds)
         {
             HashSet<string> needed = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -1058,10 +1426,12 @@ namespace Bridge.IstaManualAuth
             return needed;
         }
 
-        private static List<FscImportReplyItem> FilterMatchingFscItems(List<FscImportReplyItem> candidates, string expectedVin, HashSet<string> neededIds, HashSet<string> requireCertIds)
+        private static List<FscImportReplyItem> FilterMatchingFscItems(List<FscImportReplyItem> candidates, string expectedVin,
+            HashSet<string> neededIds, List<KeyValuePair<int, int>> neededPairs, HashSet<string> requireCertIds, HashSet<int> requireCertAppNos,
+            bool requireAllCerts)
         {
             List<FscImportReplyItem> result = new List<FscImportReplyItem>();
-            HashSet<string> seenIds = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            Dictionary<string, int> indexByKey = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
             List<string> missingCertKeys = new List<string>();
             for (int i = 0; i < candidates.Count; i++) {
                 FscImportReplyItem item = candidates[i];
@@ -1069,17 +1439,41 @@ namespace Bridge.IstaManualAuth
                     string candidateVin = !String.IsNullOrEmpty(item.VinFull) ? item.VinFull : item.VinShort;
                     if (!String.IsNullOrEmpty(candidateVin) && !VinMatches(expectedVin, candidateVin)) continue;
                 }
+                if (neededPairs != null && neededPairs.Count > 0) {
+                    bool matchedPair = false;
+                    for (int n = 0; n < neededPairs.Count; n++) {
+                        if (item.ApplicationNumber == neededPairs[n].Key && item.UpgradeIndex >= neededPairs[n].Value) {
+                            matchedPair = true;
+                            break;
+                        }
+                    }
+                    if (!matchedPair) continue;
+                }
                 string key = item.ApplicationNoHex + item.UpgradeIndexHex;
-                if (neededIds.Count > 0 && !neededIds.Contains(key)) continue;
-                if (requireCertIds != null && requireCertIds.Contains(key) && (item.CertBytes == null || item.CertBytes.Length == 0)) {
+                if (neededIds != null && neededIds.Count > 0 && !neededIds.Contains(key)) continue;
+                bool certRequired = requireAllCerts
+                    || (requireCertIds != null && requireCertIds.Contains(key))
+                    || (requireCertAppNos != null && requireCertAppNos.Contains(item.ApplicationNumber));
+                if (certRequired && (item.CertBytes == null || item.CertBytes.Length == 0)) {
                     missingCertKeys.Add(key);
                     continue;
                 }
-                if (seenIds.Add(key)) result.Add(item);
+                int existingIdx;
+                if (!indexByKey.TryGetValue(key, out existingIdx)) {
+                    indexByKey[key] = result.Count;
+                    result.Add(item);
+                } else if ((result[existingIdx].CertBytes == null || result[existingIdx].CertBytes.Length == 0)
+                    && item.CertBytes != null && item.CertBytes.Length > 0) {
+                    result[existingIdx] = item;
+                }
             }
-            for (int i = 0; i < missingCertKeys.Count; i++) {
-                if (!seenIds.Contains(missingCertKeys[i]))
-                    throw new InvalidOperationException(Strings.Get("ErrFscInvalid"));
+            if ((neededIds != null && neededIds.Count > 0) || (neededPairs != null && neededPairs.Count > 0)) {
+                for (int i = 0; i < missingCertKeys.Count; i++) {
+                    if (!indexByKey.ContainsKey(missingCertKeys[i]))
+                        throw new InvalidOperationException(Strings.Get("ErrFscInvalid"));
+                }
+            } else if (requireAllCerts && result.Count == 0 && missingCertKeys.Count > 0) {
+                throw new InvalidOperationException(Strings.Get("ErrFscInvalid"));
             }
             return result;
         }
@@ -1220,13 +1614,18 @@ namespace Bridge.IstaManualAuth
             }
         }
 
-        private static void ValidateZipPathVin(string fullName, string expectedVin)
+        private static void ValidateZipPathVin(string fullName, string expectedVin, bool allowShortVin = false)
         {
             string[] segs = fullName.Split(new[] { '/', '\\' }, StringSplitOptions.RemoveEmptyEntries);
             for (int i = 0; i < segs.Length; i++) {
                 string seg = segs[i].Trim();
-                if (seg.Length == 17 && IsAlnum17(seg) && !String.Equals(seg, expectedVin, StringComparison.OrdinalIgnoreCase))
-                    throw new InvalidOperationException(Strings.Get("ErrVehicleMismatch"));
+                if (seg.Length == 17 && IsAlnum17(seg)) {
+                    bool matched = allowShortVin
+                        ? VinMatches(expectedVin, seg)
+                        : String.Equals(seg, expectedVin, StringComparison.OrdinalIgnoreCase);
+                    if (!matched)
+                        throw new InvalidOperationException(Strings.Get("ErrVehicleMismatch"));
+                }
             }
         }
 

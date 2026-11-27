@@ -123,6 +123,7 @@ namespace Bridge.IstaManualAuth
             t["StatusWatchActive"] = new Entry("监听中", "Watching", "監視中");
             t["StatusWatchFailed"] = new Entry("监听目录不可用，已关闭自动监听。", "Watch folder unavailable; auto-watch disabled.", "監視フォルダを利用できないため自動監視を無効にしました。");
             t["StatusWatchMatched"] = new Entry("已自动读取，提交中", "Auto-submitting", "自動送信中");
+            t["StatusWatchStaged"] = new Entry("已读取，确认后提交", "Loaded, click Submit", "読込済・送信してください");
             t["StatusWatchRejected"] = new Entry("已忽略不匹配文件", "Ignored non-matching file", "不一致ファイルをスキップ");
             t["StatusSaveFailed"] = new Entry("提交失败", "Submit failed", "送信失敗");
             t["FilterAll"] = new Entry("所有文件 (*.*)|*.*", "All Files (*.*)|*.*", "すべてのファイル (*.*)|*.*");
@@ -136,6 +137,7 @@ namespace Bridge.IstaManualAuth
             t["KindSfaNewFeature"] = new Entry("SFA 新功能", "SFA Feature", "SFA 新機能");
             t["KindProtection"] = new Entry("编程保护", "Protection", "保護トークン");
             t["KindKds"] = new Entry("KDS 令牌", "KDS Token", "KDS トークン");
+            t["BadgeKdsOffline"] = new Entry("KDS 离线防盗", "KDS Offline", "KDS オフライン");
             t["KindSecureCoding"] = new Entry("安全设码", "Secure Coding", "セキュアコーディング");
             t["KindEcuValidation"] = new Entry("模块证书", "ECU Validation", "ECU 証明書");
             t["KindFscActivate"] = new Entry("FSC 激活码", "FSC / SWT", "FSC アクティベーション");

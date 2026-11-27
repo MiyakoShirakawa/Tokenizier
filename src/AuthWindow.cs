@@ -624,14 +624,23 @@ namespace Bridge.IstaManualAuth
                         if (test == null) continue;
                         if (test.TokenBytes != null) Array.Clear(test.TokenBytes, 0, test.TokenBytes.Length);
                         LoadCandidatesIntoReplyBox(new[] { candidate });
-                        SetStatusKey("StatusWatchMatched", false);
-                        SaveReply(this, new RoutedEventArgs());
+                        bool stagedKds = IsStagedKdsJsonCandidate(candidate);
+                        SetStatusKey(stagedKds ? "StatusWatchStaged" : "StatusWatchMatched", false);
+                        if (!stagedKds)
+                            SaveReply(this, new RoutedEventArgs());
                         return;
                     }
                     catch (Exception) { }
                 }
                 SetStatusKey("StatusWatchRejected", false);
             });
+        }
+
+        private static bool IsStagedKdsJsonCandidate(string candidate)
+        {
+            return !String.IsNullOrEmpty(candidate)
+                && (candidate.StartsWith("{\"__bridgeBundle\":\"kdsjson\"", StringComparison.Ordinal)
+                    || candidate.StartsWith("{\"__bridgeBundle\":\"kdsfiles\"", StringComparison.Ordinal));
         }
 
         private void PasteReply(object sender, RoutedEventArgs e)
@@ -652,7 +661,7 @@ namespace Bridge.IstaManualAuth
                 OpenFileDialog dialog = new OpenFileDialog {
                     Title = Strings.Get("StatusImportTitle"),
                     Filter = request.Kind == "FscActivate" ? Strings.Get("FilterFscReply") : Strings.Get("FilterReply"),
-                    Multiselect = request.Kind == "FscActivate",
+                    Multiselect = request.Kind == "FscActivate" || request.Kind == "KdsOffline",
                     CheckFileExists = true
                 };
                 if (dialog.ShowDialog(this) != true) return;

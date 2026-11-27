@@ -1320,7 +1320,9 @@ internal static class PatchTool
     }
 
     private static List<Delta> PatchFscImport(ModuleDefinition module, TypeDefinition helper,
-        MethodDefinition dlRep, MethodDefinition dlNew, MethodDefinition checkState, MethodDefinition startMgr)
+        MethodDefinition dlRep, MethodDefinition dlNew, MethodDefinition checkState, MethodDefinition startMgr,
+        MethodDefinition getByAppNoFromAll, MethodDefinition refreshRefurbish, MethodDefinition retrieveActualHandle,
+        MethodDefinition huShowAfterStart, MethodDefinition huRefreshRef)
     {
         MethodReference getSwtRep = dlRep.Body.Instructions.Select(i => i.Operand as MethodReference)
             .FirstOrDefault(mr => mr != null && mr.Name == "GetSWTCodes");
@@ -1334,7 +1336,509 @@ internal static class PatchTool
         deltas.Add(PatchDownloadFsc(module, helper, dlNew, "ReceiveNewFscViaAuth", false, listIfscType, ifscTypeRef));
         deltas.Add(PatchCheckFscImportState(module, helper, checkState, ifscTypeRef));
         deltas.Add(PatchFscImportStart(module, helper, startMgr));
+        if (getByAppNoFromAll != null)
+            deltas.Add(PatchGetFscCodeByAppNoFromAll(module, helper, getByAppNoFromAll, listIfscType, ifscTypeRef));
+        if (refreshRefurbish != null)
+            deltas.Add(PatchRefreshRefurbishFscCodesInCache(module, helper, refreshRefurbish, listIfscType, ifscTypeRef));
+        if (retrieveActualHandle != null)
+            deltas.Add(PatchRetrieveActualSwtEnablingCodesHandle(module, helper, retrieveActualHandle, listIfscType, ifscTypeRef));
+        if (huShowAfterStart != null)
+            deltas.Add(PatchActivateHeadUnitShowPageAfterStart(module, helper, huShowAfterStart));
+        if (huRefreshRef != null)
+            deltas.Add(PatchActivateHeadUnitRefreshRefurbishCache(module, helper, huRefreshRef));
         return deltas;
+    }
+
+    private static Delta PatchActivateHeadUnitShowPageAfterStart(ModuleDefinition module, TypeDefinition helper, MethodDefinition m)
+    {
+        FieldDefinition sessField = FindFieldInHierarchy(m.DeclaringType, new[] { "programmingSession", "session" }, "ProgrammingSession");
+        if (sessField == null) throw new InvalidOperationException("ActivateHeadUnitManager.programmingSession missing.");
+
+        ExpandBranches(m);
+        Delta delta = new Delta(m);
+        Instruction[] o = delta.Original;
+        int manualIdx = -1;
+        for (int i = 0; i < o.Length; i++) {
+            if (Calls(o[i], "ShowChooseDirectoryPageManual")) {
+                if (manualIdx >= 0) throw new InvalidOperationException("Multiple ShowChooseDirectoryPageManual calls.");
+                manualIdx = i;
+            }
+        }
+        if (manualIdx < 1 || manualIdx + 1 >= o.Length ||
+            o[manualIdx - 1].OpCode != OpCodes.Ldarg_0 ||
+            o[manualIdx + 1].OpCode != OpCodes.Ret)
+            throw new InvalidOperationException("Unexpected ActivateHeadUnitManager.ShowPageAfterStart layout.");
+
+        Instruction callStart = o[manualIdx - 1];
+        Instruction retInstr = o[manualIdx + 1];
+        MethodReference hook = Hook(module, helper, "ConsumeFscAborted");
+        ILProcessor il = m.Body.GetILProcessor();
+        Instruction firstNew = il.Create(OpCodes.Ldarg_0);
+        InsertBefore(m, callStart, new[] {
+            firstNew,
+            il.Create(OpCodes.Ldfld, module.ImportReference(sessField)),
+            il.Create(OpCodes.Call, hook),
+            il.Create(OpCodes.Brtrue, retInstr)
+        });
+        RedirectBranches(delta, callStart, firstNew);
+        FinalizeDelta(delta);
+        return delta;
+    }
+
+    private static Delta PatchActivateHeadUnitRefreshRefurbishCache(ModuleDefinition module, TypeDefinition helper, MethodDefinition m)
+    {
+        FieldDefinition sessField = FindFieldInHierarchy(m.DeclaringType, new[] { "programmingSession", "session" }, "ProgrammingSession");
+        if (sessField == null) throw new InvalidOperationException("ActivateHeadUnitManager.programmingSession missing.");
+
+        ExpandBranches(m);
+        Delta delta = new Delta(m);
+        Instruction[] o = delta.Original;
+        int showIdx = -1;
+        for (int i = 0; i < o.Length; i++) {
+            if (Calls(o[i], "ShowStartChooseDirectoryPage")) {
+                if (showIdx >= 0) throw new InvalidOperationException("Multiple ShowStartChooseDirectoryPage calls.");
+                showIdx = i;
+            }
+        }
+        int brtrueIdx = -1;
+        for (int i = showIdx - 1; i >= 1; i--) {
+            if ((o[i].OpCode == OpCodes.Brtrue || o[i].OpCode == OpCodes.Brtrue_S) && Calls(o[i - 1], "IsNullOrEmpty")) {
+                brtrueIdx = i;
+                break;
+            }
+        }
+        if (showIdx < 0 || brtrueIdx < 1 || brtrueIdx + 1 >= showIdx)
+            throw new InvalidOperationException("Unexpected ActivateHeadUnitManager.RefreshRefurbishFscCache layout.");
+        Instruction tryStart = o[brtrueIdx + 1];
+        if (!delta.Handlers.Any(h => h.HandlerType == ExceptionHandlerType.Catch && h.TryStart == tryStart))
+            throw new InvalidOperationException("Unexpected exception handler boundary in RefreshRefurbishFscCache.");
+
+        Instruction skipTarget = (Instruction)o[brtrueIdx].Operand;
+        MethodReference hook = Hook(module, helper, "ConsumeFscAborted");
+        ILProcessor il = m.Body.GetILProcessor();
+        InsertAfter(m, o[brtrueIdx], new[] {
+            il.Create(OpCodes.Ldarg_0),
+            il.Create(OpCodes.Ldfld, module.ImportReference(sessField)),
+            il.Create(OpCodes.Call, hook),
+            il.Create(OpCodes.Brtrue, skipTarget)
+        });
+        FinalizeDelta(delta);
+        return delta;
+    }
+
+    private static Delta PatchGetFscCodeByAppNoFromAll(ModuleDefinition module, TypeDefinition helper, MethodDefinition m,
+        GenericInstanceType listIfscType, TypeReference ifscTypeRef)
+    {
+        if (m.Parameters.Count != 2 ||
+            m.Parameters[0].ParameterType.FullName != "System.String" ||
+            m.Parameters[1].ParameterType.FullName != "System.String" ||
+            m.ReturnType.FullName != ifscTypeRef.FullName)
+            throw new InvalidOperationException("Unexpected GetFscCodeByAppNoFromAll signature.");
+        if (m.Body.HasExceptionHandlers)
+            throw new InvalidOperationException("Unexpected exception handlers in GetFscCodeByAppNoFromAll.");
+        MethodReference evalCodeCall = m.Body.Instructions.Select(i => i.Operand as MethodReference)
+            .FirstOrDefault(mr => mr != null && mr.Name == "EvaluateFscCode");
+        if (evalCodeCall == null || !m.Body.Instructions.Any(i => Calls(i, "GetSWTCodes")))
+            throw new InvalidOperationException("Unexpected GetFscCodeByAppNoFromAll body.");
+        FieldDefinition sessionField = FindFieldInHierarchy(m.DeclaringType, new[] { "session" }, "ProgrammingSession");
+        if (sessionField == null) throw new InvalidOperationException("FscImportService.session missing.");
+
+        MethodReference getTypeFromHandle = module.ImportReference(typeof(Type).GetMethod("GetTypeFromHandle", new[] { typeof(RuntimeTypeHandle) }));
+        MethodReference hook = Hook(module, helper, "ReceiveSingleFsc");
+
+        Delta delta = new Delta(m) { FullReplacement = true };
+        m.Body.Instructions.Clear();
+        m.Body.ExceptionHandlers.Clear();
+        m.Body.Variables.Clear();
+        m.Body.InitLocals = false;
+        ILProcessor il = m.Body.GetILProcessor();
+        il.Emit(OpCodes.Ldarg_0);
+        il.Emit(OpCodes.Ldarg_0);
+        il.Emit(OpCodes.Ldarg_0);
+        il.Emit(OpCodes.Ldfld, module.ImportReference(sessionField));
+        il.Emit(OpCodes.Ldarg_1);
+        il.Emit(OpCodes.Ldarg_2);
+        il.Emit(OpCodes.Ldtoken, module.ImportReference(ifscTypeRef));
+        il.Emit(OpCodes.Call, getTypeFromHandle);
+        il.Emit(OpCodes.Call, hook);
+        il.Emit(OpCodes.Castclass, module.ImportReference(listIfscType));
+        il.Emit(OpCodes.Ldarg_1);
+        il.Emit(OpCodes.Ldarg_2);
+        il.Emit(OpCodes.Call, module.ImportReference(evalCodeCall));
+        il.Emit(OpCodes.Ret);
+        FinalizeDelta(delta);
+        return delta;
+    }
+
+    private static Delta PatchRefreshRefurbishFscCodesInCache(ModuleDefinition module, TypeDefinition helper, MethodDefinition m,
+        GenericInstanceType listIfscType, TypeReference ifscTypeRef)
+    {
+        if (m.Parameters.Count != 3 ||
+            m.Parameters[0].ParameterType.FullName != "System.String" ||
+            m.Parameters[1].ParameterType.FullName != "System.String" ||
+            m.Parameters[2].ParameterType.FullName != "System.String" ||
+            m.ReturnType.FullName != "System.String")
+            throw new InvalidOperationException("Unexpected RefreshRefurbishFscCodesInCache signature.");
+        if (m.Body.HasExceptionHandlers)
+            throw new InvalidOperationException("Unexpected exception handlers in RefreshRefurbishFscCodesInCache.");
+        MethodReference writeCacheCall = m.Body.Instructions.Select(i => i.Operand as MethodReference)
+            .FirstOrDefault(mr => mr != null && mr.Name == "WriteSWTCache");
+        if (writeCacheCall == null || !m.Body.Instructions.Any(i => Calls(i, "GetRefurbishFscCode")))
+            throw new InvalidOperationException("Unexpected RefreshRefurbishFscCodesInCache body.");
+        FieldDefinition sessionField = FindFieldInHierarchy(m.DeclaringType, new[] { "session" }, "ProgrammingSession");
+        if (sessionField == null) throw new InvalidOperationException("FscImportService.session missing.");
+
+        MethodReference getTypeFromHandle = module.ImportReference(typeof(Type).GetMethod("GetTypeFromHandle", new[] { typeof(RuntimeTypeHandle) }));
+        MethodReference hook = Hook(module, helper, "RefreshRefurbishFsc");
+        MethodReference isNullOrEmpty = module.ImportReference(typeof(string).GetMethod("IsNullOrEmpty", new[] { typeof(string) }));
+        MethodReference collectionCount = module.ImportReference(typeof(System.Collections.ICollection).GetProperty("Count").GetGetMethod());
+
+        Delta delta = new Delta(m) { FullReplacement = true };
+        m.Body.Instructions.Clear();
+        m.Body.ExceptionHandlers.Clear();
+        m.Body.Variables.Clear();
+        VariableDefinition objVar = Local(m, module.TypeSystem.Object);
+        VariableDefinition errVar = Local(m, module.TypeSystem.String);
+        ILProcessor il = m.Body.GetILProcessor();
+        Instruction retLabel = il.Create(OpCodes.Ldloc, errVar);
+
+        il.Emit(OpCodes.Ldarg_0);
+        il.Emit(OpCodes.Ldarg_0);
+        il.Emit(OpCodes.Ldfld, module.ImportReference(sessionField));
+        il.Emit(OpCodes.Ldarg_1);
+        il.Emit(OpCodes.Ldarg_2);
+        il.Emit(OpCodes.Ldarg_3);
+        il.Emit(OpCodes.Ldtoken, module.ImportReference(ifscTypeRef));
+        il.Emit(OpCodes.Call, getTypeFromHandle);
+        il.Emit(OpCodes.Ldloca, objVar);
+        il.Emit(OpCodes.Call, hook);
+        il.Emit(OpCodes.Stloc, errVar);
+        il.Emit(OpCodes.Ldloc, errVar);
+        il.Emit(OpCodes.Call, isNullOrEmpty);
+        il.Emit(OpCodes.Brfalse, retLabel);
+        il.Emit(OpCodes.Ldloc, objVar);
+        il.Emit(OpCodes.Brfalse, retLabel);
+        il.Emit(OpCodes.Ldloc, objVar);
+        il.Emit(OpCodes.Castclass, module.ImportReference(typeof(System.Collections.ICollection)));
+        il.Emit(OpCodes.Callvirt, collectionCount);
+        il.Emit(OpCodes.Ldc_I4_0);
+        il.Emit(OpCodes.Ble, retLabel);
+        il.Emit(OpCodes.Ldarg_0);
+        il.Emit(OpCodes.Ldloc, objVar);
+        il.Emit(OpCodes.Castclass, module.ImportReference(listIfscType));
+        il.Emit(OpCodes.Call, module.ImportReference(writeCacheCall));
+        il.Append(retLabel);
+        il.Emit(OpCodes.Ret);
+        FinalizeDelta(delta);
+        return delta;
+    }
+
+    private static Delta PatchRetrieveActualSwtEnablingCodesHandle(ModuleDefinition module, TypeDefinition helper, MethodDefinition m,
+        GenericInstanceType listIfscType, TypeReference ifscTypeRef)
+    {
+        if (m.Parameters.Count != 1 || !m.Parameters[0].ParameterType.Name.EndsWith("ProgrammingSession", StringComparison.Ordinal))
+            throw new InvalidOperationException("Unexpected RetrieveActualSwtEnablingCodesState.Handle signature.");
+
+        ExpandBranches(m);
+        Delta delta = new Delta(m);
+        Instruction[] o = delta.Original;
+
+        int repIdx = -1;
+        for (int i = 3; i < o.Length - 2; i++) {
+            if (o[i].OpCode == OpCodes.Ldstr && Equals(o[i].Operand, "REP") &&
+                Calls(o[i + 1], "GetSWTCodes") &&
+                Calls(o[i + 2], "set_RepEnablingCodes") &&
+                IsLdarg(o[i - 2], m, 0) &&
+                Calls(o[i - 1], "get_SwtProcessor")) {
+                repIdx = i;
+                break;
+            }
+        }
+        if (repIdx < 3)
+            throw new InvalidOperationException("Cannot locate REP SWT code lookup in RetrieveActualSwtEnablingCodesState.Handle.");
+
+        Instruction tryStart = o[repIdx - 3];
+        if (!delta.Handlers.Any(h => h.HandlerType == ExceptionHandlerType.Catch && h.TryStart == tryStart))
+            throw new InvalidOperationException("Unexpected inner exception handler around REP lookup in RetrieveActualSwtEnablingCodesState.Handle.");
+
+        MethodReference getTypeFromHandle = module.ImportReference(typeof(Type).GetMethod("GetTypeFromHandle", new[] { typeof(RuntimeTypeHandle) }));
+        MethodReference hook = Hook(module, helper, "TryCollectRepFscFromWatch");
+        ILProcessor il = m.Body.GetILProcessor();
+
+        InsertBefore(m, o[repIdx - 2], new[] {
+            il.Create(OpCodes.Ldnull),
+            il.Create(OpCodes.Ldarg_1),
+            il.Create(OpCodes.Ldtoken, module.ImportReference(ifscTypeRef)),
+            il.Create(OpCodes.Call, getTypeFromHandle),
+            il.Create(OpCodes.Call, hook),
+            il.Create(OpCodes.Castclass, module.ImportReference(listIfscType))
+        });
+        RemoveRange(delta, repIdx - 2, repIdx + 2);
+        FinalizeDelta(delta);
+        return delta;
+    }
+
+    private static List<Delta> PatchKdsOffline(ModuleDefinition module, TypeDefinition helper, MethodDefinition legacy, MethodDefinition modern)
+    {
+        FieldDefinition sessionField = FindFieldInHierarchy(legacy != null ? legacy.DeclaringType : modern.DeclaringType, new[] { "session" }, "ProgrammingSession");
+        FieldDefinition interactionField = FindFieldInHierarchy(legacy != null ? legacy.DeclaringType : modern.DeclaringType, new[] { "interactionService" }, "IInteractionService");
+        if (sessionField == null || interactionField == null)
+            throw new InvalidOperationException("ComponentTheftProtectionInteraction fields missing.");
+
+        AssemblyNameReference coreRef = module.AssemblyReferences.FirstOrDefault(r => String.Equals(r.Name, "RheingoldCoreFramework", StringComparison.OrdinalIgnoreCase));
+        if (coreRef == null) throw new InvalidOperationException("Missing RheingoldCoreFramework reference.");
+        AssemblyDefinition coreAsm = module.AssemblyResolver.Resolve(coreRef);
+        TypeDefinition canceledType = coreAsm == null ? null : FindType(coreAsm.MainModule, "BMW.Rheingold.CoreFramework.UserCanceledException");
+        MethodDefinition canceledCtor0 = canceledType == null ? null : canceledType.Methods.FirstOrDefault(x => x.IsConstructor && !x.IsStatic && x.Parameters.Count == 0);
+        MethodDefinition canceledCtor1 = canceledType == null ? null : canceledType.Methods.FirstOrDefault(x => x.IsConstructor && !x.IsStatic && x.Parameters.Count == 1 && x.Parameters[0].ParameterType.FullName == "System.String");
+        if (canceledType == null || (canceledCtor0 == null && canceledCtor1 == null))
+            throw new InvalidOperationException("UserCanceledException constructor missing.");
+
+        MethodReference receiveHook = Hook(module, helper, "ReceiveKdsOfflineReplyPath");
+        MethodReference releaseHook = Hook(module, helper, "ReleaseOwnedKdsReplyFile");
+        List<Delta> deltas = new List<Delta>();
+
+        if (legacy != null) {
+            if (legacy.Parameters.Count != 1 ||
+                !legacy.Parameters[0].ParameterType.Name.EndsWith("IInteractionService", StringComparison.Ordinal) ||
+                legacy.ReturnType.FullName != "System.Void")
+                throw new InvalidOperationException("Unexpected ShowWindowAndRunKdsOffline signature.");
+            if (legacy.Body.HasExceptionHandlers)
+                throw new InvalidOperationException("Unexpected exception handlers in ShowWindowAndRunKdsOffline.");
+            MethodReference svcCtor = legacy.Body.Instructions.Where(i => i.OpCode == OpCodes.Newobj)
+                .Select(i => i.Operand as MethodReference)
+                .FirstOrDefault(mr => mr != null && mr.DeclaringType.FullName == "BMW.Rheingold.Programming.Common.ComponentTheftProtectionService" && mr.Parameters.Count == 1);
+            MethodReference procCall = legacy.Body.Instructions.Select(i => i.Operand as MethodReference)
+                .FirstOrDefault(mr => mr != null && mr.Name == "ComponentTheftProtectionOfflineProcessor" && mr.Parameters.Count == 1);
+            MethodReference showMsgCall = legacy.Body.Instructions.Select(i => i.Operand as MethodReference)
+                .FirstOrDefault(mr => mr != null && mr.Name == "ShowRegisteredMessage" && mr.Parameters.Count == 1);
+            TypeReference interactionConcrete = legacy.Body.Instructions.Where(i => i.OpCode == OpCodes.Castclass)
+                .Select(i => i.Operand as TypeReference)
+                .FirstOrDefault(tr => tr != null && tr.Name == "InteractionService");
+            if (!legacy.Body.Instructions.Any(i => Calls(i, "InteractionWizardController", "Start")) ||
+                svcCtor == null || procCall == null || showMsgCall == null)
+                throw new InvalidOperationException("Unexpected ShowWindowAndRunKdsOffline body.");
+
+            Delta d = new Delta(legacy) { FullReplacement = true };
+            legacy.Body.Instructions.Clear();
+            legacy.Body.ExceptionHandlers.Clear();
+            legacy.Body.Variables.Clear();
+            VariableDefinition zipVar = Local(legacy, module.TypeSystem.String);
+            VariableDefinition resVar = Local(legacy, module.ImportReference(procCall.ReturnType));
+            ILProcessor il = legacy.Body.GetILProcessor();
+
+            Instruction tryStart = il.Create(OpCodes.Ldarg_0);
+            Instruction finallyStart = il.Create(OpCodes.Ldloc, zipVar);
+            Instruction epilogue = il.Create(OpCodes.Ret);
+
+            il.Emit(OpCodes.Ldarg_0);
+            il.Emit(OpCodes.Ldarg_1);
+            if (interactionConcrete != null) il.Emit(OpCodes.Castclass, module.ImportReference(interactionConcrete));
+            il.Emit(OpCodes.Stfld, module.ImportReference(interactionField));
+
+            il.Emit(OpCodes.Ldarg_0);
+            il.Emit(OpCodes.Ldfld, module.ImportReference(sessionField));
+            il.Emit(OpCodes.Call, receiveHook);
+            il.Emit(OpCodes.Stloc, zipVar);
+            il.Emit(OpCodes.Ldloc, zipVar);
+            il.Emit(OpCodes.Brtrue, tryStart);
+            if (canceledCtor0 != null) {
+                il.Emit(OpCodes.Newobj, module.ImportReference(canceledCtor0));
+            } else {
+                il.Emit(OpCodes.Ldstr, "Authentication cancelled");
+                il.Emit(OpCodes.Newobj, module.ImportReference(canceledCtor1));
+            }
+            il.Emit(OpCodes.Throw);
+
+            il.Append(tryStart);
+            il.Emit(OpCodes.Ldfld, module.ImportReference(sessionField));
+            il.Emit(OpCodes.Newobj, module.ImportReference(svcCtor));
+            il.Emit(OpCodes.Ldloc, zipVar);
+            il.Emit(OpCodes.Callvirt, module.ImportReference(procCall));
+            il.Emit(OpCodes.Stloc, resVar);
+            il.Emit(OpCodes.Ldarg_0);
+            il.Emit(OpCodes.Ldloc, resVar);
+            il.Emit(OpCodes.Call, module.ImportReference(showMsgCall));
+            il.Emit(OpCodes.Leave, epilogue);
+
+            il.Append(finallyStart);
+            il.Emit(OpCodes.Call, releaseHook);
+            il.Emit(OpCodes.Endfinally);
+
+            il.Append(epilogue);
+            legacy.Body.ExceptionHandlers.Add(new ExceptionHandler(ExceptionHandlerType.Finally) {
+                TryStart = tryStart,
+                TryEnd = finallyStart,
+                HandlerStart = finallyStart,
+                HandlerEnd = epilogue
+            });
+            FinalizeDelta(d);
+            deltas.Add(d);
+        }
+
+        if (modern != null) {
+            if (modern.Parameters.Count != 3 ||
+                !modern.Parameters[0].ParameterType.Name.EndsWith("IInteractionService", StringComparison.Ordinal) ||
+                modern.Parameters[1].ParameterType.FullName != "System.Int32" ||
+                modern.Parameters[2].ParameterType.FullName != "System.Int32" ||
+                modern.ReturnType.Name != "KdsCollectionResult")
+                throw new InvalidOperationException("Unexpected ShowWindowAndRunNewAndImprovedKdsOffline signature.");
+            if (modern.Body.HasExceptionHandlers)
+                throw new InvalidOperationException("Unexpected exception handlers in ShowWindowAndRunNewAndImprovedKdsOffline.");
+            MethodReference svcCtor = modern.Body.Instructions.Where(i => i.OpCode == OpCodes.Newobj)
+                .Select(i => i.Operand as MethodReference)
+                .FirstOrDefault(mr => mr != null && mr.DeclaringType.FullName == "BMW.Rheingold.Programming.Common.ComponentTheftProtectionService" && mr.Parameters.Count == 1);
+            MethodReference procCall = modern.Body.Instructions.Select(i => i.Operand as MethodReference)
+                .FirstOrDefault(mr => mr != null && mr.Name == "ComponentTheftProtectionOfflineNewAndImprovedProcessor" && mr.Parameters.Count == 3);
+            if (!modern.Body.Instructions.Any(i => Calls(i, "InteractionWizardController", "Start")) ||
+                svcCtor == null || procCall == null)
+                throw new InvalidOperationException("Unexpected ShowWindowAndRunNewAndImprovedKdsOffline body.");
+
+            Delta d = new Delta(modern) { FullReplacement = true };
+            modern.Body.Instructions.Clear();
+            modern.Body.ExceptionHandlers.Clear();
+            modern.Body.Variables.Clear();
+            VariableDefinition zipVar = Local(modern, module.TypeSystem.String);
+            VariableDefinition retVar = Local(modern, module.ImportReference(modern.ReturnType));
+            ILProcessor il = modern.Body.GetILProcessor();
+
+            Instruction tryStart = il.Create(OpCodes.Ldarg_0);
+            Instruction finallyStart = il.Create(OpCodes.Ldloc, zipVar);
+            Instruction epilogue = il.Create(OpCodes.Ldloc, retVar);
+
+            il.Emit(OpCodes.Ldarg_0);
+            il.Emit(OpCodes.Ldarg_1);
+            il.Emit(OpCodes.Stfld, module.ImportReference(interactionField));
+
+            il.Emit(OpCodes.Ldarg_0);
+            il.Emit(OpCodes.Ldfld, module.ImportReference(sessionField));
+            il.Emit(OpCodes.Call, receiveHook);
+            il.Emit(OpCodes.Stloc, zipVar);
+            il.Emit(OpCodes.Ldloc, zipVar);
+            il.Emit(OpCodes.Brtrue, tryStart);
+            if (canceledCtor0 != null) {
+                il.Emit(OpCodes.Newobj, module.ImportReference(canceledCtor0));
+            } else {
+                il.Emit(OpCodes.Ldstr, "Authentication cancelled");
+                il.Emit(OpCodes.Newobj, module.ImportReference(canceledCtor1));
+            }
+            il.Emit(OpCodes.Throw);
+
+            il.Append(tryStart);
+            il.Emit(OpCodes.Ldfld, module.ImportReference(sessionField));
+            il.Emit(OpCodes.Newobj, module.ImportReference(svcCtor));
+            il.Emit(OpCodes.Ldloc, zipVar);
+            il.Emit(OpCodes.Ldarg_2);
+            il.Emit(OpCodes.Ldarg_3);
+            il.Emit(OpCodes.Callvirt, module.ImportReference(procCall));
+            il.Emit(OpCodes.Stloc, retVar);
+            il.Emit(OpCodes.Leave, epilogue);
+
+            il.Append(finallyStart);
+            il.Emit(OpCodes.Call, releaseHook);
+            il.Emit(OpCodes.Endfinally);
+
+            il.Append(epilogue);
+            il.Emit(OpCodes.Ret);
+            modern.Body.ExceptionHandlers.Add(new ExceptionHandler(ExceptionHandlerType.Finally) {
+                TryStart = tryStart,
+                TryEnd = finallyStart,
+                HandlerStart = finallyStart,
+                HandlerEnd = epilogue
+            });
+            FinalizeDelta(d);
+            deltas.Add(d);
+        }
+
+        return deltas;
+    }
+
+    private static List<Delta> PatchHddNavFsc(ModuleDefinition module, TypeDefinition helper,
+        MethodDefinition dlFsc, MethodDefinition getMaps, MethodDefinition getFscs)
+    {
+        FieldDefinition logicField = FindFieldInHierarchy(dlFsc.DeclaringType, new[] { "logic" }, "ILogic");
+        if (logicField == null) throw new InvalidOperationException("HddFscHandler.logic field missing.");
+
+        if (dlFsc.Parameters.Count != 2 ||
+            dlFsc.Parameters[0].ParameterType.Name != "TypeResourceIndicatorDto" ||
+            dlFsc.Parameters[1].ParameterType.Name != "HddCard" ||
+            dlFsc.ReturnType.FullName != "System.Void")
+            throw new InvalidOperationException("Unexpected HddFscHandler.DownloadFsc signature.");
+        if (!dlFsc.Body.Instructions.Any(i => Calls(i, "GetFSCList")) ||
+            !dlFsc.Body.Instructions.Any(i => Calls(i, "ConvertToIFSCProvided")))
+            throw new InvalidOperationException("Unexpected HddFscHandler.DownloadFsc body.");
+
+        Delta dlDelta = new Delta(dlFsc) { FullReplacement = true };
+        dlFsc.Body.Instructions.Clear();
+        dlFsc.Body.ExceptionHandlers.Clear();
+        dlFsc.Body.Variables.Clear();
+        dlFsc.Body.InitLocals = false;
+        ILProcessor dlIl = dlFsc.Body.GetILProcessor();
+        dlIl.Emit(OpCodes.Ldarg_0);
+        dlIl.Emit(OpCodes.Ldfld, module.ImportReference(logicField));
+        dlIl.Emit(OpCodes.Ldarg_1);
+        dlIl.Emit(OpCodes.Ldarg_2);
+        dlIl.Emit(OpCodes.Call, Hook(module, helper, "ReceiveHddCardFsc"));
+        dlIl.Emit(OpCodes.Ret);
+        FinalizeDelta(dlDelta);
+
+        return new List<Delta> {
+            dlDelta,
+            PatchHddGetIFscProvidedListCall(module, helper, getMaps, logicField),
+            PatchHddGetIFscProvidedListCall(module, helper, getFscs, logicField)
+        };
+    }
+
+    private static Delta PatchHddGetIFscProvidedListCall(ModuleDefinition module, TypeDefinition helper, MethodDefinition m, FieldDefinition logicField)
+    {
+        if (m.Parameters.Count != 2 ||
+            m.Parameters[0].ParameterType.FullName != "System.String" ||
+            m.Parameters[1].ParameterType.FullName != "System.String[]")
+            throw new InvalidOperationException("Unexpected " + m.Name + " signature.");
+
+        ExpandBranches(m);
+        Delta delta = new Delta(m);
+        Instruction[] o = delta.Original;
+
+        int callIdx = -1;
+        for (int i = 0; i < o.Length; i++) {
+            if (Calls(o[i], "SwtProcessorV3Service", "GetIFscProvidedList")) {
+                if (callIdx >= 0) throw new InvalidOperationException("Multiple GetIFscProvidedList calls in " + m.Name + ".");
+                callIdx = i;
+            }
+        }
+        if (callIdx < 6 ||
+            o[callIdx - 6].OpCode != OpCodes.Ldarg_0 ||
+            o[callIdx - 5].OpCode != OpCodes.Ldfld || ((FieldReference)o[callIdx - 5].Operand).Name != logicField.Name ||
+            o[callIdx - 4].OpCode != OpCodes.Newobj || !Calls(o[callIdx - 4], "SWTProcessorV3Impl", ".ctor") ||
+            o[callIdx - 3].OpCode != OpCodes.Newobj || !Calls(o[callIdx - 3], "SwtProcessorV3Service", ".ctor") ||
+            !IsLdarg(o[callIdx - 2], m, 0) ||
+            !IsLdarg(o[callIdx - 1], m, 1))
+            throw new InvalidOperationException("Unexpected GetIFscProvidedList sequence in " + m.Name + ".");
+
+        GenericInstanceType listIfscType = ((MethodReference)o[callIdx].Operand).ReturnType as GenericInstanceType;
+        if (listIfscType == null || listIfscType.GenericArguments.Count != 1)
+            throw new InvalidOperationException("Unexpected GetIFscProvidedList return type in " + m.Name + ".");
+        TypeReference ifscTypeRef = listIfscType.GenericArguments[0];
+
+        MethodReference getTypeFromHandle = module.ImportReference(typeof(Type).GetMethod("GetTypeFromHandle", new[] { typeof(RuntimeTypeHandle) }));
+        MethodReference hook = Hook(module, helper, "CollectHddNavFscFromWatch");
+        ILProcessor il = m.Body.GetILProcessor();
+
+        Instruction firstNew = il.Create(OpCodes.Ldarg_0);
+        InsertBefore(m, o[callIdx - 6], new[] {
+            firstNew,
+            il.Create(OpCodes.Ldfld, module.ImportReference(logicField)),
+            il.Create(OpCodes.Ldarg_1),
+            il.Create(OpCodes.Ldtoken, module.ImportReference(ifscTypeRef)),
+            il.Create(OpCodes.Call, getTypeFromHandle),
+            il.Create(OpCodes.Call, hook),
+            il.Create(OpCodes.Castclass, module.ImportReference(listIfscType))
+        });
+        RedirectBranches(delta, o[callIdx - 6], firstNew);
+        RemoveRange(delta, callIdx - 6, callIdx + 1);
+        FinalizeDelta(delta);
+        return delta;
     }
 
     private static Delta PatchDownloadFsc(ModuleDefinition module, TypeDefinition helper, MethodDefinition m,
@@ -1893,7 +2397,49 @@ internal static class PatchTool
                         MethodDefinition startMgr = fscMgr.Methods.FirstOrDefault(m => m.Name == "Start" && m.Parameters.Count == 3 && m.HasBody);
                         if (dlRep == null || dlNew == null || checkState == null || startMgr == null)
                             throw new InvalidOperationException("FscImport methods incomplete.");
-                        List<Delta> deltas = PatchFscImport(prog, helper, dlRep, dlNew, checkState, startMgr);
+                        MethodDefinition getByAppNo = fscSvc.Methods.FirstOrDefault(m => m.Name == "GetFscCodeByAppNoFromAll" && m.HasBody);
+                        MethodDefinition refreshRef = fscSvc.Methods.FirstOrDefault(m => m.Name == "RefreshRefurbishFscCodesInCache" && m.HasBody);
+                        TypeDefinition retActualState = FindType(prog, "BMW.Rheingold.Programming.ProgrammingEngine.States.RetrieveActualSwtEnablingCodesState");
+                        MethodDefinition retActualHandle = retActualState == null ? null : retActualState.Methods.FirstOrDefault(m => m.Name == "Handle" && m.HasBody);
+                        TypeDefinition activateHu = FindType(prog, "BMW.Rheingold.Programming.Controller.ActivateHeadUnitManager");
+                        MethodDefinition huShowAfterStart = activateHu == null ? null : activateHu.Methods.FirstOrDefault(m => m.Name == "ShowPageAfterStart" && m.Parameters.Count == 0 && m.HasBody);
+                        if (huShowAfterStart == null && activateHu != null && activateHu.Methods.Any(m => m.Name == "ShowPageAfterStart" && m.HasBody))
+                            throw new InvalidOperationException("Unsupported ActivateHeadUnitManager.ShowPageAfterStart signature.");
+                        MethodDefinition huRefreshRef = activateHu == null ? null : activateHu.Methods.FirstOrDefault(m => m.Name == "RefreshRefurbishFscCache" && m.Parameters.Count == 2 && m.HasBody);
+                        if (huRefreshRef == null && activateHu != null && activateHu.Methods.Any(m => m.Name == "RefreshRefurbishFscCache" && m.HasBody))
+                            throw new InvalidOperationException("Unsupported ActivateHeadUnitManager.RefreshRefurbishFscCache signature.");
+                        List<Delta> deltas = PatchFscImport(prog, helper, dlRep, dlNew, checkState, startMgr, getByAppNo, refreshRef, retActualHandle, huShowAfterStart, huRefreshRef);
+                        moduleDeltas["RheingoldProgramming.dll"].AddRange(deltas);
+                        foreach (Delta d in deltas) methods.Add("RheingoldProgramming.dll::" + d.Method.FullName);
+                        return "Applied";
+                    });
+
+                    ApplyCapability(report, "KdsOffline", modules, moduleDeltas, delegate(List<string> methods) {
+                        ModuleDefinition prog;
+                        if (!modules.TryGetValue("RheingoldProgramming.dll", out prog)) return "NotPresent";
+                        TypeDefinition kdsUi = FindType(prog, "BMW.Rheingold.Programming.Controller.KDS.ComponentTheftProtectionInteraction");
+                        if (kdsUi == null) return "NotPresent";
+                        MethodDefinition legacy = kdsUi.Methods.FirstOrDefault(m => m.Name == "ShowWindowAndRunKdsOffline" && m.HasBody);
+                        MethodDefinition modern = kdsUi.Methods.FirstOrDefault(m => m.Name == "ShowWindowAndRunNewAndImprovedKdsOffline" && m.HasBody);
+                        if (legacy == null && modern == null) return "NotPresent";
+                        List<Delta> deltas = PatchKdsOffline(prog, helper, legacy, modern);
+                        moduleDeltas["RheingoldProgramming.dll"].AddRange(deltas);
+                        foreach (Delta d in deltas) methods.Add("RheingoldProgramming.dll::" + d.Method.FullName);
+                        return "Applied";
+                    });
+
+                    ApplyCapability(report, "HddNavFsc", modules, moduleDeltas, delegate(List<string> methods) {
+                        ModuleDefinition prog;
+                        if (!modules.TryGetValue("RheingoldProgramming.dll", out prog)) return "NotPresent";
+                        TypeDefinition hdd = FindType(prog, "BMW.Rheingold.Programming.Controller.Hdd.HddFscHandler");
+                        if (hdd == null) return "NotPresent";
+                        MethodDefinition dlFsc = hdd.Methods.FirstOrDefault(m => m.Name == "DownloadFsc" && m.HasBody);
+                        MethodDefinition getMaps = hdd.Methods.FirstOrDefault(m => m.Name == "GetNavigationMapsForExistingFSCs" && m.HasBody);
+                        MethodDefinition getFscs = hdd.Methods.FirstOrDefault(m => m.Name == "GetNavigationFCSs" && m.HasBody);
+                        if (dlFsc == null && getMaps == null && getFscs == null) return "NotPresent";
+                        if (dlFsc == null || getMaps == null || getFscs == null)
+                            throw new InvalidOperationException("HddFscHandler methods incomplete.");
+                        List<Delta> deltas = PatchHddNavFsc(prog, helper, dlFsc, getMaps, getFscs);
                         moduleDeltas["RheingoldProgramming.dll"].AddRange(deltas);
                         foreach (Delta d in deltas) methods.Add("RheingoldProgramming.dll::" + d.Method.FullName);
                         return "Applied";

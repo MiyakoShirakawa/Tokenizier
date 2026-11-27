@@ -335,24 +335,30 @@ internal static class InstallerTests
                 Check(!Controls(window).OfType<Label>().Any(l=>l.Text.Contains("自动备份原版")),"installer omits explanatory subtitle prose");
                 Check(window.Text=="SFA安全认证补丁","installer window uses the requested title");
                 if(phase==0) {
-                    Check(Controls(window).OfType<Label>().Count(l=>l.Text=="✓ 已适配")==9,"UI renders all 9 module compatibility statuses after inspection");
+                    Check(Controls(window).OfType<Label>().Count(l=>l.Text=="✓ 已适配")==11,"UI renders all 11 module compatibility statuses after inspection");
                     Check(Controls(window).OfType<Label>().Any(l=>l.Text=="安全设码 2.0") &&
                         Controls(window).OfType<Label>().Any(l=>l.Text=="模块证书校验") &&
-                        Controls(window).OfType<Label>().Any(l=>l.Text=="FSC / SWT 导入"),
-                        "UI shows ZH labels for Modules 7, 8, 9");
+                        Controls(window).OfType<Label>().Any(l=>l.Text=="FSC / SWT 导入") &&
+                        Controls(window).OfType<Label>().Any(l=>l.Text=="KDS 离线防盗") &&
+                        Controls(window).OfType<Label>().Any(l=>l.Text=="HDD 导航证书"),
+                        "UI shows ZH labels for Modules 7, 8, 9, 10, 11");
                     Button langBtn=Controls(window).OfType<Button>().Single(b=>b.Text=="文/A");
                     langBtn.PerformClick();
                     Check(window.Text=="SFA Security Auth Patch" && InstallerSettings.Load().Language=="en-US" &&
                         Controls(window).OfType<Label>().Any(l=>l.Text=="Secure Coding 2.0") &&
                         Controls(window).OfType<Label>().Any(l=>l.Text=="ECU Cert Validation") &&
-                        Controls(window).OfType<Label>().Any(l=>l.Text=="FSC / SWT Import"),
-                        "文/A click 1 switches live to English including Modules 7-9 and saves");
+                        Controls(window).OfType<Label>().Any(l=>l.Text=="FSC / SWT Import") &&
+                        Controls(window).OfType<Label>().Any(l=>l.Text=="KDS Offline") &&
+                        Controls(window).OfType<Label>().Any(l=>l.Text=="HDD Nav FSC"),
+                        "文/A click 1 switches live to English including Modules 7-11 and saves");
                     langBtn.PerformClick();
                     Check(window.Text=="SFA セキュリティ認証パッチ" && InstallerSettings.Load().Language=="ja-JP" &&
                         Controls(window).OfType<Label>().Any(l=>l.Text=="セキュアコーディング") &&
                         Controls(window).OfType<Label>().Any(l=>l.Text=="ECU 証明書検証") &&
-                        Controls(window).OfType<Label>().Any(l=>l.Text=="FSC / SWT 取込"),
-                        "文/A click 2 switches live to Japanese including Modules 7-9 and saves");
+                        Controls(window).OfType<Label>().Any(l=>l.Text=="FSC / SWT 取込") &&
+                        Controls(window).OfType<Label>().Any(l=>l.Text=="KDS オフライン") &&
+                        Controls(window).OfType<Label>().Any(l=>l.Text=="HDD ナビ FSC"),
+                        "文/A click 2 switches live to Japanese including Modules 7-11 and saves");
                     langBtn.PerformClick();
                     Check(window.Text=="SFA安全认证补丁" && InstallerSettings.Load().Language=="zh-CN","文/A click 3 restores live Simplified Chinese and saves");
                     Check(window.LastResult.canInstall && !window.LastResult.canRestore,"UI enables installation only after inspection");
