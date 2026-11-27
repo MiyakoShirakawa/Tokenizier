@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.IO.Compression;
 using System.Security.Cryptography;
@@ -299,6 +300,7 @@ internal static class CoreTests
             }
 
             RunWorkbenchAndBagTests(root);
+            RunPhase2CoreRegressionTests(root);
 
             Console.WriteLine("Passed " + count + " core checks. Synthetic sessions: " + root);
             return 0;
@@ -505,6 +507,244 @@ internal static class CoreTests
         Check(VehicleBagStore.ClearBag(vin) && VehicleBagStore.ClearBag(bagReplyVin) &&
               VehicleBagStore.GetBag(vin) == null && VehicleBagStore.ClearAllBags() == 0,
             "VehicleBagStore ClearBag removes nested directories and clears all bags");
+    }
+
+    private static void RunPhase2CoreRegressionTests(string root)
+    {
+        const string vin = "WBAPH200000000001";
+        string normWatch;
+        string watchErr;
+        Check(!WorkbenchStorage.TryValidateWatchDirectory("", out normWatch, out watchErr) && watchErr == "ErrWatchDirRequired",
+            "TryValidateWatchDirectory rejects empty candidate with ErrWatchDirRequired");
+        Check(!WorkbenchStorage.TryValidateWatchDirectory("relative\\watch", out normWatch, out watchErr) && watchErr == "ErrWatchDirInvalid",
+            "TryValidateWatchDirectory rejects relative path");
+        Check(!WorkbenchStorage.TryValidateWatchDirectory("C:drive_rel", out normWatch, out watchErr) && watchErr == "ErrWatchDirInvalid",
+            "TryValidateWatchDirectory rejects drive-relative path");
+        Check(!WorkbenchStorage.TryValidateWatchDirectory("\\\\server\\share\\watch", out normWatch, out watchErr) && watchErr == "ErrWatchDirInvalid",
+            "TryValidateWatchDirectory rejects UNC network path");
+        Check(!WorkbenchStorage.TryValidateWatchDirectory("C:\\", out normWatch, out watchErr) && watchErr == "ErrWatchDirInvalid",
+            "TryValidateWatchDirectory rejects drive root");
+        Check(!WorkbenchStorage.TryValidateWatchDirectory(Environment.GetFolderPath(Environment.SpecialFolder.Windows), out normWatch, out watchErr) && watchErr == "ErrWatchDirInvalid",
+            "TryValidateWatchDirectory rejects Windows system directory");
+        Check(!WorkbenchStorage.TryValidateWatchDirectory(WorkbenchStorage.WorkbenchRoot, out normWatch, out watchErr) && watchErr == "ErrWatchDirInvalid",
+            "TryValidateWatchDirectory rejects WorkbenchRoot");
+
+        string fakeIstaRoot = Path.Combine(root, "fake-ista");
+        string fakeIstaBin = Path.Combine(fakeIstaRoot, "TesterGUI", "bin", "Release");
+        Directory.CreateDirectory(fakeIstaBin);
+        File.WriteAllText(Path.Combine(fakeIstaBin, "ISTAGUI.exe"), "stub");
+        Check(!WorkbenchStorage.TryValidateWatchDirectory(fakeIstaRoot, out normWatch, out watchErr) && watchErr == "ErrWatchDirInvalid" &&
+              !WorkbenchStorage.TryValidateWatchDirectory(Path.Combine(fakeIstaRoot, "SubWatch"), out normWatch, out watchErr) && watchErr == "ErrWatchDirInvalid",
+            "TryValidateWatchDirectory rejects ISTA installation root and subdirectories");
+
+        string juncWatch = Path.Combine(root, "junc-link");
+        Check(!WorkbenchStorage.TryValidateWatchDirectory(juncWatch, out normWatch, out watchErr) && watchErr == "ErrWatchDirReparse",
+            "TryValidateWatchDirectory rejects directory junction with ErrWatchDirReparse");
+
+        string validWatchDir = Path.Combine(root, "valid-watch-dir");
+        Directory.CreateDirectory(validWatchDir);
+        Check(WorkbenchStorage.TryValidateWatchDirectory(validWatchDir + "\\", out normWatch, out watchErr) &&
+              normWatch == validWatchDir && watchErr == null,
+            "TryValidateWatchDirectory normalizes valid local directory");
+
+        int livePid = System.Diagnostics.Process.GetCurrentProcess().Id;
+        int deadPid = 99999991;
+        WorkbenchRuntimeStatus.RecordAutoFeedForProcess(livePid, vin, "Sec4Diag");
+        WorkbenchRuntimeStatus.RecordAutoFeedForProcess(deadPid, vin, "SfaToken");
+        Check(WorkbenchRuntimeStatus.ReadForProcess(livePid) != null && WorkbenchRuntimeStatus.ReadForProcess(deadPid) != null,
+            "Runtime status files exist before SweepStaleRuntimeStatuses");
+        WorkbenchStorage.SweepStaleRuntimeStatuses();
+        Check(WorkbenchRuntimeStatus.ReadForProcess(livePid) != null && WorkbenchRuntimeStatus.ReadForProcess(deadPid) == null,
+            "WorkbenchStorage.SweepStaleRuntimeStatuses deletes dead-PID status while keeping live-PID status");
+        WorkbenchRuntimeStatus.CleanupForProcess(livePid);
+
+        string userWatchDir = Path.Combine(root, "user-watch-dir");
+        Directory.CreateDirectory(userWatchDir);
+        try {
+            WorkbenchStorage.ForceAdminForTest = true;
+            UserSettings adminInitial = new UserSettings {
+                Language = "zh-CN",
+                WatchEnabled = false,
+                WatchDirectory = validWatchDir,
+                AutoExportToWatch = false,
+                TimeoutSeconds = 600,
+                LastIstaPath = fakeIstaRoot
+            };
+            adminInitial.Save();
+            Check(File.Exists(WorkbenchStorage.SettingsPath), "Admin UserSettings.Save writes shared SettingsPath");
+
+            WorkbenchStorage.ForceAdminForTest = false;
+            UserSettings nonAdminEdit = UserSettings.Load();
+            Check(nonAdminEdit.Language == "zh-CN" && nonAdminEdit.LastIstaPath == fakeIstaRoot,
+                "Non-admin UserSettings.Load reads baseline shared SettingsPath");
+            nonAdminEdit.Language = "ja-JP";
+            nonAdminEdit.WatchEnabled = true;
+            nonAdminEdit.WatchDirectory = userWatchDir;
+            nonAdminEdit.AutoExportToWatch = true;
+            nonAdminEdit.TimeoutSeconds = 300;
+            nonAdminEdit.LastIstaPath = "C:\\ShouldNotOverwriteAdminIstaPath";
+            nonAdminEdit.Save();
+            Check(File.Exists(WorkbenchStorage.UserSettingsPath),
+                "Non-admin UserSettings.Save persists to UserSettingsPath without elevation");
+
+            UserSettings nonAdminReloaded = UserSettings.Load();
+            Check(nonAdminReloaded.Language == "ja-JP" &&
+                  nonAdminReloaded.WatchEnabled &&
+                  nonAdminReloaded.WatchDirectory == userWatchDir &&
+                  nonAdminReloaded.AutoExportToWatch &&
+                  nonAdminReloaded.TimeoutSeconds == 300 &&
+                  nonAdminReloaded.LastIstaPath == fakeIstaRoot,
+                "Non-admin UserSettings.Load overlays newer UserSettingsPath while preserving shared LastIstaPath");
+
+            WorkbenchStorage.ForceAdminForTest = true;
+            UserSettings adminCheck = UserSettings.Load();
+            Check(adminCheck.Language == "zh-CN" && !adminCheck.WatchEnabled && adminCheck.WatchDirectory == validWatchDir,
+                "Admin UserSettings.Load ignores UserSettingsPath to preserve High-Integrity boundary");
+            adminCheck.Language = "en-US";
+            adminCheck.TimeoutSeconds = 900;
+            adminCheck.Save();
+            Check(!File.Exists(WorkbenchStorage.UserSettingsPath),
+                "Admin UserSettings.Save cleans stale UserSettingsPath for current user");
+
+            WorkbenchStorage.ForceAdminForTest = false;
+            UserSettings afterAdminSync = UserSettings.Load();
+            Check(afterAdminSync.Language == "en-US" && afterAdminSync.TimeoutSeconds == 900,
+                "Non-admin UserSettings.Load reflects latest Admin Save after overlay cleanup");
+
+            File.WriteAllText(WorkbenchStorage.UserSettingsPath,
+                "{\"language\":\"zh-CN\",\"watchEnabled\":true,\"watchDirectory\":\"C:\\\\Windows\\\\System32\",\"timeoutSeconds\":180}",
+                new UTF8Encoding(false));
+            File.SetLastWriteTimeUtc(WorkbenchStorage.UserSettingsPath, DateTime.UtcNow.AddMinutes(5));
+            UserSettings sanitizedUser = UserSettings.Load();
+            Check(!sanitizedUser.WatchEnabled && sanitizedUser.WatchDirectory == String.Empty && sanitizedUser.TimeoutSeconds == 180,
+                "Non-admin UserSettings.Load rejects disallowed WatchDirectory in UserSettingsPath");
+        }
+        finally {
+            WorkbenchStorage.ForceAdminForTest = null;
+        }
+
+        VehicleBagFeeder.ResetSessionHistory();
+        string retryReqJson = "{\"VIN17\":\"" + vin + "\",\"MessageFormatVersion\":2,\"TokenRequests\":[{\"Type\":\"vin_ecu-uid\",\"Features\":[{\"Feature\":\"0x001A\",\"DiagnosisAddress\":\"0x12\",\"ECU-UID\":\"0x1234\"}]}]}";
+        string retryRep1 = "{\"VIN17\":\"" + vin + "\",\"MessageFormatVersion\":2,\"Status\":{\"Overall\":0,\"Detailed\":[]},\"TokenPackage\":[{\"Feature\":\"0x001A\",\"DiagnosisAddress\":\"0x12\",\"TokenId\":\"1\",\"TokenRaw\":\"0xAA\",\"SigningCert\":\"0xBB\"}]}";
+        string retryRep2 = "{\"VIN17\":\"" + vin + "\",\"MessageFormatVersion\":2,\"Status\":{\"Overall\":0,\"Detailed\":[]},\"TokenPackage\":[{\"Feature\":\"0x001A\",\"DiagnosisAddress\":\"0x12\",\"TokenId\":\"2\",\"TokenRaw\":\"0xCC\",\"SigningCert\":\"0xDD\"}]}";
+        Check(VehicleBagStore.TrySaveVerifiedReply(vin, "SecureToken", retryRep1), "Seed VIN bag with initial SecureToken reply");
+        AuthRequest tokReq1 = AuthRequest.Create("SecureToken", retryReqJson, Encoding.UTF8.GetBytes(retryReqJson), vin, "tok1.json");
+        string matchedRaw;
+        PreparedReply matchedPrepared;
+        bool fed1 = VehicleBagFeeder.TryAutoFeed(tokReq1,
+            delegate(string t) { return new PreparedReply { TokenBytes = ReplyAdapter.ParseToken(tokReq1, t) }; },
+            out matchedRaw, out matchedPrepared);
+        Check(fed1 && matchedRaw == retryRep1, "VehicleBagFeeder auto-feeds matching token on first session request");
+
+        AuthRequest tokReqRetry = AuthRequest.Create("SecureToken", retryReqJson, Encoding.UTF8.GetBytes(retryReqJson), vin, "tok1_retry.json");
+        bool fedRetrySame = VehicleBagFeeder.TryAutoFeed(tokReqRetry,
+            delegate(string t) { return new PreparedReply { TokenBytes = ReplyAdapter.ParseToken(tokReqRetry, t) }; },
+            out matchedRaw, out matchedPrepared);
+        Check(!fedRetrySame, "VehicleBagFeeder skips already-fed stale candidate on immediate retry so AuthWindow can open");
+
+        System.Threading.Thread.Sleep(20);
+        Check(VehicleBagStore.TrySaveVerifiedReply(vin, "SecureToken", retryRep2), "Save refreshed SecureToken reply into VIN bag");
+        bool fedUpdated = VehicleBagFeeder.TryAutoFeed(tokReqRetry,
+            delegate(string t) { return new PreparedReply { TokenBytes = ReplyAdapter.ParseToken(tokReqRetry, t) }; },
+            out matchedRaw, out matchedPrepared);
+        Check(fedUpdated && matchedRaw == retryRep2, "VehicleBagFeeder auto-feeds newly saved replacement reply on retry");
+        VehicleBagStore.ClearBag(vin);
+        VehicleBagFeeder.ResetSessionHistory();
+
+        const string dualVin = "WBADUAL0000000001";
+        byte[] expiredDer = BuildValidCertDer(DateTime.UtcNow.AddDays(-30), DateTime.UtcNow.AddDays(-2));
+        byte[] freshDer = BuildValidCertDer(DateTime.UtcNow.AddDays(-2), DateTime.UtcNow.AddDays(90));
+        string dualInputs = Path.Combine(root, "dual-bag-inputs");
+        Directory.CreateDirectory(dualInputs);
+        string freshFile = Path.Combine(dualInputs, "shared_cert.cer");
+        File.WriteAllBytes(freshFile, freshDer);
+        try {
+            WorkbenchStorage.ForceAdminForTest = false;
+            string userBagDir = Path.Combine(WorkbenchStorage.UserVehicleBagsRoot, dualVin);
+            Directory.CreateDirectory(userBagDir);
+            string staleUserCertPath = Path.Combine(userBagDir, "shared_cert.cer");
+            File.WriteAllBytes(staleUserCertPath, expiredDer);
+            File.SetLastWriteTimeUtc(staleUserCertPath, DateTime.UtcNow.AddHours(-2));
+            string staleManifest = "{\"schemaVersion\":1,\"vin\":\"" + dualVin + "\",\"updatedUtc\":\"" + DateTime.UtcNow.AddHours(-2).ToString("o", System.Globalization.CultureInfo.InvariantCulture) + "\",\"items\":[{\"fileName\":\"shared_cert.cer\",\"kind\":\"X509Certificate\",\"itemCount\":1,\"certValidity\":\"Expired\",\"notAfterUtc\":\"" + DateTime.UtcNow.AddDays(-2).ToString("o", System.Globalization.CultureInfo.InvariantCulture) + "\"}]}";
+            File.WriteAllText(Path.Combine(userBagDir, "bag.json"), staleManifest, new UTF8Encoding(false));
+
+            string sharedBagDir = Path.Combine(WorkbenchStorage.VehicleBagsRoot, dualVin);
+            Directory.CreateDirectory(sharedBagDir);
+            string newerSharedCertPath = Path.Combine(sharedBagDir, "shared_cert.cer");
+            File.WriteAllBytes(newerSharedCertPath, freshDer);
+            File.SetLastWriteTimeUtc(newerSharedCertPath, DateTime.UtcNow);
+            string newerManifest = "{\"schemaVersion\":1,\"vin\":\"" + dualVin + "\",\"updatedUtc\":\"" + DateTime.UtcNow.ToString("o", System.Globalization.CultureInfo.InvariantCulture) + "\",\"items\":[{\"fileName\":\"shared_cert.cer\",\"kind\":\"X509Certificate\",\"itemCount\":1,\"certValidity\":\"Valid\",\"notAfterUtc\":\"" + DateTime.UtcNow.AddDays(90).ToString("o", System.Globalization.CultureInfo.InvariantCulture) + "\"}]}";
+            File.WriteAllText(Path.Combine(sharedBagDir, "bag.json"), newerManifest, new UTF8Encoding(false));
+
+            VehicleBagSummary mergedBag = VehicleBagStore.GetBag(dualVin);
+            Check(mergedBag != null && mergedBag.Items.Count == 1 && mergedBag.Items[0].CertValidity == CertValidityState.Valid && !mergedBag.HasExpiredCert,
+                "VehicleBagStore.GetBag prefers newer VehicleBagsRoot item over older UserVehicleBagsRoot item");
+
+            WorkbenchStorage.ForceAdminForTest = true;
+            VehicleBagImportResult adminOverwrite = VehicleBagStore.ImportFiles(new[] { freshFile }, dualVin);
+            Check(adminOverwrite.Ok && !File.Exists(staleUserCertPath),
+                "Admin VehicleBagStore.ImportFiles cleans shadowed same-name file in UserVehicleBagsRoot");
+        }
+        finally {
+            WorkbenchStorage.ForceAdminForTest = null;
+            VehicleBagStore.ClearBag(dualVin);
+        }
+
+        string exportFailWatch = Path.Combine(root, "watch-export-fail");
+        Directory.CreateDirectory(exportFailWatch);
+        string exportTarget = Path.Combine(exportFailWatch, "locked_name.json");
+        string expReqPayload = "{\"VIN17\":\"" + vin + "\",\"TokenRequests\":[{\"Type\":\"vin\",\"Features\":[{\"Feature\":\"0x1\"}]}]}";
+        AuthRequest expReq = AuthRequest.Create("SecureToken", expReqPayload, Encoding.UTF8.GetBytes(expReqPayload), vin, "locked_name.json");
+        int deliveredAfterFailedExport = 0;
+        using (FileStream holdLock = new FileStream(exportTarget, FileMode.Create, FileAccess.ReadWrite, FileShare.None)) {
+            using (WatchFolderMonitor monFail = new WatchFolderMonitor(exportFailWatch, expReq, true, delegate { deliveredAfterFailedExport++; })) {
+                Check(!monFail.AutoExportSucceeded && !String.IsNullOrEmpty(monFail.LastExportError),
+                    "WatchFolderMonitor records AutoExportSucceeded=false when ExportRequest fails");
+                holdLock.Close();
+                File.WriteAllText(exportTarget, retryRep1, new UTF8Encoding(false));
+                File.SetLastWriteTimeUtc(exportTarget, DateTime.UtcNow.AddSeconds(5));
+                monFail.ScanNow();
+                DateTime waitLimit = DateTime.UtcNow.AddSeconds(2);
+                while (deliveredAfterFailedExport == 0 && DateTime.UtcNow < waitLimit) {
+                    System.Threading.Thread.Sleep(50);
+                }
+                Check(deliveredAfterFailedExport > 0,
+                    "Failed auto-export does not poison target filename in exportedFiles");
+            }
+        }
+
+        string isolatedCapRoot = Path.Combine(root, "cap-override-sessions");
+        CaptureStore.OverrideRootForTest = isolatedCapRoot;
+        try {
+            Check(CaptureStore.DefaultRoot == Path.GetFullPath(isolatedCapRoot),
+                "CaptureStore.OverrideRootForTest redirects DefaultRoot");
+            CaptureStore pruneStore = new CaptureStore(isolatedCapRoot);
+            string keepDir = Path.Combine(isolatedCapRoot, "unrelated-folder");
+            Directory.CreateDirectory(keepDir);
+            File.WriteAllText(Path.Combine(keepDir, "keep.txt"), "safe");
+
+            List<string> savedDirs = new List<string>();
+            for (int i = 0; i < 6; i++) {
+                AuthRequest r = AuthRequest.Create("SecureToken", expReqPayload, Encoding.UTF8.GetBytes(expReqPayload), vin, "p" + i + ".json");
+                savedDirs.Add(pruneStore.Save(r, retryRep1));
+            }
+            string oldMetaPath = Path.Combine(savedDirs[0], "session.json");
+            string oldMetaText = File.ReadAllText(oldMetaPath, Encoding.UTF8);
+            JObject oldMetaObj = JObject.Parse(oldMetaText);
+            oldMetaObj["createdAtUtc"] = DateTime.UtcNow.AddHours(-30).ToString("o", System.Globalization.CultureInfo.InvariantCulture);
+            File.WriteAllText(oldMetaPath, oldMetaObj.ToString(), new UTF8Encoding(false));
+
+            pruneStore.PruneStaleSessions(TimeSpan.FromHours(24), 3);
+            int remainingSessions = 0;
+            for (int i = 0; i < savedDirs.Count; i++) {
+                if (Directory.Exists(savedDirs[i])) remainingSessions++;
+            }
+            Check(!Directory.Exists(savedDirs[0]) && remainingSessions <= 3 && File.Exists(Path.Combine(keepDir, "keep.txt")),
+                "CaptureStore.PruneStaleSessions removes >24h and excess sessions while preserving unrelated directories");
+        }
+        finally {
+            CaptureStore.OverrideRootForTest = null;
+        }
     }
 
     private static byte[] collidePairCert;

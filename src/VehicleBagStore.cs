@@ -15,6 +15,7 @@ namespace Bridge.IstaManualAuth
         public int ItemCount { get; set; }
         public CertValidityState CertValidity { get; set; }
         public DateTime NotAfterUtc { get; set; }
+        internal DateTime FileWriteUtc { get; set; }
     }
 
     public sealed class VehicleBagSummary
@@ -289,18 +290,25 @@ namespace Bridge.IstaManualAuth
 
             try {
                 Dictionary<string, string> renamedStems = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+                List<string> writtenNames = new List<string>(staged.Count);
                 for (int i = 0; i < staged.Count; i++) {
                     StagedEntry entry = staged[i];
                     string finalName = ResolveBagDestinationName(bagDir, entry, renamedStems);
                     string target = Path.Combine(bagDir, finalName);
                     WorkbenchStorage.WriteProtectedFileAtomic(bagDir, target, entry.Bytes);
+                    DateTime writeUtc = File.GetLastWriteTimeUtc(target);
+                    writtenNames.Add(finalName);
                     itemMap[finalName] = new VehicleBagItem {
                         FileName = finalName,
                         Kind = entry.Kind,
                         ItemCount = entry.ItemCount,
                         CertValidity = entry.CertValidity,
-                        NotAfterUtc = entry.NotAfterUtc
+                        NotAfterUtc = entry.NotAfterUtc,
+                        FileWriteUtc = writeUtc
                     };
+                }
+                if (useSharedRoot && !WorkbenchStorage.EnforceAclsInTest) {
+                    RemoveShadowedUserBagEntries(resolvedVin, writtenNames, utcNow);
                 }
             }
             catch (Exception) {
@@ -383,12 +391,55 @@ namespace Bridge.IstaManualAuth
                 VehicleBagItem item = incoming.Items[i];
                 int idx;
                 if (byName.TryGetValue(item.FileName, out idx)) {
-                    target.Items[idx] = item;
+                    if (item.FileWriteUtc >= target.Items[idx].FileWriteUtc) {
+                        target.Items[idx] = item;
+                    }
                 } else {
                     byName[item.FileName] = target.Items.Count;
                     target.Items.Add(item);
                 }
             }
+        }
+
+        private static void RemoveShadowedUserBagEntries(string vin, List<string> writtenNames, DateTime utcNow)
+        {
+            try {
+                string userRoot = WorkbenchStorage.UserVehicleBagsRoot;
+                if (String.IsNullOrEmpty(userRoot) || !Directory.Exists(userRoot)) return;
+                string userBagDir = Path.Combine(userRoot, vin);
+                if (!Directory.Exists(userBagDir)) return;
+                WorkbenchStorage.EnsureChildPathSafe(userRoot, userBagDir);
+
+                bool removedAny = false;
+                for (int i = 0; i < writtenNames.Count; i++) {
+                    string shadowed = Path.Combine(userBagDir, writtenNames[i]);
+                    if (File.Exists(shadowed)) {
+                        if (WorkbenchStorage.DeleteFileSafe(userBagDir, shadowed)) {
+                            removedAny = true;
+                        }
+                    }
+                }
+                if (!removedAny) return;
+
+                VehicleBagSummary remaining = LoadSummaryInternal(userBagDir, vin);
+                if (remaining.Items.Count == 0) {
+                    string[] leftFiles = Directory.GetFiles(userBagDir);
+                    bool onlyManifest = true;
+                    for (int i = 0; i < leftFiles.Length; i++) {
+                        if (!String.Equals(Path.GetFileName(leftFiles[i]), ManifestName, StringComparison.OrdinalIgnoreCase)) {
+                            onlyManifest = false;
+                            break;
+                        }
+                    }
+                    if (onlyManifest && Directory.GetDirectories(userBagDir).Length == 0) {
+                        WorkbenchStorage.DeleteDirectoryTreeSafe(userRoot, userBagDir);
+                        return;
+                    }
+                }
+                remaining.UpdatedUtc = utcNow;
+                SaveSummaryAtomic(userBagDir, remaining);
+            }
+            catch (Exception) { }
         }
 
         public static VehicleBagSummary GetBag(string vin)
@@ -891,7 +942,8 @@ namespace Bridge.IstaManualAuth
                             Kind = kind,
                             ItemCount = count,
                             CertValidity = certState,
-                            NotAfterUtc = notAfter
+                            NotAfterUtc = notAfter,
+                            FileWriteUtc = itemFi.LastWriteTimeUtc
                         });
                     }
                 }

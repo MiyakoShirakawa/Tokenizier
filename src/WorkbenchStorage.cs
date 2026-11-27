@@ -32,6 +32,7 @@ namespace Bridge.IstaManualAuth
 
         internal static string OverrideRootForTest { get; set; }
         internal static bool EnforceAclsInTest { get; set; }
+        internal static bool? ForceAdminForTest { get; set; }
 
         [DllImport("advapi32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
         private static extern bool ConvertStringSecurityDescriptorToSecurityDescriptor(string sddl, uint revision, out IntPtr descriptor, out uint size);
@@ -139,8 +140,23 @@ namespace Bridge.IstaManualAuth
             }
         }
 
+        internal static string UserSettingsPath
+        {
+            get
+            {
+                if (!String.IsNullOrWhiteSpace(OverrideRootForTest)) {
+                    return Path.Combine(WorkbenchRoot, "UserSettings", "user-settings.json");
+                }
+                string localAppData = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+                return Path.Combine(localAppData, CompanyDirName, WorkbenchDirName, "user-settings.json");
+            }
+        }
+
         internal static bool IsAdministrator()
         {
+            if (ForceAdminForTest.HasValue) {
+                return ForceAdminForTest.Value;
+            }
             try {
                 using (WindowsIdentity id = WindowsIdentity.GetCurrent()) {
                     if (id == null) return false;
@@ -150,6 +166,132 @@ namespace Bridge.IstaManualAuth
             catch (Exception) {
                 return false;
             }
+        }
+
+        internal static bool TryValidateWatchDirectory(string candidate, out string normalizedPath, out string errorKey)
+        {
+            normalizedPath = String.Empty;
+            errorKey = null;
+            if (String.IsNullOrWhiteSpace(candidate)) {
+                errorKey = "ErrWatchDirRequired";
+                return false;
+            }
+
+            string trimmed = candidate.Trim();
+            if (trimmed.StartsWith(@"\\", StringComparison.Ordinal)) {
+                errorKey = "ErrWatchDirInvalid";
+                return false;
+            }
+            if (trimmed.Length < 3 || !Char.IsLetter(trimmed[0]) || trimmed[1] != ':' || (trimmed[2] != '\\' && trimmed[2] != '/')) {
+                errorKey = "ErrWatchDirInvalid";
+                return false;
+            }
+
+            string full;
+            string root;
+            try {
+                full = Path.GetFullPath(trimmed);
+                root = Path.GetPathRoot(full);
+            }
+            catch (Exception) {
+                errorKey = "ErrWatchDirInvalid";
+                return false;
+            }
+
+            string normFull = full.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+            string normRoot = String.IsNullOrEmpty(root) ? String.Empty : root.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+            if (String.IsNullOrEmpty(root) || String.Equals(normFull, normRoot, StringComparison.OrdinalIgnoreCase)) {
+                errorKey = "ErrWatchDirInvalid";
+                return false;
+            }
+
+            try {
+                if (new DriveInfo(root).DriveType == DriveType.Network) {
+                    errorKey = "ErrWatchDirInvalid";
+                    return false;
+                }
+            }
+            catch (Exception) {
+                errorKey = "ErrWatchDirInvalid";
+                return false;
+            }
+
+            if (IsDisallowedWatchDirectory(normFull, root)) {
+                errorKey = "ErrWatchDirInvalid";
+                return false;
+            }
+
+            try {
+                string check = full;
+                while (!String.IsNullOrEmpty(check) && !String.Equals(check, root, StringComparison.OrdinalIgnoreCase)) {
+                    if (Directory.Exists(check) || File.Exists(check)) {
+                        if ((File.GetAttributes(check) & FileAttributes.ReparsePoint) != 0) {
+                            errorKey = "ErrWatchDirReparse";
+                            return false;
+                        }
+                    }
+                    string parent = Path.GetDirectoryName(check);
+                    if (String.Equals(parent, check, StringComparison.OrdinalIgnoreCase)) break;
+                    check = parent;
+                }
+            }
+            catch (Exception) {
+                errorKey = "ErrWatchDirInvalid";
+                return false;
+            }
+
+            if (File.Exists(full)) {
+                errorKey = "ErrWatchDirInvalid";
+                return false;
+            }
+
+            normalizedPath = normFull;
+            return true;
+        }
+
+        private static bool IsDisallowedWatchDirectory(string normFull, string root)
+        {
+            string winDir = Environment.GetFolderPath(Environment.SpecialFolder.Windows).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+            string sysDir = Environment.GetFolderPath(Environment.SpecialFolder.System).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+            string pfDir = Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+            string pf86Dir = Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+            string pdDir = Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+            string wbDir = WorkbenchRoot.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+
+            if (IsSameOrInsideDirectory(normFull, winDir)) return true;
+            if (IsSameOrInsideDirectory(normFull, sysDir)) return true;
+            if (IsSameOrInsideDirectory(normFull, pfDir)) return true;
+            if (IsSameOrInsideDirectory(normFull, pf86Dir)) return true;
+            if (IsSameOrInsideDirectory(normFull, wbDir)) return true;
+            if (!String.IsNullOrEmpty(pdDir) && String.Equals(normFull, pdDir, StringComparison.OrdinalIgnoreCase)) return true;
+
+            try {
+                string cursor = normFull;
+                while (!String.IsNullOrEmpty(cursor) && !String.Equals(cursor, root, StringComparison.OrdinalIgnoreCase)) {
+                    if (File.Exists(Path.Combine(cursor, @"TesterGUI\bin\Release\ISTAGUI.exe")) ||
+                        File.Exists(Path.Combine(cursor, "ISTAGUI.exe"))) {
+                        return true;
+                    }
+                    string parent = Path.GetDirectoryName(cursor);
+                    if (String.Equals(parent, cursor, StringComparison.OrdinalIgnoreCase)) break;
+                    cursor = parent;
+                }
+            }
+            catch (Exception) { }
+
+            return false;
+        }
+
+        private static bool IsSameOrInsideDirectory(string candidate, string rootDir)
+        {
+            if (String.IsNullOrEmpty(rootDir)) return false;
+            if (String.Equals(candidate, rootDir, StringComparison.OrdinalIgnoreCase)) return true;
+            return candidate.StartsWith(rootDir + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase);
+        }
+
+        internal static void SweepStaleRuntimeStatuses()
+        {
+            WorkbenchRuntimeStatus.SweepStale();
         }
 
         internal static void RejectReparseAncestors(string fullPath)
@@ -195,7 +337,7 @@ namespace Bridge.IstaManualAuth
             try {
                 string root = WorkbenchRoot;
                 string companyDir = Path.GetDirectoryName(root);
-                bool protectAcls = IsAdministrator() && (String.IsNullOrWhiteSpace(OverrideRootForTest) || EnforceAclsInTest);
+                bool protectAcls = IsAdministrator() && !ForceAdminForTest.HasValue && (String.IsNullOrWhiteSpace(OverrideRootForTest) || EnforceAclsInTest);
                 if (!String.IsNullOrEmpty(companyDir)) {
                     RejectReparseAncestors(companyDir);
                     EnsureDirectoryWithOptionalSddl(companyDir, protectAcls ? SharedReadSddl : null, protectAcls ? HighIntegritySacl : null);
@@ -560,13 +702,73 @@ namespace Bridge.IstaManualAuth
         internal static void CleanupForProcess(int pid)
         {
             if (pid <= 0) return;
-            try {
-                string path = GetStatusFilePath(pid);
-                if (!File.Exists(path)) return;
-                WorkbenchStorage.EnsureChildPathSafe(WorkbenchStorage.RuntimeStatusRoot, path);
-                File.Delete(path);
+            lock (StatusGate) {
+                try {
+                    string root = WorkbenchStorage.RuntimeStatusRoot;
+                    if (!Directory.Exists(root)) return;
+                    string path = GetStatusFilePath(pid);
+                    if (!File.Exists(path)) return;
+                    WorkbenchStorage.DeleteFileSafe(root, path);
+                }
+                catch (Exception) { }
             }
-            catch (Exception) { }
+        }
+
+        internal static void SweepStale()
+        {
+            lock (StatusGate) {
+                try {
+                    string root = WorkbenchStorage.RuntimeStatusRoot;
+                    if (!Directory.Exists(root)) return;
+                    WorkbenchStorage.RejectReparseAncestors(root);
+                    string[] files = Directory.GetFiles(root, "ista-*.json");
+                    for (int i = 0; i < files.Length; i++) {
+                        string file = files[i];
+                        string name = Path.GetFileName(file);
+                        if (String.IsNullOrEmpty(name) ||
+                            !name.StartsWith("ista-", StringComparison.OrdinalIgnoreCase) ||
+                            !name.EndsWith(".json", StringComparison.OrdinalIgnoreCase)) {
+                            continue;
+                        }
+                        string numPart = name.Substring(5, name.Length - 10);
+                        int pid;
+                        if (!Int32.TryParse(numPart, NumberStyles.None, CultureInfo.InvariantCulture, out pid) || pid <= 0) {
+                            continue;
+                        }
+                        if (!IsProcessAlive(pid)) {
+                            try {
+                                WorkbenchStorage.DeleteFileSafe(root, file);
+                            }
+                            catch (Exception) { }
+                        }
+                    }
+                }
+                catch (Exception) { }
+            }
+        }
+
+        private static bool IsProcessAlive(int pid)
+        {
+            if (pid <= 0) return false;
+            try {
+                using (Process proc = Process.GetProcessById(pid)) {
+                    try {
+                        return !proc.HasExited;
+                    }
+                    catch (Win32Exception) {
+                        return true;
+                    }
+                    catch (InvalidOperationException) {
+                        return false;
+                    }
+                }
+            }
+            catch (ArgumentException) {
+                return false;
+            }
+            catch (Exception) {
+                return false;
+            }
         }
 
         private static string SanitizeVin(string raw)

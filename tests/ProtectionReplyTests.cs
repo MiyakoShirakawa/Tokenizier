@@ -66,6 +66,9 @@ internal static class ProtectionReplyTests
         string multiProtReq=Change(Request,delegate(JObject m) {((JArray)m["TokenRequests"][0]["Features"]).Add(JObject.Parse("{\"Feature\":\"0x101\"}"));});
         string multiProtRep=Change(Reply,delegate(JObject m) {JObject second=(JObject)Token(m).DeepClone();second["Feature"]="0x101";((JArray)m["TokenPackage"]).Add(second);});
         Accept(multiProtReq,multiProtRep,"multi-feature programming protection succeeds when all requested features have matching vehicle tokens");
+        string dec08ProtReq=Change(Request,delegate(JObject m) {Feature(m)["Feature"]="0x08";});
+        string dec08ProtRep=Change(Reply,delegate(JObject m) {Token(m)["Feature"]="08";});
+        Accept(dec08ProtReq,dec08ProtRep,"protection accepts leading-zero decimal 08 feature matching 0x08");
         return count;
     }
 }

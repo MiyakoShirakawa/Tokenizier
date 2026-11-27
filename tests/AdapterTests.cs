@@ -82,6 +82,12 @@ internal static class AdapterTests
         Check(Encoding.UTF8.GetString(ReplyAdapter.ParseToken(request,v1))==v1,"native v1 uses its own fields and retains nonzero status");
         string equivalent=TokenReply.Replace("0x12\"","022\"").Replace("0x1\"","+1\"");
         Check(Encoding.UTF8.GetString(ReplyAdapter.ParseToken(request,equivalent))==equivalent,"native numeric encodings correlate without rewriting payload");
+        string dec08Req="{\"VIN17\":\""+Vin+"\",\"MessageFormatVersion\":2,\"TokenRequests\":[{\"Type\":\"vin_ecu-uid\",\"Features\":[{\"Feature\":\"0x09\",\"DiagnosisAddress\":\"0x08\",\"ECU-UID\":\"0x1234\"}]}]}";
+        string dec08Rep="{\"VIN17\":\""+Vin+"\",\"MessageFormatVersion\":2,\"Status\":{\"Overall\":0,\"Detailed\":[{\"Feature\":\"09\",\"DiagnosisAddress\":\"08\",\"StatusCode\":0}]},\"TokenPackage\":[{\"Feature\":\"0009\",\"DiagnosisAddress\":\"08\",\"TokenId\":\"123\",\"TokenRaw\":\"0x1234\",\"SigningCert\":\"0x5678\"}]}";
+        AuthRequest dec08Tok=AuthRequest.Create("SecureToken",dec08Req,Encoding.UTF8.GetBytes(dec08Req),Vin,"dec08.json");
+        Check(Encoding.UTF8.GetString(ReplyAdapter.ParseToken(dec08Tok,dec08Rep))==dec08Rep,"leading-zero decimal 08 and 09 correlate cleanly without octal FormatException");
+        string dec18Rep=TokenReply.Replace("0x12\"","0018\"");
+        Check(Encoding.UTF8.GetString(ReplyAdapter.ParseToken(request,dec18Rep))==dec18Rep,"leading-zero decimal 0018 correlates with 0x12");
         Reject(delegate {ReplyAdapter.ParseToken(request,TokenReply.Replace(Vin,"TEST0000000000001"));},"token reply must match request VIN");
         Reject(delegate {ReplyAdapter.ParseToken(request,TokenReply.Replace("DiagnosisAddress\":\"0x12","DiagnosisAddress\":\"0x13"));},"foreign ECU is rejected");
         Reject(delegate {ReplyAdapter.ParseToken(request,TokenReply.Replace("Feature\":\"0x1","Feature\":\"0x2"));},"foreign feature is rejected");
@@ -332,6 +338,14 @@ internal static class AdapterTests
             "SecureCoding Form A normalizes btld/cafd aliases into canonical DataMember keys");
         SecureCodingReplyPayload scHexVpc = ReplyAdapter.ParseSecureCoding(scReq, scUpperDataMemberJson.Replace("\"signedNcd\"", "\"vpcResponse\":\"01A2B3C4\",\"signedNcd\""));
         verify(scHexVpc.ResponseJsonText.Contains("\"vpcResponse\":\"01A2B3C4\""), "SecureCoding Form A accepts non-Base64 hex vpcResponse verbatim");
+        string scOtherEcuPath = Path.Combine(root, "sc_other_ecu_req.json");
+        File.WriteAllText(scOtherEcuPath, "{\"fa\":\"<fa/>\",\"testerNo\":\"1\",\"vpc\":\"abc\",\"calcEcuData\":{\"ecuData\":[{\"btld\":\"btld_00005678_001_001_001\",\"cafd\":[\"cafd_0000cccc_001_001_001\"]}]}}", new UTF8Encoding(false));
+        AuthRequest scOtherEcuReq = CreateScReq(scOtherEcuPath, Vin);
+        deny(delegate { ReplyAdapter.ParseSecureCoding(scOtherEcuReq, scGoodJson); }, "SecureCoding Form A rejects signedNcd belonging to different ECU BTLD/CAFD");
+        string scTwoEcuPath = Path.Combine(root, "sc_two_ecu_req.json");
+        File.WriteAllText(scTwoEcuPath, "{\"fa\":\"<fa/>\",\"testerNo\":\"1\",\"vpc\":\"abc\",\"calcEcuData\":{\"ecuData\":[{\"btld\":\"btld_00001234_001_001_001\",\"cafd\":[\"cafd_0000aaaa_001_001_001\"]},{\"btld\":\"btld_00005678_001_001_001\",\"cafd\":[\"cafd_0000cccc_001_001_001\"]}]}}", new UTF8Encoding(false));
+        AuthRequest scTwoEcuReq = CreateScReq(scTwoEcuPath, Vin);
+        deny(delegate { ReplyAdapter.ParseSecureCoding(scTwoEcuReq, scGoodJson); }, "SecureCoding Form A rejects partial signedNcd missing second requested ECU");
 
         string scZipPath = Path.Combine(root, "sc_offline.zip");
         WriteZipFile(scZipPath, new System.Collections.Generic.Dictionary<string, byte[]> {
@@ -399,6 +413,7 @@ internal static class AdapterTests
         deny(delegate { ReplyAdapter.ParseEcuValidation(evReq, "{}"); }, "EcuValidation rejects empty JSON object");
         deny(delegate { ReplyAdapter.ParseEcuValidation(evReq, "{\"vin17\":\"" + Vin + "\",\"vin17\":\"" + Vin + "\",\"bindings\":[]}"); }, "EcuValidation rejects duplicate JSON keys");
         deny(delegate { ReplyAdapter.ParseEcuValidation(evReq, "{\"ecuValidationResponse\":{\"vin17\":\"WBA00000000000001\"},\"status\":\"OK\"}"); }, "EcuValidation rejects nested VIN mismatch");
+        deny(delegate { ReplyAdapter.ParseEcuValidation(evReq, "{\"status\":{\"code\":\"0200\"},\"bindings\":[{\"ecu\":\"IPB\"}]}"); }, "EcuValidation rejects VIN-less response when request specifies VIN");
         deny(delegate { ReplyAdapter.ParseEcuValidation(evReq, "{\"vin17\":\"" + Vin + "\",\"status\":{\"code\":\"500\"}}"); }, "EcuValidation rejects failure status");
         deny(delegate { ReplyAdapter.ParseEcuValidation(evReq, "{\"foo\":\"bar\"}"); }, "EcuValidation rejects unrelated JSON object");
 
@@ -669,8 +684,77 @@ internal static class AdapterTests
         finally { rsa.Dispose(); }
 
         added += RunKdsOfflineAdapterTests(root);
+        added += RunSec4DiagCryptoBindingTests();
 
         return added;
+    }
+
+    private static int RunSec4DiagCryptoBindingTests()
+    {
+        int added = 0;
+        Action<bool, string> verify = delegate(bool cond, string msg) { Check(cond, msg); added++; };
+        Action<Action, string> deny = delegate(Action act, string msg) { Reject(act, msg); added++; };
+
+        System.Security.Cryptography.RSACryptoServiceProvider rsa1 = null;
+        System.Security.Cryptography.RSACryptoServiceProvider rsa2 = null;
+        try {
+            byte[] spki1;
+            byte[] validCert1;
+            CreateRsaCertWithWindow("250101000000Z", "350101000000Z", out rsa1, out spki1, out validCert1);
+            byte[] spki2;
+            byte[] validCert2;
+            CreateRsaCertWithWindow("250101000000Z", "350101000000Z", out rsa2, out spki2, out validCert2);
+            System.Security.Cryptography.RSACryptoServiceProvider rsaExp;
+            byte[] spkiExp;
+            byte[] expiredCert;
+            CreateRsaCertWithWindow("200101000000Z", "220101000000Z", out rsaExp, out spkiExp, out expiredCert);
+            rsaExp.Dispose();
+
+            string secReq1Json = "{\"vin17\":\"" + Vin + "\",\"certReqProfile\":\"crp_subCA_4ISTA\",\"publicKey\":\"" + Convert.ToBase64String(spki1) + "\"}";
+            AuthRequest secReq1 = AuthRequest.Create("Sec4Diag", secReq1Json, Encoding.UTF8.GetBytes(secReq1Json), Vin, "sec4_req1.json");
+            string validReply1 = "{\"vin17\":\"" + Vin + "\",\"certificate\":\"" + Convert.ToBase64String(validCert1) + "\",\"certificateChain\":[\"" + Convert.ToBase64String(validCert1) + "\"]}";
+            var okDto = ParseSec4DiagDto(secReq1, validReply1, "CaSubCa");
+            verify(okDto != null && okDto.Vin17 == Vin, "ParseSec4DiagPayload accepts DER X.509 certificate matching request SPKI publicKey");
+
+            string wrongKeyReply = "{\"vin17\":\"" + Vin + "\",\"certificate\":\"" + Convert.ToBase64String(validCert2) + "\",\"certificateChain\":[\"" + Convert.ToBase64String(validCert2) + "\"]}";
+            deny(delegate { ParseSec4DiagDto(secReq1, wrongKeyReply, "CaSubCa"); }, "ParseSec4DiagPayload rejects stale session certificate with mismatched SPKI publicKey");
+
+            string expiredLeafReply = "{\"vin17\":\"" + Vin + "\",\"certificate\":\"" + Convert.ToBase64String(expiredCert) + "\",\"certificateChain\":[\"" + Convert.ToBase64String(validCert1) + "\"]}";
+            string secReqExpJson = "{\"vin17\":\"" + Vin + "\",\"certReqProfile\":\"crp_subCA_4ISTA\",\"publicKey\":\"" + Convert.ToBase64String(spkiExp) + "\"}";
+            AuthRequest secReqExp = AuthRequest.Create("Sec4Diag", secReqExpJson, Encoding.UTF8.GetBytes(secReqExpJson), Vin, "sec4_exp.json");
+            deny(delegate { ParseSec4DiagDto(secReqExp, expiredLeafReply, "CaSubCa"); }, "ParseSec4DiagPayload rejects expired leaf DER X.509 certificate");
+
+            string expiredChainReply = "{\"vin17\":\"" + Vin + "\",\"certificate\":\"" + Convert.ToBase64String(validCert1) + "\",\"certificateChain\":[\"" + Convert.ToBase64String(expiredCert) + "\"]}";
+            deny(delegate { ParseSec4DiagDto(secReq1, expiredChainReply, "CaSubCa"); }, "ParseSec4DiagPayload rejects expired chain DER X.509 certificate");
+
+            string evReqJson = "{\"vin\":\"" + Vin + "\",\"ecuValidationRequest\":[{\"ecu\":\"IPB\"}]}";
+            AuthRequest evReq = AuthRequest.Create("EcuValidation", evReqJson, Encoding.UTF8.GetBytes(evReqJson), Vin, "ev.json");
+            string evExpiredJson = "{\"vin17\":\"" + Vin + "\",\"status\":{\"code\":\"0200\"},\"certificates\":[{\"ecu\":\"IPB\",\"certificate\":\"" + Convert.ToBase64String(expiredCert) + "\"}]}";
+            deny(delegate { ReplyAdapter.ParseEcuValidation(evReq, evExpiredJson); }, "ParseEcuValidation rejects expired embedded DER X.509 certificate");
+        }
+        finally {
+            if (rsa1 != null) rsa1.Dispose();
+            if (rsa2 != null) rsa2.Dispose();
+        }
+        return added;
+    }
+
+    private static void CreateRsaCertWithWindow(string notBeforeUtc, string notAfterUtc,
+        out System.Security.Cryptography.RSACryptoServiceProvider rsa, out byte[] spkiDer, out byte[] certDer)
+    {
+        rsa = new System.Security.Cryptography.RSACryptoServiceProvider(1024);
+        System.Security.Cryptography.RSAParameters p = rsa.ExportParameters(false);
+        byte[] modPos = TrimAndPrefixZero(p.Modulus);
+        byte[] pubKeySeq = DerSeq(DerInt(modPos), DerInt(p.Exponent));
+        spkiDer = DerSeq(
+            DerSeq(DerOid(new byte[] { 0x2A, 0x86, 0x48, 0x86, 0xF7, 0x0D, 0x01, 0x01, 0x01 }), DerNull()),
+            DerBitString(pubKeySeq));
+        byte[] algId = DerSeq(DerOid(new byte[] { 0x2A, 0x86, 0x48, 0x86, 0xF7, 0x0D, 0x01, 0x01, 0x04 }), DerNull());
+        byte[] name = DerSeq(DerSet(DerSeq(DerOid(new byte[] { 0x55, 0x04, 0x03 }), DerUtf8("TestSec4Diag"))));
+        byte[] validity = DerSeq(DerUtcTime(notBeforeUtc), DerUtcTime(notAfterUtc));
+        byte[] tbs = DerSeq(DerInt(new byte[] { 0x01 }), algId, name, validity, name, spkiDer);
+        byte[] sig = rsa.SignData(tbs, System.Security.Cryptography.CryptoConfig.MapNameToOID("MD5"));
+        certDer = DerSeq(tbs, algId, DerBitString(sig));
     }
 
     private static int RunKdsOfflineAdapterTests(string root)

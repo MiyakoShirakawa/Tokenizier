@@ -337,6 +337,9 @@ namespace Bridge.IstaManualAuth
         private Timer pollTimer;
         private volatile bool disposed;
 
+        internal bool AutoExportSucceeded { get; private set; }
+        internal string LastExportError { get; private set; }
+
         internal WatchFolderMonitor(string directory, AuthRequest request, bool autoExport, Action<string[]> onCandidates)
         {
             this.directory = Path.GetFullPath(directory);
@@ -350,12 +353,15 @@ namespace Bridge.IstaManualAuth
                 string exportPath = Path.Combine(this.directory, request.DefaultFileName);
                 try {
                     if (!File.Exists(exportPath) || (File.GetAttributes(exportPath) & FileAttributes.ReparsePoint) == 0) {
-                        exportedFiles.Add(exportPath);
                         CaptureStore.ExportRequest(request, exportPath);
+                        exportedFiles.Add(exportPath);
                         RecordStamp(exportPath);
+                        AutoExportSucceeded = true;
                     }
                 }
-                catch (Exception) { }
+                catch (Exception ex) {
+                    LastExportError = ex.Message ?? String.Empty;
+                }
             }
 
             foreach (string existing in EnumerateFiles()) {

@@ -7,6 +7,17 @@ namespace Bridge.IstaManualAuth
 {
     internal static class VehicleBagFeeder
     {
+        private const int MaxSessionHistory = 512;
+        private static readonly object SessionGate = new object();
+        private static readonly HashSet<string> FedSessionEntries = new HashSet<string>(StringComparer.Ordinal);
+
+        internal static void ResetSessionHistory()
+        {
+            lock (SessionGate) {
+                FedSessionEntries.Clear();
+            }
+        }
+
         internal static bool TryAutoFeed(
             AuthRequest request,
             Func<string, PreparedReply> prepare,
@@ -21,7 +32,10 @@ namespace Bridge.IstaManualAuth
             string[] bagFiles = VehicleBagStore.ListBagFiles(request.Vin);
             if (bagFiles == null || bagFiles.Length == 0) return false;
 
-            List<string[]> batches = BuildBatches(bagFiles, request);
+            string[] orderedBagFiles = OrderNewestFirst(bagFiles);
+            string scopeKey = BuildRequestScopeKey(request);
+
+            List<string[]> batches = BuildBatches(orderedBagFiles, request);
             for (int b = 0; b < batches.Count; b++) {
                 string[] batch = batches[b];
                 string[] candidates;
@@ -36,10 +50,12 @@ namespace Bridge.IstaManualAuth
                 for (int c = 0; c < candidates.Length; c++) {
                     string candidate = candidates[c];
                     if (String.IsNullOrWhiteSpace(candidate)) continue;
+                    string candidateHash;
                     try {
                         byte[] candidateBytes = Encoding.UTF8.GetBytes(candidate);
+                        candidateHash = AuthRequest.Hash(candidateBytes);
                         if (!String.IsNullOrEmpty(request.RequestSha256) &&
-                            AuthRequest.Hash(candidateBytes) == request.RequestSha256) {
+                            candidateHash == request.RequestSha256) {
                             continue;
                         }
                     }
@@ -47,10 +63,23 @@ namespace Bridge.IstaManualAuth
                         continue;
                     }
 
+                    string sessionEntryKey = scopeKey + "|" + candidateHash;
+                    lock (SessionGate) {
+                        if (FedSessionEntries.Contains(sessionEntryKey)) {
+                            continue;
+                        }
+                    }
+
                     PreparedReply candidateReply = null;
                     try {
                         candidateReply = prepare(candidate);
                         if (candidateReply != null) {
+                            lock (SessionGate) {
+                                if (FedSessionEntries.Count >= MaxSessionHistory) {
+                                    FedSessionEntries.Clear();
+                                }
+                                FedSessionEntries.Add(sessionEntryKey);
+                            }
                             matchedRawPayload = candidate;
                             matchedReply = candidateReply;
                             return true;
@@ -65,6 +94,45 @@ namespace Bridge.IstaManualAuth
             }
 
             return false;
+        }
+
+        private static string BuildRequestScopeKey(AuthRequest request)
+        {
+            string vin = (request.Vin ?? String.Empty).Trim().ToUpperInvariant();
+            string kind = request.Kind ?? String.Empty;
+            string targets = String.Empty;
+            try {
+                RequestSummary summary = RequestSummaryHelper.Summarize(request);
+                if (summary != null && !String.IsNullOrEmpty(summary.TargetsSummary)) {
+                    targets = summary.TargetsSummary;
+                }
+            }
+            catch (Exception) { }
+            return vin + "|" + kind + "|" + targets;
+        }
+
+        private static string[] OrderNewestFirst(string[] bagFiles)
+        {
+            List<KeyValuePair<string, DateTime>> entries = new List<KeyValuePair<string, DateTime>>(bagFiles.Length);
+            for (int i = 0; i < bagFiles.Length; i++) {
+                DateTime writeUtc = DateTime.MinValue;
+                try {
+                    FileInfo fi = new FileInfo(bagFiles[i]);
+                    if (fi.Exists) writeUtc = fi.LastWriteTimeUtc;
+                }
+                catch (Exception) { }
+                entries.Add(new KeyValuePair<string, DateTime>(bagFiles[i], writeUtc));
+            }
+            entries.Sort(delegate(KeyValuePair<string, DateTime> a, KeyValuePair<string, DateTime> b) {
+                int cmp = b.Value.CompareTo(a.Value);
+                if (cmp != 0) return cmp;
+                return String.Compare(Path.GetFileName(a.Key), Path.GetFileName(b.Key), StringComparison.OrdinalIgnoreCase);
+            });
+            string[] ordered = new string[entries.Count];
+            for (int i = 0; i < entries.Count; i++) {
+                ordered[i] = entries[i].Key;
+            }
+            return ordered;
         }
 
         private static List<string[]> BuildBatches(string[] bagFiles, AuthRequest request)
@@ -114,7 +182,7 @@ namespace Bridge.IstaManualAuth
                                 continue;
                             }
                             KeyValuePair<string, DateTime> prev;
-                            if (!kdsById.TryGetValue(kdsId, out prev) || fi.LastWriteTimeUtc >= prev.Value) {
+                            if (!kdsById.TryGetValue(kdsId, out prev) || fi.LastWriteTimeUtc > prev.Value) {
                                 kdsById[kdsId] = new KeyValuePair<string, DateTime>(fi.FullName, fi.LastWriteTimeUtc);
                             }
                         }

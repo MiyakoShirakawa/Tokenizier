@@ -180,7 +180,7 @@ namespace Bridge.IstaManualAuth
                 ? compareLocalNow.ToLocalTime()
                 : compareLocalNow;
 
-            if (endDate < localNow) {
+            if (endDate.Date < localNow.Date) {
                 IbacVerificationResult expErr = Fail(
                     "ErrPkgIbacExpired",
                     "IBAC code expired on " + endDate.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture) + ".",
