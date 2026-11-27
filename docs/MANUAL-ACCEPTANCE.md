@@ -11,7 +11,7 @@
 ## 实车验收与日常工作流步骤
 
 1. **安装与升级补丁（标签 3「部署」→「补丁」）**：关闭 ISTA，以管理员权限运行 `SFA安全认证补丁.exe`，确认 11 项模块兼容性状态后点击「安装」并保留 `_manual-auth-backup` 备份。
-2. **（可选）应用离线优化预设（标签 3「部署」→「优化」）**：在连接车辆前勾选需要的预设组（ENET 网线编程解锁 / 显示隐藏安全与 FSC 入口 / 显示隐藏诊断与未知故障码 / 纯离线提速与关闭诊断上报），点击「应用」。工具会在 `%ProgramData%\BridgeMobility\IstaWorkbench\registry-optimization-backup.json` 记录原始值快照；需要恢复出厂状态时点击「还原」即可无损还原（若备份记录损坏可按提示确认重置优化项并清除损坏记录）。
+2. **（可选）应用离线优化预设（标签 3「部署」→「优化」）**：在连接车辆前勾选需要的预设组（ENET 网线编程解锁 / 显示隐藏安全与 FSC 入口 / 显示隐藏诊断与未知故障码 / 纯离线提速与关闭诊断上报），点击「应用」。工具会在 `%ProgramData%\BridgeMobility\IstaManualAuth\registry-optimization-backup.json` 记录原始值快照；需要恢复出厂状态时点击「还原」即可无损还原（若备份记录损坏可按提示确认重置优化项并清除损坏记录）。
 3. **预先配置与工作台准备（标签 1「工作台」& 标签 2「验包」）**：
    - 工作台「车辆资料袋」：通过「添加文件」选择 `.json` / `.zip` / `.xml` / `.fsc` / `.der` / `.cer` / `.crt` 存入对应 17 位 VIN 目录（`%ProgramData%\BridgeMobility\IstaWorkbench\VehicleBags\<VIN17>`），或直接点击「启动 ISTA」收起为悬浮胶囊自动按 VIN 喂入。
    - 验包上区：配置本地监听目录（禁止网络/根目录/系统目录/重解析点）、自动导出开关与等待超时（60–3600 秒）并保存至 `%ProgramData%\BridgeMobility\IstaWorkbench\settings.json`。

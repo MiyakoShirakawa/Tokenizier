@@ -106,7 +106,7 @@ ISTA 4.60 既定では `TherapyPlanModel::InitSwiActionsImmediate` / `InitAdditi
 
 ### 2.3 元値スナップショット保護と可逆復元仕様（`IstaOptimizer`）
 
-- **バックアップ保存先**：`%ProgramData%\BridgeMobility\IstaWorkbench\registry-optimization-backup.json`
+- **バックアップ保存先**：`%ProgramData%\BridgeMobility\IstaManualAuth\registry-optimization-backup.json`
   - インストーラー既存の `PathGuard.CreatePrivateTree`＋`PathGuard.VerifyPrivateTree`（およびリパースポイント拒否）で保護し、ISTA 配下の `_manual-auth-backup`（DLL パッチ復元専用）とは完全に分離する。
 - **初回値の無損記録**：各キーを最初に変更する直前に `{ keyName, existed, valueKind, value }` を記録する。複数回「適用」を押しても、既にバックアップへ記録済みのキーは初期スナップショットを上書きしない（冪等性）。
 - **可逆復元（Restore）**：一括復元（`RestoreAll`）を実行した場合、バックアップに `existed = true` とあるキーはその元の `valueKind`（`String` / `DWord` 等）および値へ正確に書き戻し、`existed = false` のキーは `DeleteValue(..., throwOnMissingValue: false)` により削除して適用前と完全同一のレジストリ状態へ戻す。
