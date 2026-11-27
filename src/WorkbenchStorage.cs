@@ -1,4 +1,5 @@
 using System;
+using System.ComponentModel;
 using System.Diagnostics;
 using System.Globalization;
 using System.IO;
@@ -125,13 +126,13 @@ namespace Bridge.IstaManualAuth
             try {
                 string root = WorkbenchRoot;
                 string companyDir = Path.GetDirectoryName(root);
+                bool protectAcls = IsAdministrator() && (String.IsNullOrWhiteSpace(OverrideRootForTest) || EnforceAclsInTest);
                 if (!String.IsNullOrEmpty(companyDir)) {
                     RejectReparseAncestors(companyDir);
-                    Directory.CreateDirectory(companyDir);
+                    EnsureDirectoryWithOptionalSddl(companyDir, protectAcls ? SharedReadSddl : null, protectAcls ? HighIntegritySacl : null);
                 }
                 RejectReparseAncestors(root);
 
-                bool protectAcls = IsAdministrator() && (String.IsNullOrWhiteSpace(OverrideRootForTest) || EnforceAclsInTest);
                 EnsureDirectoryWithOptionalSddl(root, protectAcls ? SharedReadSddl : null, protectAcls ? HighIntegritySacl : null);
                 EnsureDirectoryWithOptionalSddl(VehicleBagsRoot, protectAcls ? SharedReadSddl : null, protectAcls ? HighIntegritySacl : null);
                 EnsureDirectoryWithOptionalSddl(RuntimeStatusRoot, protectAcls ? StatusWriteSddl : null, protectAcls ? MediumIntegritySacl : null);
@@ -169,12 +170,19 @@ namespace Bridge.IstaManualAuth
         {
             IntPtr descriptor;
             uint size;
-            if (!ConvertStringSecurityDescriptorToSecurityDescriptor(saclSddl, 1, out descriptor, out size)) return;
+            if (!ConvertStringSecurityDescriptorToSecurityDescriptor(saclSddl, 1, out descriptor, out size)) {
+                throw new Win32Exception(Marshal.GetLastWin32Error());
+            }
             try {
                 bool present, defaulted;
                 IntPtr sacl;
-                if (!GetSecurityDescriptorSacl(descriptor, out present, out sacl, out defaulted) || !present) return;
-                SetNamedSecurityInfo(path, 1, 0x10u, IntPtr.Zero, IntPtr.Zero, IntPtr.Zero, sacl);
+                if (!GetSecurityDescriptorSacl(descriptor, out present, out sacl, out defaulted) || !present) {
+                    throw new InvalidOperationException("Failed to extract integrity SACL.");
+                }
+                uint err = SetNamedSecurityInfo(path, 1, 0x10u, IntPtr.Zero, IntPtr.Zero, IntPtr.Zero, sacl);
+                if (err != 0) {
+                    throw new Win32Exception((int)err);
+                }
             }
             finally {
                 LocalFree(descriptor);

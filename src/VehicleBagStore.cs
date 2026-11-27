@@ -175,7 +175,16 @@ namespace Bridge.IstaManualAuth
                 return Fail("ErrBagNeedVin");
             }
 
-            WorkbenchStorage.TryEnsureSharedProtectedRoot();
+            try {
+                if (WorkbenchStorage.IsAdministrator()) {
+                    WorkbenchStorage.EnsureSharedProtectedRootForAdminWrite();
+                } else if (!WorkbenchStorage.TryEnsureSharedProtectedRoot()) {
+                    return Fail("ErrPkgReadFail");
+                }
+            }
+            catch (Exception) {
+                return Fail("ErrPkgReadFail");
+            }
             string bagDir = Path.Combine(WorkbenchStorage.VehicleBagsRoot, resolvedVin);
             try {
                 WorkbenchStorage.EnsureChildPathSafe(WorkbenchStorage.VehicleBagsRoot, bagDir);
@@ -399,7 +408,7 @@ namespace Bridge.IstaManualAuth
                             if (pathErr != null) return pathErr;
                         }
 
-                        string entryLeaf = SanitizeFileName(Path.GetFileName(entryPath));
+                        string entryLeaf = ResolveArchiveEntryLeaf(entryPath, staged, pendingFscs, pendingCerts);
                         if (String.IsNullOrEmpty(entryLeaf)) return Fail("ErrPkgZipEntryPath", entryPath);
 
                         if (LooksLikeZip(entryData)) {
@@ -720,6 +729,50 @@ namespace Bridge.IstaManualAuth
                 if (IsValidVin17(clean)) return clean;
             }
             return String.Empty;
+        }
+
+        private static string ResolveArchiveEntryLeaf(
+            string entryPath,
+            List<StagedEntry> staged,
+            List<KeyValuePair<string, byte[]>> pendingFscs,
+            List<KeyValuePair<string, byte[]>> pendingCerts)
+        {
+            string trimmed = (entryPath ?? String.Empty).Trim().Replace('\\', '/').Trim('/');
+            if (String.IsNullOrEmpty(trimmed)) return String.Empty;
+            string leaf = trimmed.IndexOf('/') >= 0
+                ? SanitizeFileName(trimmed.Replace('/', '_'))
+                : SanitizeFileName(trimmed);
+            if (String.IsNullOrEmpty(leaf)) return String.Empty;
+            if (!HasArchiveNameCollision(leaf, staged, pendingFscs, pendingCerts)) {
+                return leaf;
+            }
+            string stem = Path.GetFileNameWithoutExtension(leaf);
+            string ext = Path.GetExtension(leaf);
+            for (int n = 2; n <= 999; n++) {
+                string candidate = SanitizeFileName(stem + "_" + n.ToString(CultureInfo.InvariantCulture) + ext);
+                if (!String.IsNullOrEmpty(candidate) && !HasArchiveNameCollision(candidate, staged, pendingFscs, pendingCerts)) {
+                    return candidate;
+                }
+            }
+            return leaf;
+        }
+
+        private static bool HasArchiveNameCollision(
+            string name,
+            List<StagedEntry> staged,
+            List<KeyValuePair<string, byte[]>> pendingFscs,
+            List<KeyValuePair<string, byte[]>> pendingCerts)
+        {
+            for (int i = 0; i < staged.Count; i++) {
+                if (String.Equals(staged[i].SafeName, name, StringComparison.OrdinalIgnoreCase)) return true;
+            }
+            for (int i = 0; i < pendingFscs.Count; i++) {
+                if (String.Equals(pendingFscs[i].Key, name, StringComparison.OrdinalIgnoreCase)) return true;
+            }
+            for (int i = 0; i < pendingCerts.Count; i++) {
+                if (String.Equals(pendingCerts[i].Key, name, StringComparison.OrdinalIgnoreCase)) return true;
+            }
+            return false;
         }
 
         private static string SanitizeFileName(string name)

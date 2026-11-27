@@ -327,7 +327,7 @@ namespace Bridge.SfaPatch
 
         private static void WriteRawDictionary(Dictionary<string, object> dict)
         {
-            WorkbenchStorage.TryEnsureSharedProtectedRoot();
+            WorkbenchStorage.EnsureSharedProtectedRootForAdminWrite();
             string path = SettingsPath;
             InstallerEngine.RejectLinks(path);
             byte[] bytes = new UTF8Encoding(false).GetBytes(new JavaScriptSerializer().Serialize(dict));

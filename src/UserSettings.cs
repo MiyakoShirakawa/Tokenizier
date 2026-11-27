@@ -51,7 +51,11 @@ namespace Bridge.IstaManualAuth
         internal void Save()
         {
             try {
-                WorkbenchStorage.TryEnsureSharedProtectedRoot();
+                if (WorkbenchStorage.IsAdministrator()) {
+                    WorkbenchStorage.EnsureSharedProtectedRootForAdminWrite();
+                } else if (!WorkbenchStorage.TryEnsureSharedProtectedRoot()) {
+                    return;
+                }
                 string path = SettingsPath;
                 WorkbenchStorage.EnsureChildPathSafe(WorkbenchStorage.WorkbenchRoot, path);
                 JsonObject obj = null;

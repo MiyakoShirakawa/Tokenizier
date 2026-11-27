@@ -787,8 +787,10 @@ namespace Bridge.IstaManualAuth
                         bool stagedKds = IsStagedKdsJsonCandidate(candidate);
                         SetStatusKey(stagedKds ? "StatusWatchStaged" : "StatusWatchMatched", false);
                         if (!stagedKds) {
-                            WorkbenchRuntimeStatus.RecordAutoFeed(request.Vin, request.Kind);
                             SaveReply(this, new RoutedEventArgs());
+                            if (outcome.Action == CaptureAction.Saved) {
+                                WorkbenchRuntimeStatus.RecordAutoFeed(request.Vin, request.Kind);
+                            }
                         }
                         return;
                     }

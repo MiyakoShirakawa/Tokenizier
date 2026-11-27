@@ -166,10 +166,17 @@ internal static class InstallerSecurityTests
         }
         Directory.Move(leaf,leaf+"-moved");Check(Directory.Exists(leaf+"-moved"),"completed transaction releases directory leases");
 
-        string wbAclRoot=Path.Combine(root,"wb-acl");
+        string wbAclHost=Path.Combine(root,"wb-acl-host");
+        string wbCompanyDir=Path.Combine(wbAclHost,"BridgeMobility");
+        string wbAclRoot=Path.Combine(wbCompanyDir,"IstaWorkbench");
+        Directory.CreateDirectory(wbAclHost);
         Bridge.IstaManualAuth.WorkbenchStorage.OverrideRootForTest=wbAclRoot;
         Bridge.IstaManualAuth.WorkbenchStorage.EnforceAclsInTest=true;
         try {
+            Restricted(delegate {
+                Directory.CreateDirectory(wbCompanyDir);
+            });
+            Check(Directory.Exists(wbCompanyDir),"attacker precreation of parent BridgeMobility succeeds under unhardened host");
             Bridge.IstaManualAuth.WorkbenchStorage.EnsureSharedProtectedRootForAdminWrite();
             string sampleSettings="{\"language\":\"zh-CN\",\"timeoutSeconds\":600}";
             Bridge.IstaManualAuth.WorkbenchStorage.WriteProtectedFileAtomic(
@@ -188,6 +195,8 @@ internal static class InstallerSecurityTests
                 string[] bagFiles=Bridge.IstaManualAuth.VehicleBagStore.ListBagFiles("WBA12345678901234");
                 Check(bagFiles.Length==1 && File.ReadAllText(bagFiles[0]).Contains("WBA12345678901234"),
                     "restricted medium user can read shared VehicleBag files");
+                Check(Denied(delegate {Directory.Move(wbAclRoot,wbAclRoot+"-renamed");}),
+                    "restricted medium user cannot rename WorkbenchRoot despite precreating parent directory");
                 Check(Denied(delegate {File.WriteAllText(Bridge.IstaManualAuth.WorkbenchStorage.SettingsPath,"tampered");}),
                     "restricted medium user cannot tamper shared settings");
                 Check(Denied(delegate {File.WriteAllText(bagFiles[0],"tampered");}),
