@@ -804,7 +804,7 @@ namespace Bridge.SfaPatch
             wbInfoCol.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
             wbIstaStatusLabel = new Label { Dock = DockStyle.Fill, Font = MakeFont(Font, FontStyle.Bold), TextAlign = ContentAlignment.MiddleLeft, AutoEllipsis = true, Cursor = Cursors.Hand };
             wbIstaStatusLabel.Click += delegate {
-                if (LastResult != null && (LastResult.status == "Applied" || LastResult.status == "AlreadyApplied")) {
+                if (IsConfirmedPatchedState(LastResult)) {
                     SelectTab(3);
                 } else {
                     SelectTab(2);
@@ -1759,10 +1759,24 @@ namespace Bridge.SfaPatch
             }
         }
 
+        private static bool IsConfirmedUnpatchedState(OperationResult r)
+        {
+            if (r == null || !r.ok) return false;
+            return r.status == "Ready" ||
+                   r.status == "Reverted" ||
+                   r.status == "AlreadyReverted" ||
+                   r.status == "NotInstalled";
+        }
+
+        private static bool IsConfirmedPatchedState(OperationResult r)
+        {
+            if (r == null || !r.ok) return false;
+            return r.status == "Applied" || r.status == "AlreadyApplied";
+        }
+
         private bool IsShortcutRepairMode()
         {
-            if (LastResult == null || LastResult.canInstall) return false;
-            if (LastResult.status != "Applied" && LastResult.status != "AlreadyApplied") return false;
+            if (!IsConfirmedPatchedState(LastResult)) return false;
             if (String.IsNullOrEmpty(selectedRoot)) return false;
             return !ShortcutCreator.HasWorkbenchShortcut(selectedRoot);
         }
@@ -1770,7 +1784,8 @@ namespace Bridge.SfaPatch
         private bool CanExecuteCompositeRestore()
         {
             if (Busy) return false;
-            if (LastResult != null && LastResult.canRestore && engine != null) return true;
+            if (engine != null && LastResult != null && LastResult.canRestore) return true;
+            if (engine != null && !IsConfirmedUnpatchedState(LastResult)) return false;
             if (chkDeployRestoreOpt != null && chkDeployRestoreOpt.Checked && optimizer.InspectBackup().Health != BackupHealth.None) return true;
             if (!String.IsNullOrEmpty(selectedRoot) && ShortcutCreator.HasOwnedArtifacts(selectedRoot)) return true;
             return false;
@@ -1808,7 +1823,7 @@ namespace Bridge.SfaPatch
         {
             if (IsShortcutRepairMode()) {
                 install.Text = InstallerText.Get("CreateShortcutBtn");
-            } else if (LastResult != null && LastResult.status == "UpgradeReady") {
+            } else if (LastResult != null && LastResult.ok && LastResult.status == "UpgradeReady") {
                 install.Text = InstallerText.Get("DeployUpgradeBtn");
             } else if (chkDeployIncludeOpt != null && chkDeployIncludeOpt.Checked) {
                 install.Text = InstallerText.Get("DeployOneClickBtn");
@@ -1973,21 +1988,26 @@ namespace Bridge.SfaPatch
             UpdateWorkbenchPathLabel();
             int optOn = CountEnabledOptGroups();
             string optText = String.Format(CultureInfo.InvariantCulture, InstallerText.Get("WbOptSummary"), optOn);
-            if (LastResult != null && (LastResult.status == "Applied" || LastResult.status == "AlreadyApplied")) {
+            if (LastResult != null && !LastResult.ok) {
+                wbIstaStatusLabel.Text = !String.IsNullOrEmpty(LastResult.messageKey)
+                    ? InstallerText.Get(LastResult.messageKey, LastResult.message)
+                    : (String.IsNullOrWhiteSpace(LastResult.message) ? InstallerText.Get("ErrGeneric") : LastResult.message);
+                wbIstaStatusLabel.ForeColor = StatusRed;
+            } else if (IsConfirmedPatchedState(LastResult)) {
                 string ver = String.IsNullOrWhiteSpace(LastResult.istaVersion) ? "" : (" · " + LastResult.istaVersion);
                 wbIstaStatusLabel.Text = InstallerText.Get("WbPatchOn") + " · " + optText + ver;
                 wbIstaStatusLabel.ForeColor = StatusGreen;
-            } else if (LastResult != null && LastResult.status == "UpgradeReady") {
+            } else if (LastResult != null && LastResult.ok && LastResult.status == "UpgradeReady") {
                 string ver = String.IsNullOrWhiteSpace(LastResult.istaVersion) ? "" : (" · " + LastResult.istaVersion);
                 wbIstaStatusLabel.Text = InstallerText.Get("WbPatchUpgrade") + " · " + optText + ver;
                 wbIstaStatusLabel.ForeColor = StatusAmber;
-            } else if (LastResult != null && !LastResult.ok && !String.IsNullOrEmpty(LastResult.messageKey)) {
-                wbIstaStatusLabel.Text = InstallerText.Get(LastResult.messageKey, LastResult.message);
-                wbIstaStatusLabel.ForeColor = StatusRed;
-            } else if (engine != null) {
-                string ver = (LastResult != null && !String.IsNullOrWhiteSpace(LastResult.istaVersion)) ? (" · " + LastResult.istaVersion) : "";
+            } else if (IsConfirmedUnpatchedState(LastResult)) {
+                string ver = !String.IsNullOrWhiteSpace(LastResult.istaVersion) ? (" · " + LastResult.istaVersion) : "";
                 wbIstaStatusLabel.Text = InstallerText.Get("WbPatchOff") + " · " + optText + ver;
                 wbIstaStatusLabel.ForeColor = StatusAmber;
+            } else if (engine != null) {
+                wbIstaStatusLabel.Text = InstallerText.Get("Checking");
+                wbIstaStatusLabel.ForeColor = TextMuted;
             } else {
                 wbIstaStatusLabel.Text = InstallerText.Get("SelectFolderPrompt");
                 wbIstaStatusLabel.ForeColor = StatusAmber;
@@ -2677,6 +2697,7 @@ namespace Bridge.SfaPatch
                     if (engine != null) engine.Dispose();
                     engine = next;
                     selectedRoot = next.Root;
+                    LastResult = null;
                     UpdatePatchPathDisplay();
                     UpdateWorkbenchPathLabel();
                     InstallerSettings.SaveFields(null, selectedRoot);
@@ -3513,7 +3534,11 @@ namespace Bridge.SfaPatch
                     }
                 }
 
-                bool needDllRevert = engine != null && (LastResult == null || LastResult.canRestore);
+                bool needDllRevert = engine != null && LastResult != null && LastResult.canRestore;
+                bool canSkipDllRevert = engine == null || IsConfirmedUnpatchedState(LastResult);
+                if (!needDllRevert && !canSkipDllRevert) {
+                    return;
+                }
                 bool hasOwnedArtifacts = !String.IsNullOrEmpty(selectedRoot) && ShortcutCreator.HasOwnedArtifacts(selectedRoot);
                 if (!needDllRevert && !wantRestoreOpt && !hasOwnedArtifacts) {
                     return;
@@ -3586,7 +3611,7 @@ namespace Bridge.SfaPatch
                     LastResult.error = e.Error.Message;
                 }
 
-                if (LastResult != null && (LastResult.status == "Applied" || LastResult.status == "AlreadyApplied" || LastResult.status == "UpgradeReady")) {
+                if (LastResult != null && LastResult.ok && (LastResult.status == "Applied" || LastResult.status == "AlreadyApplied" || LastResult.status == "UpgradeReady")) {
                     EnsureWorkbenchStorageIfNeeded(true);
                 }
 

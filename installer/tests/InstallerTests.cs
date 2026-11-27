@@ -899,6 +899,49 @@ internal static class InstallerTests
                     SaveControlBitmap(window,"installer-"+caption.ToLowerInvariant()+".png");
                     State(path,false);
                     timer.Stop();
+                    string exeForTest=Path.Combine(stage,@"release\ISTA离线工作台.exe");
+                    string lnkPathAfterRev=Path.Combine(testDesktop,"ISTA 离线工作台.lnk");
+                    Check(ShortcutCreator.TryCreateOwnedWorkbenchShortcut(path,exeForTest,"ISTA 离线工作台") && File.Exists(lnkPathAfterRev),
+                        "recreated owned shortcut on confirmed unpatched installation");
+                    window.SelectTab(3);
+                    window.TriggerOptimizeApplyForTest();
+                    window.SelectTab(2);
+                    Button patchRestoreBtn=Controls(window).OfType<Button>().Single(b=>b.Text==InstallerText.Get("Restore"));
+                    Check(patchRestoreBtn.Enabled,"confirmed unpatched state enables composite Restore for owned artifacts and optimizations");
+                    string stateJsonFile=Path.Combine(path,@"_manual-auth-backup\state.json");
+                    byte[] savedStateJsonBytes=File.ReadAllBytes(stateJsonFile);
+                    File.WriteAllText(stateJsonFile,"{corrupt-journal",new UTF8Encoding(false));
+                    window.Start("Inspect");
+                    DateTime badInspLimit=DateTime.UtcNow.AddSeconds(15);
+                    while(window.Busy && DateTime.UtcNow<badInspLimit) {
+                        Application.DoEvents();
+                        Thread.Sleep(20);
+                    }
+                    Check(window.LastResult!=null && !window.LastResult.ok && !window.LastResult.canRestore,
+                        "corrupt journal causes Inspect failure with canRestore=false");
+                    Check(!patchRestoreBtn.Enabled,
+                        "failed Inspect disables Patch tab Restore even when owned artifacts and optimization backup exist");
+                    window.Start("Revert");
+                    Check(window.LastResult!=null && !window.LastResult.ok && window.LastResult.status!="Reverted" &&
+                        File.Exists(lnkPathAfterRev) && ShortcutCreator.HasOwnedArtifacts(path) && mockStore.Data.Count>0,
+                        "Start(Revert) refuses cleanup-only shortcut on unverified failed Inspect state");
+                    window.SelectTab(3);
+                    Button optTabRestoreBtn=Controls(window).OfType<Button>().Single(b=>b.Text==InstallerText.Get("OptRestore"));
+                    Check(optTabRestoreBtn.Enabled,"Optimize tab Restore remains independently enabled during Patch Inspect error");
+                    File.WriteAllBytes(stateJsonFile,savedStateJsonBytes);
+                    window.SelectTab(2);
+                    window.Start("Inspect");
+                    DateTime okInspLimit=DateTime.UtcNow.AddSeconds(15);
+                    while(window.Busy && DateTime.UtcNow<okInspLimit) {
+                        Application.DoEvents();
+                        Thread.Sleep(20);
+                    }
+                    Check(window.LastResult!=null && window.LastResult.ok && patchRestoreBtn.Enabled,
+                        "restored valid unpatched journal re-enables composite cleanup Restore");
+                    window.Start("Revert");
+                    Check(window.LastResult!=null && window.LastResult.ok && window.LastResult.status=="Reverted" &&
+                        mockStore.Data.Count==0 && !File.Exists(optBackupPath) && !File.Exists(lnkPathAfterRev) && !ShortcutCreator.HasOwnedArtifacts(path),
+                        "composite cleanup Restore on confirmed unpatched root cleans optimizations and owned artifacts");
                     window.SelectTab(0);
                     window.LaunchIstaForTest(250);
                     Check(!window.Visible && window.ActiveCapsule!=null,"Launch ISTA folds Workbench to CapsuleWindow");
