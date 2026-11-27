@@ -655,6 +655,7 @@ namespace Bridge.IstaManualAuth
 
                         if (LooksLikeZip(entryData)) {
                             InspectedPackageReport inner = PackageInspector.InspectBytes(entryData, entryLeaf, cleanExpected, utcNow);
+                            if (inner.Kind == InspectedPackageKind.IbacActivationCode) return Fail("ErrPkgUnknownFormat");
                             if (!inner.IsValid) return FailFromReport(inner);
                             VehicleBagImportResult innerVinErr = MergeVin(ref resolvedVin, inner.Vin, cleanExpected);
                             if (innerVinErr != null) return innerVinErr;
@@ -701,6 +702,7 @@ namespace Bridge.IstaManualAuth
             }
 
             InspectedPackageReport rep = PackageInspector.InspectBytes(bytes, leaf, cleanExpected, utcNow);
+            if (rep.Kind == InspectedPackageKind.IbacActivationCode) return Fail("ErrPkgUnknownFormat");
             if (!rep.IsValid) return FailFromReport(rep);
             VehicleBagImportResult vinErr = MergeVin(ref resolvedVin, rep.Vin, cleanExpected);
             if (vinErr != null) return vinErr;

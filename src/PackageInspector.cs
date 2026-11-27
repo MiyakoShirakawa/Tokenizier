@@ -291,14 +291,14 @@ namespace Bridge.IstaManualAuth
                 return FinalizeReport(report, expectedVin);
             }
 
-            if (bytes[0] == 0x30) {
-                InspectX509Bytes(bytes, "x509", report, utcNow);
-                return FinalizeReport(report, expectedVin);
-            }
-
             string ibacText;
             if (TryDecodeUtf8Ibac(bytes, out ibacText)) {
                 return InspectText(ibacText, expectedVin, report.SourceName, utcNow);
+            }
+
+            if (bytes[0] == 0x30) {
+                InspectX509Bytes(bytes, "x509", report, utcNow);
+                return FinalizeReport(report, expectedVin);
             }
 
             AddError(report, "ErrPkgUnknownFormat", "Unsupported or unrecognized binary payload.");

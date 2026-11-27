@@ -19,5 +19,5 @@ $testPath=Join-Path $installerPath 'obj\SfaPatch.Tests.exe'
 if ($LASTEXITCODE -ne 0) {throw 'Installer tests compilation failed.'}
 & $testPath $stagePath $fixturePath | Tee-Object -FilePath (Join-Path $evidencePath 'tests-final.txt')
 if ($LASTEXITCODE -ne 0) {throw 'Installer tests failed.'}
-foreach($name in @('installer-ready.png','installer-applied.png','installer-reverted.png','installer-tab-workbench.png','installer-tab-verify.png','installer-tab-deploy-patch.png','installer-tab-deploy-optimize.png','installer-capsule.png')) {Copy-Item -LiteralPath (Join-Path $fixturePath $name) -Destination (Join-Path $evidencePath $name) -Force}
+foreach($name in @('installer-ready.png','installer-applied.png','installer-reverted.png','installer-tab-workbench.png','installer-tab-verify.png','installer-tab-verify-ibac.png','installer-tab-deploy-patch.png','installer-tab-deploy-optimize.png','installer-capsule.png')) {Copy-Item -LiteralPath (Join-Path $fixturePath $name) -Destination (Join-Path $evidencePath $name) -Force}
 Write-Output ('Fixtures retained for review: '+$fixturePath)

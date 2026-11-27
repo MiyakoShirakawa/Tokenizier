@@ -473,6 +473,18 @@ internal static class CoreTests
               VehicleBagStore.ListBagFiles(bagReplyVin).Length == 2,
             "VehicleBagStore TrySaveVerifiedReply preserves distinct targets of same kind without duplicating identical replies");
 
+        string ibacRejectFile = Path.Combine(bagInputs, "ibac_code.txt");
+        string sampleIbac = IbacVerifier.GenerateCode("0084", vin, DateTime.Now.Date.AddDays(30), 5);
+        File.WriteAllText(ibacRejectFile, "0084:" + sampleIbac, new UTF8Encoding(false));
+        VehicleBagImportResult rIbacBagFile = VehicleBagStore.ImportFiles(new[] { ibacRejectFile }, vin);
+        Check(!rIbacBagFile.Ok && rIbacBagFile.ErrorCode == "ErrPkgUnknownFormat",
+            "VehicleBagStore rejects IBAC code files consistently with Verify Save Bag");
+        string ibacPasteTemp = Path.Combine(bagInputs, "ibac_paste.json");
+        File.WriteAllText(ibacPasteTemp, sampleIbac, new UTF8Encoding(false));
+        VehicleBagImportResult rIbacBagPaste = VehicleBagStore.ImportFiles(new[] { ibacPasteTemp }, vin);
+        Check(!rIbacBagPaste.Ok && rIbacBagPaste.ErrorCode == "ErrPkgUnknownFormat",
+            "VehicleBagStore rejects pasted IBAC code consistently without polluting VIN bag");
+
         RequestHistoryStore.ClearAll();
         byte[] histBytes1 = Encoding.UTF8.GetBytes("{\"vin17\":\"" + vin + "\",\"request\":\"first\"}");
         byte[] histBytes2 = Encoding.UTF8.GetBytes("{\"vin17\":\"" + bagReplyVin + "\",\"request\":\"second\"}");

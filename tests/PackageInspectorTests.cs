@@ -570,6 +570,13 @@ internal static class PackageInspectorTests
         InspectedPackageReport rFile = PackageInspector.InspectFile(ibacFile, TestVin, FixedNow);
         Check(rFile.IsValid && rFile.Kind == InspectedPackageKind.IbacActivationCode,
             "PackageInspector.InspectFile supports .txt file containing IBAC code");
+
+        string ibacOrderNoBomFile = Path.Combine(tempRoot, "ibac-order-nobom.txt");
+        File.WriteAllText(ibacOrderNoBomFile, "0084:" + sampleCode, new UTF8Encoding(false));
+        InspectedPackageReport rOrderFile = PackageInspector.InspectFile(ibacOrderNoBomFile, TestVin, FixedNow);
+        Check(rOrderFile.IsValid && rOrderFile.Kind == InspectedPackageKind.IbacActivationCode &&
+              rOrderFile.TargetIds.Contains("Order 0084 (v5)"),
+            "PackageInspector.InspectFile handles BOM-less UTF-8 order-prefixed IBAC (leading 0x30) before ASN.1 heuristic");
     }
 
     private static void RunSecurityBoundaryTests(string tempRoot)
