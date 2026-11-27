@@ -111,8 +111,8 @@ python tests\ui_code_gate.py --check-comments . --check-cs-ui src\Localization.c
 ### 当前验证基线（2026-11-28）
 
 - **IL 构建与 CLR/JIT**：11 模块共 **41** 个原生接入方法全部通过隔离 CLR 强名称验签与 JIT 准备。
-- **主测试套件**（`.\tests\run.ps1 -Ui`）：Core **105** · PackageInspector **158**（含 13 密钥版本 IBAC） · Adapter **541** · Static **167** · Rollback **13** · OfflineNative **89**（含实库 `IBacVrf1`、`ProgrammingUtils.IsExpertModeEnabled` 与 4 类电池 `VoltageThreshold` 验证） · UI 冒烟全部通过；代码门禁 **0** 违规。
-- **安装器与兼容性矩阵**（`.\installer\tests\run.ps1` + `StartupTests.ps1`）：OptimizerTests **72** · MultiVersion **56** · Installer **19232** · Startup **6** 全部通过。
+- **主测试套件**（`.\tests\run.ps1 -Ui`）：Core **106** · PackageInspector **158**（含 13 密钥版本 IBAC） · Adapter **541** · Static **167** · Rollback **13** · OfflineNative **89**（含实库 `IBacVrf1`、`ProgrammingUtils.IsExpertModeEnabled` 与 4 类电池 `VoltageThreshold` 验证） · UI 冒烟全部通过；代码门禁 **0** 违规。
+- **安装器与兼容性矩阵**（`.\installer\tests\run.ps1` + `StartupTests.ps1`）：OptimizerTests **79** · MultiVersion **56** · Installer **19240** · Startup **6** 全部通过。
 - **本机实机安装基线**：已在 `E:\ISTA`（`4.60.30.33676`）实测升级交付、41/41 CLR/JIT 与 `ISTAGUI.exe` 冷启动稳定运行（详见 [VERIFICATION.md](docs/VERIFICATION.md) 与 [MANUAL-ACCEPTANCE.md](docs/MANUAL-ACCEPTANCE.md)）。
 
 ---

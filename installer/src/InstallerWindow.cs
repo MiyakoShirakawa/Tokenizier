@@ -228,6 +228,7 @@ namespace Bridge.SfaPatch
                 case "ErrIncompleteTx": zh = "安装未完成，请先恢复原版。"; en = "Incomplete installation; please restore first."; ja = "適用が未完了です。先に復元してください。"; break;
                 case "ErrRecoveryFailed": zh = "恢复未完成。请保留 _manual-auth-backup 文件夹，停止使用 ISTA。"; en = "Recovery incomplete. Keep _manual-auth-backup and stop using ISTA."; ja = "復元に失敗しました。_manual-auth-backup を保持してください。"; break;
                 case "ErrApplyRestored": zh = "安装失败，原文件已恢复。"; en = "Install failed; original files restored."; ja = "適用に失敗したため元のファイルを復元しました。"; break;
+                case "ErrUpgradeRestored": zh = "更新失败，已恢复原补丁版本。"; en = "Update failed; previous patch restored."; ja = "更新に失敗したため以前のパッチを復元しました。"; break;
                 case "ErrRevertRestored": zh = "恢复失败，文件已还原至操作前状态。"; en = "Restore failed; prior state preserved."; ja = "復元に失敗したため操作前の状態を維持しました。"; break;
                 case "ErrFileMismatch": zh = "文件版本或内容不匹配，已停止操作。"; en = "File mismatch; operation stopped."; ja = "ファイルが一致しないため停止しました。"; break;
                 case "ErrReparse": zh = "安装路径包含不受支持的链接，请使用 ISTA 的实际目录。"; en = "Unsupported link in path; use actual ISTA folder."; ja = "パスにリンクが含まれています。実際のフォルダを指定してください。"; break;
@@ -1422,6 +1423,9 @@ namespace Bridge.SfaPatch
                 Show();
             }
             BringWindowToForeground(true);
+            if (!lastSettingsError) {
+                LoadSettingsIntoToolsTab();
+            }
             RefreshVehicleBags();
             RenderWorkbenchSummary();
             UpdateActionButtonsEnabled();
@@ -1501,6 +1505,10 @@ namespace Bridge.SfaPatch
                 RefreshVehicleBags();
                 RenderWorkbenchSummary();
                 UpdateWorkbenchPathLabel();
+            } else if (index == 1) {
+                if (!lastSettingsError && !watchDirBox.Focused && !timeoutBox.Focused) {
+                    LoadSettingsIntoToolsTab();
+                }
             } else if (index == 2) {
                 UpdatePatchPathDisplay();
                 UpdateDeployRestoreOptCheckbox();
@@ -1925,6 +1933,9 @@ namespace Bridge.SfaPatch
                 } else {
                     Show();
                     BringWindowToForeground(false);
+                    if (!lastSettingsError) {
+                        LoadSettingsIntoToolsTab();
+                    }
                     RefreshVehicleBags();
                     RenderWorkbenchSummary();
                 }
@@ -3477,6 +3488,10 @@ namespace Bridge.SfaPatch
             if (Busy) return;
             if (action != "Revert" && engine == null) return;
 
+            bool revertWantRestoreOpt = false;
+            bool revertResetCorruptOpt = false;
+            string revertTargetRoot = selectedRoot;
+
             if (action == "Revert") {
                 bool wantRestoreOpt = chkDeployRestoreOpt != null && chkDeployRestoreOpt.Checked;
                 bool resetCorruptOpt = false;
@@ -3504,32 +3519,32 @@ namespace Bridge.SfaPatch
                     return;
                 }
 
-                if (wantRestoreOpt) {
-                    try {
-                        int restoredCount = optimizer.RestoreAll(resetCorruptOpt);
-                        lastOptStatusKey = "OptRestored";
-                        lastOptCount = restoredCount;
-                        lastOptError = false;
-                    }
-                    catch (Exception ex) {
-                        CaptureOptimizeError(ex);
-                        RefreshOptimizeStatus(false, false);
-                        RenderOptimizeFeedback();
-                        status.ForeColor = StatusRed;
-                        status.Text = InstallerText.Get(lastOptStatusKey);
-                        UpdateActionButtonsEnabled();
-                        return;
-                    }
-                    RefreshOptimizeStatus(true, true);
-                    RenderOptimizeFeedback();
-                }
-
-                if (!String.IsNullOrEmpty(selectedRoot)) {
-                    try { ShortcutCreator.CleanupOwnedArtifacts(selectedRoot); }
-                    catch (Exception) { }
-                }
-
                 if (!needDllRevert) {
+                    if (wantRestoreOpt) {
+                        try {
+                            int restoredCount = optimizer.RestoreAll(resetCorruptOpt);
+                            lastOptStatusKey = "OptRestored";
+                            lastOptCount = restoredCount;
+                            lastOptError = false;
+                        }
+                        catch (Exception ex) {
+                            CaptureOptimizeError(ex);
+                            RefreshOptimizeStatus(false, false);
+                            RenderOptimizeFeedback();
+                            status.ForeColor = StatusRed;
+                            status.Text = InstallerText.Get(lastOptStatusKey);
+                            UpdateActionButtonsEnabled();
+                            return;
+                        }
+                        RefreshOptimizeStatus(true, true);
+                        RenderOptimizeFeedback();
+                    }
+
+                    if (!String.IsNullOrEmpty(selectedRoot)) {
+                        try { ShortcutCreator.CleanupOwnedArtifacts(selectedRoot); }
+                        catch (Exception) { }
+                    }
+
                     if (LastResult != null) {
                         LastResult = new OperationResult {
                             ok = true,
@@ -3547,6 +3562,9 @@ namespace Bridge.SfaPatch
                     UpdateActionButtonsEnabled();
                     return;
                 }
+
+                revertWantRestoreOpt = wantRestoreOpt;
+                revertResetCorruptOpt = resetCorruptOpt;
             }
 
             bool wasUnpatched = LastResult == null || LastResult.canInstall;
@@ -3598,6 +3616,25 @@ namespace Bridge.SfaPatch
                             CaptureOptimizeError(ex);
                         }
                         RefreshOptimizeStatus(!optSyncFailed, false);
+                        RenderOptimizeFeedback();
+                    }
+                } else if (action == "Revert" && LastResult != null && LastResult.ok) {
+                    if (!String.IsNullOrEmpty(revertTargetRoot)) {
+                        try { ShortcutCreator.CleanupOwnedArtifacts(revertTargetRoot); }
+                        catch (Exception) { }
+                    }
+                    if (revertWantRestoreOpt) {
+                        try {
+                            int restoredCount = optimizer.RestoreAll(revertResetCorruptOpt);
+                            lastOptStatusKey = "OptRestored";
+                            lastOptCount = restoredCount;
+                            lastOptError = false;
+                        }
+                        catch (Exception ex) {
+                            optSyncFailed = true;
+                            CaptureOptimizeError(ex);
+                        }
+                        RefreshOptimizeStatus(!optSyncFailed, !optSyncFailed);
                         RenderOptimizeFeedback();
                     }
                 }

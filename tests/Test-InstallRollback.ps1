@@ -283,6 +283,27 @@ try {
     $null = Invoke-IstaManualAuthManagement -Action Apply -IstaPath $fixture.Install -PackagePath $fixture.Package
     $null = Invoke-IstaManualAuthManagement -Action Revert -IstaPath $fixture.Install
     Assert-Test ((-not (Test-Path -LiteralPath $fakeWbExe)) -and (-not (Test-Path -LiteralPath $fakeOldExe)) -and (-not (Test-Path -LiteralPath $fakeLnk)) -and (-not (Test-Path -LiteralPath $deployManifestPath))) 'CLI Revert cleans owned workbench binary, stale binary, shortcut, and deploy manifest'
+    $retargetedLnk = Join-Path $fakeDesktop ('ISTA ' + $wbSuffix + '.lnk')
+    $wshObj = New-Object -ComObject WScript.Shell
+    try {
+        $scObj = $wshObj.CreateShortcut($retargetedLnk)
+        $scObj.TargetPath = Join-Path ([Environment]::SystemDirectory) 'cmd.exe'
+        $scObj.Save()
+    } finally {
+        [void][Runtime.InteropServices.Marshal]::ReleaseComObject($wshObj)
+    }
+    $deployObj2 = [ordered]@{
+        schemaVersion = 1
+        istaRoot = $fixture.Install
+        deployedBinaryPath = ''
+        deployedBinaryOwned = $false
+        shortcutPath = $retargetedLnk
+        shortcutOwned = $true
+        updatedUtc = [DateTime]::UtcNow.ToString('o')
+    }
+    [IO.File]::WriteAllText($deployManifestPath, ($deployObj2 | ConvertTo-Json -Depth 4), (New-Object Text.UTF8Encoding($false)))
+    $null = Invoke-IstaManualAuthManagement -Action Revert -IstaPath $fixture.Install
+    Assert-Test ((Test-Path -LiteralPath $retargetedLnk) -and (-not (Test-Path -LiteralPath $deployManifestPath))) 'CLI Revert preserves user-retargeted shortcut while cleaning deploy manifest'
     $checks++
 
     $upgFixture = New-TestFixture
@@ -321,7 +342,7 @@ try {
         $runnerObj = $runnerJson | ConvertFrom-Json
         Assert-Test (-not $runnerObj.ok) "failed upgrade returns ok=false ($runnerJson)"
         Assert-Test ($runnerObj.status -eq 'Applied' -and $runnerObj.canRestore) "failed upgrade automatically restores previous Applied v1 patch ($runnerJson)"
-        Assert-Test ($runnerObj.messageKey -eq 'ErrApplyRestored') "failed upgrade maps to ErrApplyRestored ($runnerJson)"
+        Assert-Test ($runnerObj.messageKey -eq 'ErrUpgradeRestored') "failed upgrade maps to ErrUpgradeRestored ($runnerJson)"
         Assert-FixtureApplied $upgFixture
     }
     finally {

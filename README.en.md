@@ -110,8 +110,8 @@ Compiling `.\installer\build.ps1` writes the standalone installer `release\ISTA�
 ### Verified Baseline (2026-11-28)
 
 - **IL Build & CLR/JIT**: All **41** native integration methods across 11 modules pass strong-name verification and isolated CLR JIT preparation.
-- **Core & Native Suite** (`.\tests\run.ps1 -Ui`): Core **105** · PackageInspector **158** · Adapter **541** · Static **167** · Rollback **13** · OfflineNative **89** · UI smoke passed; `ui_code_gate.py` **0** violations.
-- **Installer & Matrix** (`.\installer\tests\run.ps1` + `StartupTests.ps1`): OptimizerTests **72** · MultiVersion **56** · Installer **19232** · Startup **6** passed.
+- **Core & Native Suite** (`.\tests\run.ps1 -Ui`): Core **106** · PackageInspector **158** · Adapter **541** · Static **167** · Rollback **13** · OfflineNative **89** · UI smoke passed; `ui_code_gate.py` **0** violations.
+- **Installer & Matrix** (`.\installer\tests\run.ps1` + `StartupTests.ps1`): OptimizerTests **79** · MultiVersion **56** · Installer **19240** · Startup **6** passed.
 - **Live Installation Check**: Verified in-place upgrade (`UpgradeReady` -> `Applied`), 41/41 CLR/JIT checks, and clean cold start of `ISTAGUI.exe` on local `E:\ISTA` (`4.60.30.33676`). See [VERIFICATION.md](docs/VERIFICATION.md) and [MANUAL-ACCEPTANCE.md](docs/MANUAL-ACCEPTANCE.md).
 
 ---

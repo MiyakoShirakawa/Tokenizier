@@ -426,7 +426,26 @@ function Remove-BmaWorkbenchDeploy {
                 if ([IO.Path]::GetFileName($lnk) -ieq $wbLnkName) {
                     Assert-BmaNoReparsePath $lnk
                     if (Test-Path -LiteralPath $lnk -PathType Leaf) {
-                        Remove-Item -LiteralPath $lnk -Force -ErrorAction SilentlyContinue
+                        $allowDeleteLnk = $true
+                        try {
+                            $wsh = New-Object -ComObject WScript.Shell
+                            try {
+                                $sc = $wsh.CreateShortcut($lnk)
+                                $target = [string]$sc.TargetPath
+                                if (-not [string]::IsNullOrWhiteSpace($target)) {
+                                    $targetLeaf = [IO.Path]::GetFileName($target)
+                                    $expectedWbExe = Join-BmaPath $Root $wbExeName
+                                    if ($targetLeaf -ine $wbExeName -and $targetLeaf -ine $oldPatchName -and ([IO.Path]::GetFullPath($target) -ine $expectedWbExe)) {
+                                        $allowDeleteLnk = $false
+                                    }
+                                }
+                            } finally {
+                                [void][Runtime.InteropServices.Marshal]::ReleaseComObject($wsh)
+                            }
+                        } catch { }
+                        if ($allowDeleteLnk) {
+                            Remove-Item -LiteralPath $lnk -Force -ErrorAction SilentlyContinue
+                        }
                     }
                 }
             } catch { }
@@ -445,7 +464,7 @@ function Remove-BmaWorkbenchDeploy {
                                 try { $_.MainModule.FileName -ieq $expectedExe } catch { $false }
                             })
                             if ($runningWb.Count -gt 0) {
-                                $cleanupScript = "`$ErrorActionPreference='SilentlyContinue';`$p=[int]`$env:BMA_CLEANUP_PID;`$e=`$env:BMA_CLEANUP_EXE;if(`$p -gt 0 -and `$e){Wait-Process -Id `$p -Timeout 86400 -ErrorAction SilentlyContinue;for(`$i=0;`$i -lt 20;`$i++){if(-not(Test-Path -LiteralPath `$e)){break};`$it=Get-Item -LiteralPath `$e -Force -ErrorAction SilentlyContinue;if(`$null -ne `$it -and -not(`$it.Attributes -band [IO.FileAttributes]::ReparsePoint)){Remove-Item -LiteralPath `$e -Force -ErrorAction SilentlyContinue};Start-Sleep -Milliseconds 150}}"
+                                $cleanupScript = "`$ErrorActionPreference='SilentlyContinue';`$p=[int]`$env:BMA_CLEANUP_PID;`$e=`$env:BMA_CLEANUP_EXE;`$m=`$env:BMA_CLEANUP_MANIFEST;if(`$p -gt 0 -and `$e){Wait-Process -Id `$p -Timeout 86400 -ErrorAction SilentlyContinue;if(`$m -and (Test-Path -LiteralPath `$m)){exit 0};for(`$i=0;`$i -lt 20;`$i++){if(`$m -and (Test-Path -LiteralPath `$m)){break};if(-not(Test-Path -LiteralPath `$e)){break};`$it=Get-Item -LiteralPath `$e -Force -ErrorAction SilentlyContinue;if(`$null -ne `$it -and -not(`$it.Attributes -band [IO.FileAttributes]::ReparsePoint)){Remove-Item -LiteralPath `$e -Force -ErrorAction SilentlyContinue};Start-Sleep -Milliseconds 150}}"
                                 $psi = New-Object Diagnostics.ProcessStartInfo
                                 $psi.FileName = Join-Path ([Environment]::SystemDirectory) 'WindowsPowerShell\v1.0\powershell.exe'
                                 $psi.Arguments = '-NoLogo -NoProfile -NonInteractive -WindowStyle Hidden -EncodedCommand ' + [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($cleanupScript))
@@ -455,6 +474,7 @@ function Remove-BmaWorkbenchDeploy {
                                 $psi.WorkingDirectory = [Environment]::SystemDirectory
                                 $psi.EnvironmentVariables['BMA_CLEANUP_PID'] = [string]$runningWb[0].Id
                                 $psi.EnvironmentVariables['BMA_CLEANUP_EXE'] = $expectedExe
+                                $psi.EnvironmentVariables['BMA_CLEANUP_MANIFEST'] = $deployManifest
                                 $proc = [Diagnostics.Process]::Start($psi)
                                 if ($null -ne $proc) { $proc.Dispose() }
                             }

@@ -552,10 +552,73 @@ internal static class OptimizerTests
         }
         Check(true, "_manual-auth-backup created by ShortcutCreator satisfies PathGuard.VerifyPrivateTree");
 
+        File.Delete(deployedExe);
+        Check(!ShortcutCreator.HasWorkbenchShortcut(fakeIsta),
+            "HasWorkbenchShortcut returns false when .lnk target binary is missing so 1-click shortcut repair activates");
+        File.WriteAllText(deployedExe, "workbench-binary-payload", new UTF8Encoding(false));
+        Check(ShortcutCreator.HasWorkbenchShortcut(fakeIsta),
+            "HasWorkbenchShortcut returns true again once target binary exists");
+
         ShortcutCreator.CleanupOwnedArtifacts(fakeIsta);
         Check(!File.Exists(deployedExe) && !File.Exists(lnkPath) && !File.Exists(deployJson) &&
               !ShortcutCreator.HasOwnedArtifacts(fakeIsta) && !ShortcutCreator.HasWorkbenchShortcut(fakeIsta),
             "CleanupOwnedArtifacts deletes owned .lnk, deployed binary, and workbench-deploy.json cleanly");
+
+        File.WriteAllText(deployJson, "{corrupt", new UTF8Encoding(false));
+        Check(ShortcutCreator.HasOwnedArtifacts(fakeIsta),
+            "HasOwnedArtifacts returns true when workbench-deploy.json is corrupt so cleanup stays enabled");
+        ShortcutCreator.CleanupOwnedArtifacts(fakeIsta);
+        Check(!File.Exists(deployJson) && !ShortcutCreator.HasOwnedArtifacts(fakeIsta),
+            "CleanupOwnedArtifacts deletes corrupt workbench-deploy.json cleanly");
+
+        string istaForWatch = Path.Combine(tempRoot, "ista-watch-reject");
+        Directory.CreateDirectory(Path.Combine(istaForWatch, @"TesterGUI\bin\Release"));
+        File.WriteAllText(Path.Combine(istaForWatch, @"TesterGUI\bin\Release\ISTAGUI.exe"), "gui");
+        string istaWatchErr;
+        Check(!InstallerSettings.ValidateWatchDirectory(istaForWatch, true, out istaWatchErr) && istaWatchErr == "ErrWatchDirIsta",
+            "InstallerSettings.ValidateWatchDirectory returns ErrWatchDirIsta for ISTA directory");
+
+        string settingsRoot = Path.Combine(tempRoot, "installer-settings-sync");
+        string validWatchDir = Path.Combine(tempRoot, "sync-watch-folder");
+        Directory.CreateDirectory(validWatchDir);
+        string prevOverride = Bridge.IstaManualAuth.WorkbenchStorage.OverrideRootForTest;
+        bool prevEnforce = Bridge.IstaManualAuth.WorkbenchStorage.EnforceAclsInTest;
+        bool? prevForceAdmin = Bridge.IstaManualAuth.WorkbenchStorage.ForceAdminForTest;
+        try {
+            Bridge.IstaManualAuth.WorkbenchStorage.OverrideRootForTest = settingsRoot;
+            Bridge.IstaManualAuth.WorkbenchStorage.EnforceAclsInTest = false;
+            Bridge.IstaManualAuth.WorkbenchStorage.ForceAdminForTest = true;
+            InstallerSettings.SaveFields("zh-CN", @"E:\ISTA");
+            Bridge.IstaManualAuth.WorkbenchStorage.ForceAdminForTest = false;
+            string userPath = Bridge.IstaManualAuth.WorkbenchStorage.UserSettingsPath;
+            Directory.CreateDirectory(Path.GetDirectoryName(userPath));
+            File.WriteAllText(
+                userPath,
+                "{\"language\":\"en-US\",\"watchEnabled\":true,\"watchDirectory\":\"" + validWatchDir.Replace("\\", "\\\\") + "\",\"autoExportToWatch\":true,\"timeoutSeconds\":900,\"lastIstaPath\":\"C:\\\\Untrusted\"}",
+                new UTF8Encoding(false));
+            File.SetLastWriteTimeUtc(userPath, DateTime.UtcNow.AddSeconds(5));
+
+            Bridge.IstaManualAuth.WorkbenchStorage.ForceAdminForTest = true;
+            InstallerSettings mergedLoad = InstallerSettings.Load();
+            Check(mergedLoad.Language == "en-US" && mergedLoad.WatchEnabled &&
+                  String.Equals(mergedLoad.WatchDirectory, validWatchDir, StringComparison.OrdinalIgnoreCase) &&
+                  mergedLoad.AutoExportToWatch && mergedLoad.TimeoutSeconds == 900 &&
+                  mergedLoad.LastIstaPath == @"E:\ISTA",
+                "InstallerSettings.Load overlays validated user watch/language settings while protecting LastIstaPath");
+
+            InstallerSettings.SaveFields("ja-JP", null);
+            InstallerSettings afterAdminSave = InstallerSettings.Load();
+            Check(afterAdminSave.Language == "ja-JP" && afterAdminSave.WatchEnabled &&
+                  String.Equals(afterAdminSave.WatchDirectory, validWatchDir, StringComparison.OrdinalIgnoreCase) &&
+                  afterAdminSave.LastIstaPath == @"E:\ISTA" &&
+                  !File.Exists(userPath),
+                "Admin InstallerSettings.SaveFields preserves user watch folder into shared settings and deletes stale user overlay");
+        }
+        finally {
+            Bridge.IstaManualAuth.WorkbenchStorage.ForceAdminForTest = prevForceAdmin;
+            Bridge.IstaManualAuth.WorkbenchStorage.EnforceAclsInTest = prevEnforce;
+            Bridge.IstaManualAuth.WorkbenchStorage.OverrideRootForTest = prevOverride;
+        }
 
         Type shellType = Type.GetTypeFromProgID("WScript.Shell");
         if (shellType != null) {

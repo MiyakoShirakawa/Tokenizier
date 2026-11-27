@@ -879,6 +879,18 @@ internal static class InstallerTests
                     Check(repairScBtn.Enabled,"missing shortcut on patched root enables 1-click CreateShortcutBtn");
                     repairScBtn.PerformClick();
                     Check(File.Exists(lnkPath) && !repairScBtn.Enabled,"1-click CreateShortcutBtn recreates shortcut and disables itself");
+                    byte[] validHelperBytes=File.ReadAllBytes(Bin(path,"Bridge.IstaManualAuth.dll"));
+                    File.WriteAllText(Bin(path,"Bridge.IstaManualAuth.dll"),"external drift block");
+                    window.Start("Revert");
+                    DateTime failRevLimit=DateTime.UtcNow.AddSeconds(15);
+                    while(window.Busy && DateTime.UtcNow<failRevLimit) {
+                        Application.DoEvents();
+                        Thread.Sleep(20);
+                    }
+                    Check(window.LastResult!=null && !window.LastResult.ok &&
+                        mockStore.Data.Count>0 && File.Exists(optBackupPath) && File.Exists(lnkPath),
+                        "failed DLL Revert preserves registry optimizations and owned shortcut without premature cleanup");
+                    File.WriteAllBytes(Bin(path,"Bridge.IstaManualAuth.dll"),validHelperBytes);
                     window.Start("Revert");
                 }
                 else {

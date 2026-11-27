@@ -7,7 +7,7 @@ $ErrorActionPreference='Stop'
 Set-StrictMode -Version Latest
 
 function Get-SfaErrorInfo([string]$Message) {
-    if ($Message -match '^Upgrade failed; previous patch version was restored') { return @{ key='ErrApplyRestored'; text='更新失败，已恢复原补丁版本。' } }
+    if ($Message -match '^Upgrade failed; previous patch version was restored') { return @{ key='ErrUpgradeRestored'; text='更新失败，已恢复原补丁版本。' } }
     if ($Message -match 'ISTA is active:|Target module is loaded:|Cannot modify files while') { return @{ key='ErrIstaRunning'; text='请关闭 ISTA 后重试。' } }
     if ($Message -match 'different package is installed|Invalid or unsupported installation journal|at least one approved native assembly|five approved files') { return @{ key='ErrOtherPatch'; text='检测到其他补丁或备份记录，请先使用原补丁恢复原版。' } }
     if ($Message -match 'Installation backup permissions are not trusted') { return @{ key='ErrBackupAcl'; text='备份目录权限异常，已停止操作。' } }

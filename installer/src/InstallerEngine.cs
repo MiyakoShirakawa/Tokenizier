@@ -125,6 +125,11 @@ namespace Bridge.SfaPatch
             get { return WorkbenchStorage.SettingsPath; }
         }
 
+        private static string UserSettingsPath
+        {
+            get { return WorkbenchStorage.UserSettingsPath; }
+        }
+
         private static int ClampTimeout(int raw)
         {
             if (raw < 60) return 60;
@@ -142,31 +147,73 @@ namespace Bridge.SfaPatch
                 AutoExportToWatch = false,
                 TimeoutSeconds = 600
             };
+            bool hasShared = false;
+            DateTime sharedWriteUtc = DateTime.MinValue;
             try {
                 string path = SettingsPath;
                 InstallerEngine.RejectLinks(path);
-                if (!File.Exists(path)) return s;
-                Dictionary<string, object> dict = new JavaScriptSerializer().Deserialize<Dictionary<string, object>>(File.ReadAllText(path, Encoding.UTF8));
-                if (dict != null) {
-                    object val;
-                    if (dict.TryGetValue("language", out val) && val is string) s.Language = (string)val;
-                    if (dict.TryGetValue("lastIstaPath", out val) && val is string) s.LastIstaPath = (string)val;
-                    if (dict.TryGetValue("watchEnabled", out val) && val is bool) s.WatchEnabled = (bool)val;
-                    if (dict.TryGetValue("watchDirectory", out val) && val is string) s.WatchDirectory = (string)val;
-                    if (dict.TryGetValue("autoExportToWatch", out val) && val is bool) s.AutoExportToWatch = (bool)val;
-                    if (dict.TryGetValue("timeoutSeconds", out val) && (val is int || val is long || val is decimal)) {
-                        s.TimeoutSeconds = ClampTimeout(Convert.ToInt32(val, CultureInfo.InvariantCulture));
-                    }
+                if (File.Exists(path)) {
+                    sharedWriteUtc = File.GetLastWriteTimeUtc(path);
+                    hasShared = true;
+                    Dictionary<string, object> dict = new JavaScriptSerializer().Deserialize<Dictionary<string, object>>(File.ReadAllText(path, Encoding.UTF8));
+                    ApplySettingsDictionary(s, dict, true);
                 }
             }
             catch (Exception) { }
+
+            if (!WorkbenchStorage.EnforceAclsInTest) {
+                try {
+                    string userPath = UserSettingsPath;
+                    string userDir = String.IsNullOrEmpty(userPath) ? null : Path.GetDirectoryName(userPath);
+                    if (!String.IsNullOrEmpty(userDir) && File.Exists(userPath)) {
+                        WorkbenchStorage.EnsureChildPathSafe(userDir, userPath);
+                        FileInfo ufi = new FileInfo(userPath);
+                        if (ufi.Exists && ufi.Length > 0 && ufi.Length <= 65536 && (ufi.Attributes & FileAttributes.ReparsePoint) == 0) {
+                            if (!hasShared || ufi.LastWriteTimeUtc > sharedWriteUtc) {
+                                Dictionary<string, object> userDict = new JavaScriptSerializer().Deserialize<Dictionary<string, object>>(File.ReadAllText(userPath, Encoding.UTF8));
+                                ApplySettingsDictionary(s, userDict, false);
+                            }
+                        }
+                    }
+                }
+                catch (Exception) { }
+            }
             return s;
+        }
+
+        private static void ApplySettingsDictionary(InstallerSettings s, Dictionary<string, object> dict, bool includeLastIstaPath)
+        {
+            if (dict == null) return;
+            object val;
+            if (dict.TryGetValue("language", out val) && val is string) s.Language = (string)val;
+            if (includeLastIstaPath && dict.TryGetValue("lastIstaPath", out val) && val is string) s.LastIstaPath = (string)val;
+            if (dict.TryGetValue("watchEnabled", out val) && val is bool) s.WatchEnabled = (bool)val;
+            if (dict.TryGetValue("watchDirectory", out val) && val is string) {
+                string rawDir = (string)val;
+                if (String.IsNullOrWhiteSpace(rawDir)) {
+                    s.WatchDirectory = "";
+                    if (s.WatchEnabled) s.WatchEnabled = false;
+                } else {
+                    string norm;
+                    string errKey;
+                    if (WorkbenchStorage.TryValidateWatchDirectory(rawDir, out norm, out errKey)) {
+                        s.WatchDirectory = norm;
+                    } else {
+                        s.WatchDirectory = "";
+                        s.WatchEnabled = false;
+                    }
+                }
+            }
+            if (dict.TryGetValue("autoExportToWatch", out val) && val is bool) s.AutoExportToWatch = (bool)val;
+            if (dict.TryGetValue("timeoutSeconds", out val) && (val is int || val is long || val is decimal)) {
+                s.TimeoutSeconds = ClampTimeout(Convert.ToInt32(val, CultureInfo.InvariantCulture));
+            }
         }
 
         internal static void SaveFields(string language, string lastIstaPath)
         {
             try {
-                Dictionary<string, object> dict = LoadRawDictionary();
+                Dictionary<string, object> dict = LoadMergedDictionaryForSave();
                 if (language != null) dict["language"] = language;
                 if (lastIstaPath != null) dict["lastIstaPath"] = lastIstaPath;
                 WriteRawDictionary(dict);
@@ -178,7 +225,7 @@ namespace Bridge.SfaPatch
         {
             if (settings == null) return false;
             try {
-                Dictionary<string, object> dict = LoadRawDictionary();
+                Dictionary<string, object> dict = LoadMergedDictionaryForSave();
                 if (settings.Language != null) dict["language"] = settings.Language;
                 if (settings.LastIstaPath != null) dict["lastIstaPath"] = settings.LastIstaPath;
                 dict["watchEnabled"] = settings.WatchEnabled;
@@ -204,73 +251,12 @@ namespace Bridge.SfaPatch
                 return true;
             }
 
-            string trimmed = candidate.Trim();
-            if (trimmed.StartsWith(@"\\", StringComparison.Ordinal)) {
-                errorKey = "ErrWatchDirInvalid";
-                return false;
-            }
-            if (trimmed.Length < 3 || !Char.IsLetter(trimmed[0]) || trimmed[1] != ':' || (trimmed[2] != '\\' && trimmed[2] != '/')) {
-                errorKey = "ErrWatchDirInvalid";
+            string normalized;
+            if (!WorkbenchStorage.TryValidateWatchDirectory(candidate, out normalized, out errorKey)) {
                 return false;
             }
 
-            string full;
-            string root;
-            try {
-                full = Path.GetFullPath(trimmed);
-                root = Path.GetPathRoot(full);
-            }
-            catch (Exception) {
-                errorKey = "ErrWatchDirInvalid";
-                return false;
-            }
-
-            string normFull = full.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
-            string normRoot = String.IsNullOrEmpty(root) ? "" : root.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
-            if (String.IsNullOrEmpty(root) || String.Equals(normFull, normRoot, StringComparison.OrdinalIgnoreCase)) {
-                errorKey = "ErrWatchDirInvalid";
-                return false;
-            }
-
-            try {
-                if (new DriveInfo(root).DriveType == DriveType.Network) {
-                    errorKey = "ErrWatchDirInvalid";
-                    return false;
-                }
-            }
-            catch (Exception) {
-                errorKey = "ErrWatchDirInvalid";
-                return false;
-            }
-
-            if (IsSystemDirectory(normFull)) {
-                errorKey = "ErrWatchDirInvalid";
-                return false;
-            }
-
-            try {
-                string check = full;
-                while (!String.IsNullOrEmpty(check) && !String.Equals(check, root, StringComparison.OrdinalIgnoreCase)) {
-                    if (Directory.Exists(check) || File.Exists(check)) {
-                        if ((File.GetAttributes(check) & FileAttributes.ReparsePoint) != 0) {
-                            errorKey = "ErrWatchDirReparse";
-                            return false;
-                        }
-                    }
-                    check = Path.GetDirectoryName(check);
-                }
-            }
-            catch (Exception) {
-                errorKey = "ErrWatchDirInvalid";
-                return false;
-            }
-
-            if (File.Exists(full)) {
-                errorKey = "ErrWatchDirInvalid";
-                return false;
-            }
-
-            if (watchEnabled && !Directory.Exists(full)) {
+            if (watchEnabled && !Directory.Exists(normalized)) {
                 errorKey = "ErrWatchDirMissing";
                 return false;
             }
@@ -288,48 +274,72 @@ namespace Bridge.SfaPatch
             return full.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
         }
 
-        private static bool IsSystemDirectory(string normFull)
+        private static Dictionary<string, object> LoadMergedDictionaryForSave()
         {
-            string winDir = Environment.GetFolderPath(Environment.SpecialFolder.Windows).TrimEnd(Path.DirectorySeparatorChar);
-            string pfDir = Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles).TrimEnd(Path.DirectorySeparatorChar);
-            string pf86Dir = Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86).TrimEnd(Path.DirectorySeparatorChar);
-            string pdDir = Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData).TrimEnd(Path.DirectorySeparatorChar);
-
-            if (IsSameOrInside(normFull, winDir)) return true;
-            if (IsSameOrInside(normFull, pfDir)) return true;
-            if (!String.IsNullOrEmpty(pf86Dir) && IsSameOrInside(normFull, pf86Dir)) return true;
-            if (!String.IsNullOrEmpty(pdDir) && String.Equals(normFull, pdDir, StringComparison.OrdinalIgnoreCase)) return true;
-            return false;
-        }
-
-        private static bool IsSameOrInside(string candidate, string systemRoot)
-        {
-            if (String.IsNullOrEmpty(systemRoot)) return false;
-            if (String.Equals(candidate, systemRoot, StringComparison.OrdinalIgnoreCase)) return true;
-            return candidate.StartsWith(systemRoot + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase);
-        }
-
-        private static Dictionary<string, object> LoadRawDictionary()
-        {
+            Dictionary<string, object> merged = new Dictionary<string, object>();
             string path = SettingsPath;
             InstallerEngine.RejectLinks(path);
+            bool hasShared = false;
+            DateTime sharedWriteUtc = DateTime.MinValue;
             if (File.Exists(path)) {
                 try {
+                    sharedWriteUtc = File.GetLastWriteTimeUtc(path);
+                    hasShared = true;
                     Dictionary<string, object> existing = new JavaScriptSerializer().Deserialize<Dictionary<string, object>>(File.ReadAllText(path, Encoding.UTF8));
-                    if (existing != null) return existing;
+                    if (existing != null) {
+                        foreach (KeyValuePair<string, object> kv in existing) merged[kv.Key] = kv.Value;
+                    }
                 }
                 catch (Exception) { }
             }
-            return new Dictionary<string, object>();
+
+            if (!WorkbenchStorage.EnforceAclsInTest) {
+                try {
+                    string userPath = UserSettingsPath;
+                    string userDir = String.IsNullOrEmpty(userPath) ? null : Path.GetDirectoryName(userPath);
+                    if (!String.IsNullOrEmpty(userDir) && File.Exists(userPath)) {
+                        WorkbenchStorage.EnsureChildPathSafe(userDir, userPath);
+                        FileInfo ufi = new FileInfo(userPath);
+                        if (ufi.Exists && ufi.Length > 0 && ufi.Length <= 65536 && (ufi.Attributes & FileAttributes.ReparsePoint) == 0) {
+                            if (!hasShared || ufi.LastWriteTimeUtc > sharedWriteUtc) {
+                                Dictionary<string, object> userDict = new JavaScriptSerializer().Deserialize<Dictionary<string, object>>(File.ReadAllText(userPath, Encoding.UTF8));
+                                if (userDict != null) {
+                                    InstallerSettings parsed = Load();
+                                    merged["language"] = parsed.Language ?? "";
+                                    merged["watchEnabled"] = parsed.WatchEnabled;
+                                    merged["watchDirectory"] = parsed.WatchDirectory ?? "";
+                                    merged["autoExportToWatch"] = parsed.AutoExportToWatch;
+                                    merged["timeoutSeconds"] = ClampTimeout(parsed.TimeoutSeconds);
+                                }
+                            }
+                        }
+                    }
+                }
+                catch (Exception) { }
+            }
+            return merged;
         }
 
         private static void WriteRawDictionary(Dictionary<string, object> dict)
         {
+            if (!WorkbenchStorage.IsAdministrator()) {
+                string userPath = UserSettingsPath;
+                string userDir = String.IsNullOrEmpty(userPath) ? null : Path.GetDirectoryName(userPath);
+                if (String.IsNullOrEmpty(userDir)) throw new IOException("Missing user settings directory.");
+                WorkbenchStorage.RejectReparseAncestors(userDir);
+                if (!Directory.Exists(userDir)) Directory.CreateDirectory(userDir);
+                Dictionary<string, object> userCopy = new Dictionary<string, object>(dict);
+                userCopy.Remove("lastIstaPath");
+                byte[] ubytes = new UTF8Encoding(false).GetBytes(new JavaScriptSerializer().Serialize(userCopy));
+                WorkbenchStorage.WriteProtectedFileAtomic(userDir, userPath, ubytes);
+                return;
+            }
             WorkbenchStorage.EnsureSharedProtectedRootForAdminWrite();
             string path = SettingsPath;
             InstallerEngine.RejectLinks(path);
             byte[] bytes = new UTF8Encoding(false).GetBytes(new JavaScriptSerializer().Serialize(dict));
             WorkbenchStorage.WriteProtectedFileAtomic(WorkbenchStorage.WorkbenchRoot, path, bytes);
+            WorkbenchStorage.DeleteUserSettingsOverlay();
         }
     }
 
@@ -764,14 +774,6 @@ namespace Bridge.SfaPatch
                 string manifestPath = Path.Combine(root, BackupFolderName, DeployManifestName);
                 if (!File.Exists(manifestPath)) return false;
                 InstallerEngine.RejectLinks(manifestPath);
-                DeployRecord rec = TryLoadDeployRecord(root);
-                if (rec == null) return false;
-                if (rec.ShortcutOwned && !String.IsNullOrWhiteSpace(rec.ShortcutPath) && File.Exists(rec.ShortcutPath)) {
-                    return true;
-                }
-                if (rec.DeployedBinaryOwned && !String.IsNullOrWhiteSpace(rec.DeployedBinaryPath) && File.Exists(rec.DeployedBinaryPath)) {
-                    return true;
-                }
                 return true;
             }
             catch (Exception) {
@@ -782,11 +784,13 @@ namespace Bridge.SfaPatch
         internal static bool HasWorkbenchShortcut(string istaRoot)
         {
             try {
+                string expectedExe = String.IsNullOrWhiteSpace(istaRoot) ? null : Path.Combine(NormalizeRoot(istaRoot), WorkbenchBinaryName);
                 if (!String.IsNullOrWhiteSpace(istaRoot)) {
                     string root = NormalizeRoot(istaRoot);
                     DeployRecord rec = TryLoadDeployRecord(root);
                     if (rec != null && rec.ShortcutOwned && !String.IsNullOrWhiteSpace(rec.ShortcutPath) && File.Exists(rec.ShortcutPath)) {
-                        if ((File.GetAttributes(rec.ShortcutPath) & FileAttributes.ReparsePoint) == 0) {
+                        if ((File.GetAttributes(rec.ShortcutPath) & FileAttributes.ReparsePoint) == 0 &&
+                            IsValidLiveWorkbenchShortcut(rec.ShortcutPath, expectedExe, rec)) {
                             return true;
                         }
                     }
@@ -796,12 +800,26 @@ namespace Bridge.SfaPatch
                 string linkPath = Path.Combine(desktop, ShortcutFileName);
                 if (!File.Exists(linkPath)) return false;
                 if ((File.GetAttributes(linkPath) & FileAttributes.ReparsePoint) != 0) return false;
-                string expectedExe = String.IsNullOrWhiteSpace(istaRoot) ? null : Path.Combine(NormalizeRoot(istaRoot), WorkbenchBinaryName);
-                return IsOwnedOrMatchingShortcut(linkPath, expectedExe, null);
+                return IsValidLiveWorkbenchShortcut(linkPath, expectedExe, null);
             }
             catch (Exception) {
                 return false;
             }
+        }
+
+        private static bool IsValidLiveWorkbenchShortcut(string linkPath, string expectedExe, DeployRecord rec)
+        {
+            string target = TryReadShortcutTarget(linkPath);
+            if (String.IsNullOrWhiteSpace(target)) return false;
+            try {
+                string fullTarget = Path.GetFullPath(target);
+                if (!File.Exists(fullTarget)) return false;
+                if ((File.GetAttributes(fullTarget) & FileAttributes.ReparsePoint) != 0) return false;
+            }
+            catch (Exception) {
+                return false;
+            }
+            return IsOwnedOrMatchingShortcut(linkPath, expectedExe, rec);
         }
 
         internal static void CleanupOwnedArtifacts(string istaRoot)
@@ -813,40 +831,41 @@ namespace Bridge.SfaPatch
                 TryDeleteStalePreviousBinary(root);
 
                 DeployRecord rec = TryLoadDeployRecord(root);
-                if (rec == null) return;
-
-                if (rec.ShortcutOwned && !String.IsNullOrWhiteSpace(rec.ShortcutPath)) {
-                    try {
-                        string fullLink = Path.GetFullPath(rec.ShortcutPath);
-                        InstallerEngine.RejectLinks(fullLink);
-                        if (String.Equals(Path.GetFileName(fullLink), ShortcutFileName, StringComparison.OrdinalIgnoreCase) &&
-                            File.Exists(fullLink) &&
-                            IsOwnedOrMatchingShortcut(fullLink, rec.DeployedBinaryPath, rec)) {
-                            File.Delete(fullLink);
+                if (rec != null) {
+                    if (rec.ShortcutOwned && !String.IsNullOrWhiteSpace(rec.ShortcutPath)) {
+                        try {
+                            string fullLink = Path.GetFullPath(rec.ShortcutPath);
+                            InstallerEngine.RejectLinks(fullLink);
+                            if (String.Equals(Path.GetFileName(fullLink), ShortcutFileName, StringComparison.OrdinalIgnoreCase) &&
+                                File.Exists(fullLink) &&
+                                IsOwnedOrMatchingShortcut(fullLink, rec.DeployedBinaryPath, rec)) {
+                                File.Delete(fullLink);
+                            }
                         }
+                        catch (Exception) { }
                     }
-                    catch (Exception) { }
-                }
 
-                if (rec.DeployedBinaryOwned && !String.IsNullOrWhiteSpace(rec.DeployedBinaryPath)) {
-                    try {
-                        string fullBin = Path.GetFullPath(rec.DeployedBinaryPath);
-                        string expectedBin = Path.Combine(root, WorkbenchBinaryName);
-                        if (String.Equals(fullBin, expectedBin, StringComparison.OrdinalIgnoreCase)) {
-                            InstallerEngine.RejectLinks(fullBin);
-                            if (File.Exists(fullBin)) {
-                                try {
-                                    File.Delete(fullBin);
-                                }
-                                catch (Exception ex) {
-                                    if ((ex is IOException || ex is UnauthorizedAccessException) && IsCurrentProcessImage(fullBin)) {
-                                        SchedulePostExitBinaryDelete(fullBin);
+                    if (rec.DeployedBinaryOwned && !String.IsNullOrWhiteSpace(rec.DeployedBinaryPath)) {
+                        try {
+                            string fullBin = Path.GetFullPath(rec.DeployedBinaryPath);
+                            string expectedBin = Path.Combine(root, WorkbenchBinaryName);
+                            string manifestPath = Path.Combine(root, BackupFolderName, DeployManifestName);
+                            if (String.Equals(fullBin, expectedBin, StringComparison.OrdinalIgnoreCase)) {
+                                InstallerEngine.RejectLinks(fullBin);
+                                if (File.Exists(fullBin)) {
+                                    try {
+                                        File.Delete(fullBin);
+                                    }
+                                    catch (Exception ex) {
+                                        if ((ex is IOException || ex is UnauthorizedAccessException) && IsCurrentProcessImage(fullBin)) {
+                                            SchedulePostExitBinaryDelete(fullBin, manifestPath);
+                                        }
                                     }
                                 }
                             }
                         }
+                        catch (Exception) { }
                     }
-                    catch (Exception) { }
                 }
 
                 DeleteDeployRecord(root);
@@ -890,7 +909,7 @@ namespace Bridge.SfaPatch
             return false;
         }
 
-        private static void SchedulePostExitBinaryDelete(string fullBinaryPath)
+        private static void SchedulePostExitBinaryDelete(string fullBinaryPath, string manifestPath)
         {
             try {
                 int currentPid;
@@ -902,9 +921,12 @@ namespace Bridge.SfaPatch
                     "$ErrorActionPreference='SilentlyContinue'\n" +
                     "$targetPid=[int]$env:BMA_CLEANUP_PID\n" +
                     "$targetExe=$env:BMA_CLEANUP_EXE\n" +
+                    "$manifest=$env:BMA_CLEANUP_MANIFEST\n" +
                     "if($targetPid -gt 0 -and -not [string]::IsNullOrWhiteSpace($targetExe)){\n" +
                     "  Wait-Process -Id $targetPid -Timeout 86400 -ErrorAction SilentlyContinue\n" +
+                    "  if(-not [string]::IsNullOrWhiteSpace($manifest) -and (Test-Path -LiteralPath $manifest)){ exit 0 }\n" +
                     "  for($i=0;$i -lt 20;$i++){\n" +
+                    "    if(-not [string]::IsNullOrWhiteSpace($manifest) -and (Test-Path -LiteralPath $manifest)){ break }\n" +
                     "    if(-not (Test-Path -LiteralPath $targetExe)){ break }\n" +
                     "    $it=Get-Item -LiteralPath $targetExe -Force -ErrorAction SilentlyContinue\n" +
                     "    if($null -ne $it -and -not ($it.Attributes -band [IO.FileAttributes]::ReparsePoint)){\n" +
@@ -924,6 +946,7 @@ namespace Bridge.SfaPatch
                 };
                 psi.EnvironmentVariables["BMA_CLEANUP_PID"] = currentPid.ToString(CultureInfo.InvariantCulture);
                 psi.EnvironmentVariables["BMA_CLEANUP_EXE"] = fullBinaryPath;
+                psi.EnvironmentVariables["BMA_CLEANUP_MANIFEST"] = manifestPath ?? "";
                 Process helper = Process.Start(psi);
                 if (helper != null) helper.Dispose();
             }

@@ -333,6 +333,8 @@ namespace Bridge.IstaManualAuth
         private readonly HashSet<string> rejectedKdsStamps = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         private readonly HashSet<string> exportedFiles = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         private readonly object gate = new object();
+        private readonly object deliveryGate = new object();
+        private string lastDeliveredSignature = String.Empty;
         private FileSystemWatcher watcher;
         private Timer pollTimer;
         private volatile bool disposed;
@@ -645,11 +647,20 @@ namespace Bridge.IstaManualAuth
                     if (bundledStamps != null) {
                         for (int bs = 0; bs < bundledStamps.Count; bs++) ignoredStamps.Add(bundledStamps[bs]);
                     }
+                    string batchSignature = AuthRequest.Hash(Encoding.UTF8.GetBytes(String.Join("\n", candidates)));
+                    if (String.Equals(batchSignature, lastDeliveredSignature, StringComparison.Ordinal)) {
+                        return;
+                    }
+                    lastDeliveredSignature = batchSignature;
                     toDeliver = candidates;
                 }
                 if (toDeliver != null && !disposed) {
-                    try { onCandidates(toDeliver); }
-                    catch (Exception) { }
+                    lock (deliveryGate) {
+                        if (!disposed) {
+                            try { onCandidates(toDeliver); }
+                            catch (Exception) { }
+                        }
+                    }
                 }
             }
             catch (Exception) { }
