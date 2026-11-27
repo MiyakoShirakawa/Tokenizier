@@ -18,6 +18,35 @@ namespace Bridge.IstaManualAuth
         internal Sec4DiagReplyPayload CertificatePayload;
         internal object CertificateResponse;
         internal byte[] TokenBytes;
+        internal SecureCodingReplyPayload SecureCodingPayload;
+        internal string EcuValidationJsonText;
+        internal FscImportReplyItem[] FscItems;
+    }
+
+    internal sealed class SecureCodingReplyPayload
+    {
+        internal bool IsPrecomputedZip;
+        internal string ResponseJsonText;
+        internal Dictionary<string, byte[]> NcdFiles;
+        internal string FpBase64;
+        internal string VpcResponse;
+        internal string Vin17;
+    }
+
+    internal sealed class FscImportReplyItem
+    {
+        internal string ApplicationNoHex;
+        internal string UpgradeIndexHex;
+        internal int ApplicationNumber;
+        internal int UpgradeIndex;
+        internal string VinShort;
+        internal string VinFull;
+        internal string DiagnoseAddr;
+        internal string FscBase64;
+        internal byte[] FscBytes;
+        internal string CertBase64;
+        internal byte[] CertBytes;
+        internal string SourceLabel;
     }
 
     internal sealed class RequestSummary
@@ -45,6 +74,9 @@ namespace Bridge.IstaManualAuth
             if (kind == "SfaPackage") return Strings.Get("KindSfaPackage");
             if (kind == "SfaNewFeature") return Strings.Get("KindSfaNewFeature");
             if (kind == "KdsToken") return Strings.Get("KindKds");
+            if (kind == "SecureCoding") return Strings.Get("KindSecureCoding");
+            if (kind == "EcuValidation") return Strings.Get("KindEcuValidation");
+            if (kind == "FscActivate") return Strings.Get("KindFscActivate");
             return Strings.Get("KindSecureToken");
         }
 
@@ -64,6 +96,9 @@ namespace Bridge.IstaManualAuth
                     string profile = obj["certReqProfile"] != null ? obj["certReqProfile"].AsString() : null;
                     return String.IsNullOrEmpty(profile) ? "Sec4Diag" : profile;
                 }
+                if (request.Kind == "SecureCoding") return ExtractSecureCodingTargets(obj);
+                if (request.Kind == "EcuValidation") return ExtractEcuValidationTargets(obj);
+                if (request.Kind == "FscActivate") return ExtractFscTargets(obj);
                 JsonArray groups = obj["TokenRequests"] as JsonArray;
                 if (groups == null || groups.Count == 0) return Strings.Get("TargetsNone");
                 List<string> items = new List<string>();
@@ -106,10 +141,1112 @@ namespace Bridge.IstaManualAuth
             }
             return count;
         }
+
+        private static string ExtractSecureCodingTargets(JsonObject obj)
+        {
+            JsonObject calcObj = GetValueIgnoreCase(obj, "calcEcuData") as JsonObject;
+            JsonArray ecuData = calcObj != null ? (GetValueIgnoreCase(calcObj, "ecuData") as JsonArray) : null;
+            if (ecuData == null || ecuData.Count == 0) return Strings.Get("TargetsNone");
+            List<string> items = new List<string>();
+            int totalCafd = 0;
+            for (int i = 0; i < ecuData.Count; i++) {
+                JsonObject ecu = ecuData[i] as JsonObject;
+                if (ecu == null) continue;
+                string btld = GetStringIgnoreCase(ecu, "BTLD-SGBM-NO") ?? GetStringIgnoreCase(ecu, "btld");
+                JsonArray cafds = (GetValueIgnoreCase(ecu, "CAFD-SGBM-ID") ?? GetValueIgnoreCase(ecu, "cafd")) as JsonArray;
+                int cCount = cafds != null ? cafds.Count : 0;
+                totalCafd += cCount;
+                if (items.Count < 4) {
+                    string label = String.IsNullOrEmpty(btld) ? ("ECU#" + (i + 1).ToString(CultureInfo.InvariantCulture)) : btld;
+                    if (cCount > 0) label += " (" + cCount.ToString(CultureInfo.InvariantCulture) + " CAFD)";
+                    items.Add(label);
+                }
+            }
+            if (items.Count == 0) return Strings.Get("TargetsNone");
+            string joined = String.Join(", ", items.ToArray());
+            if (ecuData.Count > items.Count)
+                joined += " (+" + (ecuData.Count - items.Count).ToString(CultureInfo.InvariantCulture) + ")";
+            else if (totalCafd > 0 && ecuData.Count == items.Count)
+                joined += " [" + totalCafd.ToString(CultureInfo.InvariantCulture) + " CAFD]";
+            return joined;
+        }
+
+        private static string ExtractEcuValidationTargets(JsonObject obj)
+        {
+            JsonArray reqs = GetValueIgnoreCase(obj, "ecuValidationRequest") as JsonArray;
+            if (reqs == null) reqs = GetValueIgnoreCase(obj, "ecus") as JsonArray;
+            if (reqs != null && reqs.Count > 0)
+                return reqs.Count.ToString(CultureInfo.InvariantCulture) + " ECU";
+            string vin = RequestSummaryHelper.FindVinIgnoreCase(obj);
+            return String.IsNullOrEmpty(vin) ? Strings.Get("KindEcuValidation") : vin;
+        }
+
+        private static string ExtractFscTargets(JsonObject obj)
+        {
+            JsonArray needed = GetValueIgnoreCase(obj, "needed") as JsonArray;
+            if (needed == null || needed.Count == 0) return Strings.Get("KindFscActivate");
+            List<string> items = new List<string>();
+            for (int i = 0; i < needed.Count; i++) {
+                JsonObject item = needed[i] as JsonObject;
+                if (item == null) continue;
+                string appNo = GetStringIgnoreCase(item, "appNo");
+                string upg = GetStringIgnoreCase(item, "upgradeIndex");
+                if (String.IsNullOrEmpty(appNo)) continue;
+                string id = (appNo + (upg ?? "0000")).ToUpperInvariant();
+                if (items.Count < 4) items.Add(id);
+            }
+            if (items.Count == 0) return Strings.Get("KindFscActivate");
+            string joined = String.Join(", ", items.ToArray());
+            if (needed.Count > items.Count)
+                joined += " (+" + (needed.Count - items.Count).ToString(CultureInfo.InvariantCulture) + ")";
+            return joined;
+        }
+
+        internal static JsonNode GetValueIgnoreCase(JsonObject obj, string key)
+        {
+            if (obj == null || String.IsNullOrEmpty(key)) return null;
+            JsonNode direct = obj[key];
+            if (direct != null) return direct;
+            if (key.Length > 1) {
+                string pascal = char.ToUpperInvariant(key[0]) + key.Substring(1);
+                JsonNode pVal = obj[pascal];
+                if (pVal != null) return pVal;
+                string camel = char.ToLowerInvariant(key[0]) + key.Substring(1);
+                JsonNode cVal = obj[camel];
+                if (cVal != null) return cVal;
+            }
+            JsonNode lower = obj[key.ToLowerInvariant()];
+            if (lower != null) return lower;
+            JsonNode upper = obj[key.ToUpperInvariant()];
+            return upper;
+        }
+
+        internal static string GetStringIgnoreCase(JsonObject obj, string key)
+        {
+            JsonNode val = GetValueIgnoreCase(obj, key);
+            return val != null ? val.AsString() : null;
+        }
+
+        internal static string FindVinIgnoreCase(JsonObject obj)
+        {
+            if (obj == null) return null;
+            string[] keys = { "vin17", "vin", "vehicleVin", "vehicleId" };
+            for (int i = 0; i < keys.Length; i++) {
+                string v = GetStringIgnoreCase(obj, keys[i]);
+                if (!String.IsNullOrEmpty(v)) return v.Trim();
+            }
+            return null;
+        }
     }
 
     internal static class ReplyAdapter
     {
+        internal static SecureCodingReplyPayload ParseSecureCoding(AuthRequest request, string text)
+        {
+            if (String.IsNullOrWhiteSpace(text))
+                throw new InvalidOperationException(Strings.Get("ErrReplyEmpty"));
+
+            JsonObject obj = ReadObject(text);
+            string bundleType = GetStringIgnoreCase(obj, "__bridgeBundle");
+            if (String.Equals(bundleType, "ncdzip", StringComparison.Ordinal)) {
+                string zipB64 = RequireString(obj, "b64");
+                byte[] zipBytes;
+                try { zipBytes = Convert.FromBase64String(zipB64); }
+                catch (FormatException) { throw new InvalidOperationException(Strings.Get("ErrReplyFormat")); }
+                return ParseSecureCodingZip(request, zipBytes);
+            }
+
+            string vin = RequestSummaryHelper.FindVinIgnoreCase(obj);
+            if (String.IsNullOrEmpty(vin))
+                throw new InvalidOperationException(Strings.Get("ErrReplyIncomplete"));
+            if (!String.IsNullOrEmpty(request.Vin) && !String.Equals(vin, request.Vin, StringComparison.OrdinalIgnoreCase))
+                throw new InvalidOperationException(Strings.Get("ErrVehicleMismatch"));
+
+            JsonObject status = RequestSummaryHelper.GetValueIgnoreCase(obj, "status") as JsonObject;
+            string code = status != null ? RequestSummaryHelper.GetStringIgnoreCase(status, "code") : null;
+            if (!String.Equals(code, "0200", StringComparison.Ordinal))
+                throw new InvalidOperationException(Strings.Get("ErrScStatus"));
+
+            JsonArray ncds = RequestSummaryHelper.GetValueIgnoreCase(obj, "signedNcd") as JsonArray;
+            if (ncds == null || ncds.Count == 0)
+                throw new InvalidOperationException(Strings.Get("ErrReplyIncomplete"));
+
+            JsonObject canonical = new JsonObject();
+            canonical["vin17"] = JsonValue.FromString(vin.ToUpperInvariant());
+            JsonObject canonicalStatus = new JsonObject();
+            canonicalStatus["code"] = JsonValue.FromString("0200");
+            string stErr = RequestSummaryHelper.GetStringIgnoreCase(status, "errorMessage") ?? string.Empty;
+            string stAppErr = RequestSummaryHelper.GetStringIgnoreCase(status, "appErrorId") ?? string.Empty;
+            canonicalStatus["errorMessage"] = JsonValue.FromString(stErr);
+            canonicalStatus["appErrorId"] = JsonValue.FromString(stAppErr);
+            canonical["status"] = canonicalStatus;
+
+            JsonArray canonicalNcds = new JsonArray();
+            for (int i = 0; i < ncds.Count; i++) {
+                JsonObject item = ncds[i] as JsonObject;
+                if (item == null) throw new InvalidOperationException(Strings.Get("ErrReplyFormat"));
+                string btld = RequestSummaryHelper.GetStringIgnoreCase(item, "BTLD-SGBM-NO") ?? RequestSummaryHelper.GetStringIgnoreCase(item, "btld");
+                string cafd = RequestSummaryHelper.GetStringIgnoreCase(item, "CAFD-SGBM-ID") ?? RequestSummaryHelper.GetStringIgnoreCase(item, "cafd");
+                string ncd = RequestSummaryHelper.GetStringIgnoreCase(item, "ncd");
+                if (String.IsNullOrWhiteSpace(btld) || String.IsNullOrWhiteSpace(cafd) || String.IsNullOrWhiteSpace(ncd))
+                    throw new InvalidOperationException(Strings.Get("ErrReplyIncomplete"));
+                string cleanBtld = SanitizeFlatFileName(btld);
+                string cleanCafd = SanitizeFlatFileName(cafd);
+                if (String.IsNullOrEmpty(cleanBtld) || String.IsNullOrEmpty(cleanCafd) ||
+                    !String.Equals(cleanBtld, btld.Trim(), StringComparison.Ordinal) ||
+                    !String.Equals(cleanCafd, cafd.Trim(), StringComparison.Ordinal))
+                    throw new InvalidOperationException(Strings.Get("ErrReplyFormat"));
+                CheckBase64Bounded(ncd, WatchFolderMonitorMaxPayloadBytes());
+
+                JsonObject canonItem = new JsonObject();
+                canonItem["BTLD-SGBM-NO"] = JsonValue.FromString(cleanBtld);
+                canonItem["CAFD-SGBM-ID"] = JsonValue.FromString(cleanCafd);
+                canonItem["ncd"] = JsonValue.FromString(ncd);
+                canonicalNcds.Add(canonItem);
+            }
+            canonical["signedNcd"] = canonicalNcds;
+
+            string fp = RequestSummaryHelper.GetStringIgnoreCase(obj, "fp");
+            if (!String.IsNullOrWhiteSpace(fp)) {
+                CheckBase64Bounded(fp, WatchFolderMonitorMaxPayloadBytes());
+                canonical["fp"] = JsonValue.FromString(fp);
+            }
+            string vpc = RequestSummaryHelper.GetStringIgnoreCase(obj, "vpcResponse");
+            if (!String.IsNullOrWhiteSpace(vpc)) {
+                ValidateVpcText(vpc);
+                canonical["vpcResponse"] = JsonValue.FromString(vpc.Trim());
+            }
+
+            return new SecureCodingReplyPayload {
+                IsPrecomputedZip = false,
+                ResponseJsonText = canonical.ToCompactString(),
+                Vin17 = vin.ToUpperInvariant()
+            };
+        }
+
+        internal static SecureCodingReplyPayload ParseSecureCodingZip(AuthRequest request, byte[] zipBytes)
+        {
+            if (zipBytes == null || zipBytes.Length == 0)
+                throw new InvalidOperationException(Strings.Get("ErrReplyIncomplete"));
+            if (zipBytes.Length > WatchFolderMonitorMaxPayloadBytes())
+                throw new InvalidOperationException(Strings.Get("ErrZipTooLarge"));
+
+            Dictionary<string, byte[]> ncdFiles = new Dictionary<string, byte[]>(StringComparer.OrdinalIgnoreCase);
+            string jsonText = null;
+            string fpBase64 = null;
+            string vpcText = null;
+
+            using (System.IO.MemoryStream msZip = new System.IO.MemoryStream(zipBytes, false))
+            using (System.IO.Compression.ZipArchive archive = new System.IO.Compression.ZipArchive(msZip, System.IO.Compression.ZipArchiveMode.Read)) {
+                if (archive.Entries.Count > 512)
+                    throw new InvalidOperationException(Strings.Get("ErrZipTooLarge"));
+
+                long totalUncompressed = 0;
+                foreach (System.IO.Compression.ZipArchiveEntry entry in archive.Entries) {
+                    ValidateSafeZipEntryPath(entry.FullName);
+                    if (String.IsNullOrEmpty(entry.Name)) continue;
+                    string safeName = SanitizeFlatFileName(entry.Name);
+                    if (String.IsNullOrEmpty(safeName))
+                        throw new InvalidOperationException(Strings.Get("ErrReplyFormat"));
+
+                    byte[] data = ReadZipEntryBounded(entry, ref totalUncompressed);
+                    if (request != null && !String.IsNullOrEmpty(request.Vin)) ValidateZipPathVin(entry.FullName, request.Vin);
+
+                    if (safeName.EndsWith(".ncd", StringComparison.OrdinalIgnoreCase)) {
+                        string lowerName = safeName.ToLowerInvariant();
+                        if (ncdFiles.ContainsKey(lowerName))
+                            throw new InvalidOperationException(Strings.Get("ErrReplyFormat"));
+                        ncdFiles[lowerName] = data;
+                    }
+                    else if (safeName.EndsWith(".json", StringComparison.OrdinalIgnoreCase)) {
+                        if (jsonText != null)
+                            throw new InvalidOperationException(Strings.Get("ErrReplyFormat"));
+                        jsonText = DecodeUtf8Strict(data);
+                    }
+                    else if (safeName.EndsWith(".xml", StringComparison.OrdinalIgnoreCase)
+                             && safeName.IndexOf("fp", StringComparison.OrdinalIgnoreCase) >= 0) {
+                        ValidateXmlWithoutDtd(DecodeUtf8Strict(data));
+                        fpBase64 = Convert.ToBase64String(data);
+                    }
+                    else if (safeName.IndexOf("vpc", StringComparison.OrdinalIgnoreCase) >= 0) {
+                        vpcText = DecodeUtf8Strict(data).Trim();
+                        ValidateVpcText(vpcText);
+                    }
+                    else {
+                        throw new InvalidOperationException(Strings.Get("ErrReplyFormat"));
+                    }
+                }
+            }
+
+            if (ncdFiles.Count > 0) {
+                if (!String.IsNullOrEmpty(jsonText)) {
+                    SecureCodingReplyPayload checkJson = ParseSecureCoding(request, jsonText);
+                    if (!String.IsNullOrEmpty(checkJson.ResponseJsonText)) {
+                        JsonObject jo = ReadObject(checkJson.ResponseJsonText);
+                        if (String.IsNullOrEmpty(fpBase64))
+                            fpBase64 = RequestSummaryHelper.GetStringIgnoreCase(jo, "fp");
+                        if (String.IsNullOrEmpty(vpcText))
+                            vpcText = RequestSummaryHelper.GetStringIgnoreCase(jo, "vpcResponse");
+                    }
+                }
+                VerifyRequiredCafdsPresent(request, ncdFiles);
+                return new SecureCodingReplyPayload {
+                    IsPrecomputedZip = true,
+                    NcdFiles = ncdFiles,
+                    FpBase64 = fpBase64,
+                    VpcResponse = vpcText,
+                    Vin17 = request == null || String.IsNullOrEmpty(request.Vin) ? string.Empty : request.Vin.ToUpperInvariant()
+                };
+            }
+
+            if (!String.IsNullOrEmpty(jsonText))
+                return ParseSecureCoding(request, jsonText);
+
+            throw new InvalidOperationException(Strings.Get("ErrZipNoNcd"));
+        }
+
+        private static void ValidateVpcText(string vpc)
+        {
+            if (vpc.Length > 4096)
+                throw new InvalidOperationException(Strings.Get("ErrReplyFormat"));
+            for (int i = 0; i < vpc.Length; i++) {
+                if (vpc[i] < 0x20)
+                    throw new InvalidOperationException(Strings.Get("ErrReplyFormat"));
+            }
+        }
+
+        private static void VerifyRequiredCafdsPresent(AuthRequest request, Dictionary<string, byte[]> ncdFiles)
+        {
+            if (request == null || String.IsNullOrWhiteSpace(request.Payload)) return;
+            List<string> requiredCafds = ExtractRequestedCafds(request.Payload);
+            if (requiredCafds.Count == 0) return;
+
+            for (int i = 0; i < requiredCafds.Count; i++) {
+                string reqCafd = requiredCafds[i];
+                bool matched = false;
+                foreach (string fileName in ncdFiles.Keys) {
+                    if (fileName.IndexOf(reqCafd, StringComparison.OrdinalIgnoreCase) >= 0) {
+                        matched = true;
+                        break;
+                    }
+                    string reqShort = reqCafd.StartsWith("cafd_", StringComparison.OrdinalIgnoreCase) ? reqCafd.Substring(5) : reqCafd;
+                    if (!String.IsNullOrEmpty(reqShort) && fileName.IndexOf(reqShort, StringComparison.OrdinalIgnoreCase) >= 0) {
+                        matched = true;
+                        break;
+                    }
+                }
+                if (!matched)
+                    throw new InvalidOperationException(Strings.Get("ErrMissingTargets"));
+            }
+        }
+
+        private static List<string> ExtractRequestedCafds(string payload)
+        {
+            List<string> list = new List<string>();
+            try {
+                JsonObject obj = StrictJson.ParseObject(payload);
+                JsonObject calc = RequestSummaryHelper.GetValueIgnoreCase(obj, "calcEcuData") as JsonObject;
+                JsonArray ecuData = calc != null ? RequestSummaryHelper.GetValueIgnoreCase(calc, "ecuData") as JsonArray : null;
+                if (ecuData == null) ecuData = RequestSummaryHelper.GetValueIgnoreCase(obj, "ecuData") as JsonArray;
+                if (ecuData == null) return list;
+                for (int i = 0; i < ecuData.Count; i++) {
+                    JsonObject ecu = ecuData[i] as JsonObject;
+                    if (ecu == null) continue;
+                    JsonNode cafdNode = RequestSummaryHelper.GetValueIgnoreCase(ecu, "CAFD-SGBM-ID");
+                    if (cafdNode == null) cafdNode = RequestSummaryHelper.GetValueIgnoreCase(ecu, "cafd");
+                    if (cafdNode is JsonArray) {
+                        JsonArray ca = (JsonArray)cafdNode;
+                        for (int j = 0; j < ca.Count; j++) {
+                            string s = ca[j] != null ? ca[j].AsString() : null;
+                            if (!String.IsNullOrWhiteSpace(s)) list.Add(s.Trim());
+                        }
+                    } else if (cafdNode != null) {
+                        string s = cafdNode.AsString();
+                        if (!String.IsNullOrWhiteSpace(s)) list.Add(s.Trim());
+                    }
+                }
+            }
+            catch (Exception) { }
+            return list;
+        }
+
+        internal static string ParseEcuValidation(AuthRequest request, string text)
+        {
+            if (String.IsNullOrWhiteSpace(text))
+                throw new InvalidOperationException(Strings.Get("ErrReplyEmpty"));
+
+            JsonObject obj = ReadObject(text);
+            string trimmed = text.Trim();
+            if (trimmed.Length <= 2 || trimmed.Substring(1, trimmed.Length - 2).Trim().Length == 0)
+                throw new InvalidOperationException(Strings.Get("ErrReplyIncomplete"));
+
+            if (!HasRecognizedEcuValidationKeys(obj))
+                throw new InvalidOperationException(Strings.Get("ErrReplyFormat"));
+
+            string vin = FindVinRecursive(obj);
+            if (!String.IsNullOrEmpty(vin) && request != null && !String.IsNullOrEmpty(request.Vin)
+                && !String.Equals(vin, request.Vin, StringComparison.OrdinalIgnoreCase))
+                throw new InvalidOperationException(Strings.Get("ErrVehicleMismatch"));
+
+            ValidateEcuValidationStatus(obj);
+            return text;
+        }
+
+        private static bool HasRecognizedEcuValidationKeys(JsonObject obj)
+        {
+            string[] recognized = {
+                "bindings", "certificates", "ecuCertificates", "certificateBindings",
+                "ecuBindings", "certList", "validationResults", "ecuValidation",
+                "ecuValidationResponse", "keypacks"
+            };
+            for (int i = 0; i < recognized.Length; i++) {
+                if (RequestSummaryHelper.GetValueIgnoreCase(obj, recognized[i]) != null)
+                    return true;
+            }
+            bool hasStatus = RequestSummaryHelper.GetValueIgnoreCase(obj, "status") != null ||
+                             RequestSummaryHelper.GetValueIgnoreCase(obj, "errorCode") != null ||
+                             RequestSummaryHelper.GetValueIgnoreCase(obj, "errorMessage") != null;
+            return hasStatus && !String.IsNullOrEmpty(FindVinRecursive(obj));
+        }
+
+        internal static FscImportReplyItem[] ParseFscImport(AuthRequest request, string text)
+        {
+            if (String.IsNullOrWhiteSpace(text))
+                throw new InvalidOperationException(Strings.Get("ErrReplyEmpty"));
+
+            string expectedVin = request != null ? request.Vin : null;
+            HashSet<string> requireCertIds;
+            HashSet<string> neededIds = ExtractNeededFscIds(request, out requireCertIds);
+            List<KeyValuePair<string, byte[]>> files = new List<KeyValuePair<string, byte[]>>();
+            Exception firstIsolatedError = null;
+            bool isolatePerFile = false;
+
+            string trimmed = text.TrimStart();
+            if (trimmed.StartsWith("<", StringComparison.Ordinal)) {
+                files.Add(new KeyValuePair<string, byte[]>("reply.xml", Encoding.UTF8.GetBytes(text)));
+            }
+            else {
+                JsonObject obj = ReadObject(text);
+                if (!String.Equals(GetStringIgnoreCase(obj, "__bridgeBundle"), "fsc", StringComparison.Ordinal))
+                    throw new InvalidOperationException(Strings.Get("ErrReplyFormat"));
+                JsonArray arr = RequestSummaryHelper.GetValueIgnoreCase(obj, "files") as JsonArray;
+                if (arr == null || arr.Count == 0 || arr.Count > 256)
+                    throw new InvalidOperationException(Strings.Get("ErrReplyIncomplete"));
+                isolatePerFile = arr.Count > 1;
+                long total = 0;
+                for (int i = 0; i < arr.Count; i++) {
+                    JsonObject item = arr[i] as JsonObject;
+                    if (item == null) throw new InvalidOperationException(Strings.Get("ErrReplyFormat"));
+                    string name = RequireString(item, "name");
+                    string b64 = RequireString(item, "b64");
+                    byte[] raw;
+                    try { raw = Convert.FromBase64String(b64); }
+                    catch (FormatException) { throw new InvalidOperationException(Strings.Get("ErrReplyFormat")); }
+                    if (raw.Length == 0)
+                        throw new InvalidOperationException(Strings.Get("ErrReplyIncomplete"));
+                    if (raw.Length > WatchFolderMonitorMaxPayloadBytes())
+                        throw new InvalidOperationException(Strings.Get("ErrZipTooLarge"));
+                    total += raw.Length;
+                    if (total > WatchFolderMonitorMaxPayloadBytes() * 2L)
+                        throw new InvalidOperationException(Strings.Get("ErrZipTooLarge"));
+                    if (isolatePerFile) {
+                        try {
+                            ExpandFscInputFile(name, raw, files, expectedVin);
+                        }
+                        catch (Exception ex) {
+                            if (IsSecurityFatalException(ex)) throw;
+                            if (firstIsolatedError == null) firstIsolatedError = ex;
+                        }
+                    } else {
+                        ExpandFscInputFile(name, raw, files, expectedVin);
+                    }
+                }
+            }
+
+            List<FscImportReplyItem> candidates = new List<FscImportReplyItem>();
+            List<KeyValuePair<string, byte[]>> rawFscs = new List<KeyValuePair<string, byte[]>>();
+            List<KeyValuePair<string, byte[]>> rawCerts = new List<KeyValuePair<string, byte[]>>();
+
+            for (int i = 0; i < files.Count; i++) {
+                string name = files[i].Key;
+                byte[] bytes = files[i].Value;
+                if (name.EndsWith(".xml", StringComparison.OrdinalIgnoreCase)) {
+                    if (isolatePerFile) {
+                        try {
+                            ParseFscXml(DecodeUtf8Strict(bytes), expectedVin, candidates);
+                        }
+                        catch (Exception ex) {
+                            if (IsSecurityFatalException(ex)) throw;
+                            if (firstIsolatedError == null) firstIsolatedError = ex;
+                        }
+                    } else {
+                        ParseFscXml(DecodeUtf8Strict(bytes), expectedVin, candidates);
+                    }
+                }
+                else if (name.EndsWith(".fsc", StringComparison.OrdinalIgnoreCase)) {
+                    rawFscs.Add(files[i]);
+                }
+                else if (IsCertExtension(name)) {
+                    rawCerts.Add(files[i]);
+                }
+            }
+
+            if (rawFscs.Count > 0) {
+                if (rawCerts.Count == 0) {
+                    InvalidOperationException certErr = new InvalidOperationException(Strings.Get("ErrFscNeedCert"));
+                    if (!isolatePerFile || candidates.Count == 0) throw firstIsolatedError ?? certErr;
+                } else {
+                    for (int i = 0; i < rawFscs.Count; i++) {
+                        if (isolatePerFile) {
+                            try {
+                                FscImportReplyItem item = BuildRawFscItem(rawFscs[i].Key, rawFscs[i].Value, rawCerts, expectedVin);
+                                candidates.Add(item);
+                            }
+                            catch (Exception ex) {
+                                if (IsSecurityFatalException(ex)) throw;
+                                if (firstIsolatedError == null) firstIsolatedError = ex;
+                            }
+                        } else {
+                            FscImportReplyItem item = BuildRawFscItem(rawFscs[i].Key, rawFscs[i].Value, rawCerts, expectedVin);
+                            candidates.Add(item);
+                        }
+                    }
+                }
+            }
+
+            if (candidates.Count == 0) {
+                if (firstIsolatedError != null) throw firstIsolatedError;
+                throw new InvalidOperationException(Strings.Get("ErrFscInvalid"));
+            }
+
+            List<FscImportReplyItem> matched = FilterMatchingFscItems(candidates, expectedVin, neededIds, requireCertIds);
+            if (matched.Count == 0)
+                throw new InvalidOperationException(Strings.Get("ErrFscMismatch"));
+            return matched.ToArray();
+        }
+
+        private static bool IsSecurityFatalException(Exception ex)
+        {
+            if (ex == null) return false;
+            if (ex.Data != null && Equals(ex.Data["SecurityFatal"], true)) return true;
+            string msg = ex.Message;
+            return String.Equals(msg, Strings.Get("ErrZipTooLarge"), StringComparison.Ordinal);
+        }
+
+        private static InvalidOperationException SecurityFatal(string key)
+        {
+            InvalidOperationException ex = new InvalidOperationException(Strings.Get(key));
+            ex.Data["SecurityFatal"] = true;
+            return ex;
+        }
+
+        private static void ExpandFscInputFile(string name, byte[] bytes, List<KeyValuePair<string, byte[]>> dest, string expectedVin)
+        {
+            string safe = SanitizeFlatFileName(System.IO.Path.GetFileName(name ?? string.Empty));
+            if (String.IsNullOrEmpty(safe))
+                throw SecurityFatal("ErrReplyFormat");
+            if (safe.EndsWith(".zip", StringComparison.OrdinalIgnoreCase)) {
+                List<KeyValuePair<string, byte[]>> stagedEntries = new List<KeyValuePair<string, byte[]>>();
+                using (System.IO.MemoryStream msZip = new System.IO.MemoryStream(bytes, false))
+                using (System.IO.Compression.ZipArchive archive = new System.IO.Compression.ZipArchive(msZip, System.IO.Compression.ZipArchiveMode.Read)) {
+                    if (archive.Entries.Count > 256)
+                        throw SecurityFatal("ErrZipTooLarge");
+                    long totalUncompressed = 0;
+                    int added = 0;
+                    foreach (System.IO.Compression.ZipArchiveEntry entry in archive.Entries) {
+                        ValidateSafeZipEntryPath(entry.FullName);
+                        if (String.IsNullOrEmpty(entry.Name)) continue;
+                        string entrySafe = SanitizeFlatFileName(entry.Name);
+                        if (String.IsNullOrEmpty(entrySafe))
+                            throw SecurityFatal("ErrReplyFormat");
+                        if (!String.IsNullOrEmpty(expectedVin)) ValidateZipPathVin(entry.FullName, expectedVin);
+                        if (!IsFscOrCertOrXmlExtension(entrySafe)) continue;
+                        byte[] data = ReadZipEntryBounded(entry, ref totalUncompressed);
+                        stagedEntries.Add(new KeyValuePair<string, byte[]>(entry.FullName, data));
+                        added++;
+                    }
+                    if (added == 0)
+                        throw new InvalidOperationException(Strings.Get("ErrZipNoFsc"));
+                }
+                dest.AddRange(stagedEntries);
+                return;
+            }
+            if (IsFscOrCertOrXmlExtension(safe))
+                dest.Add(new KeyValuePair<string, byte[]>(name, bytes));
+        }
+
+        private static bool IsFscOrCertOrXmlExtension(string name)
+        {
+            return name.EndsWith(".xml", StringComparison.OrdinalIgnoreCase)
+                || name.EndsWith(".fsc", StringComparison.OrdinalIgnoreCase)
+                || IsCertExtension(name);
+        }
+
+        private static bool IsCertExtension(string name)
+        {
+            return name.EndsWith(".der", StringComparison.OrdinalIgnoreCase)
+                || name.EndsWith(".cer", StringComparison.OrdinalIgnoreCase)
+                || name.EndsWith(".crt", StringComparison.OrdinalIgnoreCase);
+        }
+
+        private static void ParseFscXml(string xmlText, string expectedVin, List<FscImportReplyItem> dest)
+        {
+            ValidateXmlWithoutDtd(xmlText);
+            bool foundAny = false;
+            System.Xml.XmlReaderSettings settings = new System.Xml.XmlReaderSettings();
+            settings.DtdProcessing = System.Xml.DtdProcessing.Prohibit;
+            settings.XmlResolver = null;
+            settings.IgnoreComments = true;
+            settings.IgnoreWhitespace = true;
+
+            try {
+                using (System.IO.StringReader sr = new System.IO.StringReader(xmlText))
+                using (System.Xml.XmlReader reader = System.Xml.XmlReader.Create(sr, settings)) {
+                    bool inProvided = false;
+                    bool inSwId = false;
+                    bool inFscItem = false;
+                    string currentLeaf = null;
+                    StringBuilder leafBuffer = new StringBuilder();
+                    string vinShort = null;
+                    string diagnoseAddr = null;
+                    string appNo = null;
+                    string upgIdx = null;
+                    string fscB64 = null;
+                    string certB64 = null;
+
+                    while (reader.Read()) {
+                        if (reader.NodeType == System.Xml.XmlNodeType.Element) {
+                            string local = reader.LocalName;
+                            if (String.Equals(local, "fscProvided", StringComparison.OrdinalIgnoreCase)
+                                || String.Equals(local, "typeFSCProvided", StringComparison.OrdinalIgnoreCase)) {
+                                inProvided = true;
+                                inSwId = false;
+                                inFscItem = false;
+                                currentLeaf = null;
+                                vinShort = null;
+                                diagnoseAddr = null;
+                                appNo = null;
+                                upgIdx = null;
+                                fscB64 = null;
+                                certB64 = null;
+                            }
+                            else if (inProvided) {
+                                if (String.Equals(local, "fscItem", StringComparison.OrdinalIgnoreCase)) inFscItem = true;
+                                else if (String.Equals(local, "swID", StringComparison.OrdinalIgnoreCase)) inSwId = true;
+                                else if (!reader.IsEmptyElement && IsFscLeafElement(local, inFscItem, inSwId)) {
+                                    currentLeaf = local;
+                                    leafBuffer.Length = 0;
+                                }
+                            }
+                        }
+                        else if ((reader.NodeType == System.Xml.XmlNodeType.Text || reader.NodeType == System.Xml.XmlNodeType.CDATA)
+                                 && inProvided && currentLeaf != null) {
+                            leafBuffer.Append(reader.Value);
+                        }
+                        else if (reader.NodeType == System.Xml.XmlNodeType.EndElement && inProvided) {
+                            string local = reader.LocalName;
+                            if (currentLeaf != null && String.Equals(local, currentLeaf, StringComparison.OrdinalIgnoreCase)) {
+                                string text = leafBuffer.ToString().Trim();
+                                if (String.Equals(local, "vinShort", StringComparison.OrdinalIgnoreCase)) vinShort = text;
+                                else if (inFscItem && String.Equals(local, "diagnoseAddr", StringComparison.OrdinalIgnoreCase)) diagnoseAddr = text;
+                                else if (inSwId && String.Equals(local, "applicationNo", StringComparison.OrdinalIgnoreCase)) appNo = text;
+                                else if (inSwId && String.Equals(local, "upgradeIndex", StringComparison.OrdinalIgnoreCase)) upgIdx = text;
+                                else if (inFscItem && String.Equals(local, "fsc", StringComparison.OrdinalIgnoreCase)) fscB64 = text;
+                                else if (!inFscItem && String.Equals(local, "certificate", StringComparison.OrdinalIgnoreCase)) certB64 = text;
+                                currentLeaf = null;
+                            }
+                            else if (String.Equals(local, "swID", StringComparison.OrdinalIgnoreCase)) inSwId = false;
+                            else if (String.Equals(local, "fscItem", StringComparison.OrdinalIgnoreCase)) inFscItem = false;
+                            else if (String.Equals(local, "fscProvided", StringComparison.OrdinalIgnoreCase)
+                                     || String.Equals(local, "typeFSCProvided", StringComparison.OrdinalIgnoreCase)) {
+                                inProvided = false;
+                                if (!String.IsNullOrEmpty(fscB64)) {
+                                    foundAny = true;
+                                    dest.Add(BuildXmlFscItem(vinShort, diagnoseAddr, appNo, upgIdx, fscB64, certB64, expectedVin));
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            catch (System.Xml.XmlException) {
+                throw new InvalidOperationException(Strings.Get("ErrFscInvalid"));
+            }
+            if (!foundAny)
+                throw new InvalidOperationException(Strings.Get("ErrFscInvalid"));
+        }
+
+        private static bool IsFscLeafElement(string local, bool inFscItem, bool inSwId)
+        {
+            return String.Equals(local, "vinShort", StringComparison.OrdinalIgnoreCase)
+                || (inFscItem && String.Equals(local, "diagnoseAddr", StringComparison.OrdinalIgnoreCase))
+                || (inSwId && String.Equals(local, "applicationNo", StringComparison.OrdinalIgnoreCase))
+                || (inSwId && String.Equals(local, "upgradeIndex", StringComparison.OrdinalIgnoreCase))
+                || (inFscItem && String.Equals(local, "fsc", StringComparison.OrdinalIgnoreCase))
+                || (!inFscItem && String.Equals(local, "certificate", StringComparison.OrdinalIgnoreCase));
+        }
+
+        private static FscImportReplyItem BuildXmlFscItem(string vinShort, string diagnoseAddr, string appNoText, string upgText, string fscB64, string certB64, string expectedVin)
+        {
+            byte[] fscBytes;
+            try { fscBytes = Convert.FromBase64String(fscB64); }
+            catch (FormatException) { throw new InvalidOperationException(Strings.Get("ErrFscInvalid")); }
+
+            int binAppNo;
+            int binUpgIdx;
+            string binVin;
+            byte[] unsignedData;
+            byte[] signature;
+            ParseBinaryFsc(fscBytes, out binAppNo, out binUpgIdx, out binVin, out unsignedData, out signature);
+
+            if (!String.IsNullOrEmpty(appNoText)) {
+                int parsedApp = ParseHexWord(appNoText);
+                if (parsedApp != binAppNo) throw new InvalidOperationException(Strings.Get("ErrFscInvalid"));
+            }
+            if (!String.IsNullOrEmpty(upgText)) {
+                int parsedUpg = ParseHexWord(upgText);
+                if (parsedUpg != binUpgIdx) throw new InvalidOperationException(Strings.Get("ErrFscInvalid"));
+            }
+
+            if (!String.IsNullOrEmpty(vinShort) && !String.IsNullOrEmpty(binVin) && !VinMatches(binVin, vinShort))
+                throw new InvalidOperationException(Strings.Get("ErrVehicleMismatch"));
+
+            byte[] certBytes = null;
+            if (!String.IsNullOrEmpty(certB64)) {
+                try { certBytes = Convert.FromBase64String(certB64); }
+                catch (FormatException) { throw new InvalidOperationException(Strings.Get("ErrFscInvalid")); }
+                if (!VerifyFscCertificateAndSignature(unsignedData, signature, certBytes))
+                    throw new InvalidOperationException(Strings.Get("ErrFscInvalid"));
+            }
+
+            string effectiveVin = !String.IsNullOrEmpty(binVin) ? binVin : vinShort;
+            if (!String.IsNullOrEmpty(expectedVin) && !String.IsNullOrEmpty(effectiveVin) && !VinMatches(expectedVin, effectiveVin))
+                throw new InvalidOperationException(Strings.Get("ErrVehicleMismatch"));
+
+            string vin7 = !String.IsNullOrEmpty(vinShort)
+                ? vinShort.Trim().ToUpperInvariant()
+                : (effectiveVin != null && effectiveVin.Length >= 7 ? effectiveVin.Substring(effectiveVin.Length - 7).ToUpperInvariant() : string.Empty);
+
+            return new FscImportReplyItem {
+                ApplicationNoHex = binAppNo.ToString("X4", CultureInfo.InvariantCulture),
+                UpgradeIndexHex = binUpgIdx.ToString("X4", CultureInfo.InvariantCulture),
+                ApplicationNumber = binAppNo,
+                UpgradeIndex = binUpgIdx,
+                VinShort = vin7,
+                VinFull = binVin,
+                DiagnoseAddr = NormalizeHexAddr(diagnoseAddr),
+                FscBase64 = Convert.ToBase64String(fscBytes),
+                FscBytes = fscBytes,
+                CertBase64 = certBytes != null ? Convert.ToBase64String(certBytes) : null,
+                CertBytes = certBytes,
+                SourceLabel = "xml"
+            };
+        }
+
+        private static FscImportReplyItem BuildRawFscItem(string fscName, byte[] fscBytes, List<KeyValuePair<string, byte[]>> certs, string expectedVin)
+        {
+            int binAppNo;
+            int binUpgIdx;
+            string binVin;
+            byte[] unsignedData;
+            byte[] signature;
+            ParseBinaryFsc(fscBytes, out binAppNo, out binUpgIdx, out binVin, out unsignedData, out signature);
+
+            if (!String.IsNullOrEmpty(expectedVin) && !String.IsNullOrEmpty(binVin) && !VinMatches(expectedVin, binVin))
+                throw new InvalidOperationException(Strings.Get("ErrVehicleMismatch"));
+
+            byte[] matchedCert = FindVerifiedCompanionCert(fscName, unsignedData, signature, certs);
+            if (matchedCert == null)
+                throw new InvalidOperationException(Strings.Get("ErrFscInvalid"));
+
+            string vin7 = !String.IsNullOrEmpty(binVin)
+                ? (binVin.Length >= 7 ? binVin.Substring(binVin.Length - 7).ToUpperInvariant() : binVin.ToUpperInvariant())
+                : (!String.IsNullOrEmpty(expectedVin) && expectedVin.Length >= 7 ? expectedVin.Substring(expectedVin.Length - 7).ToUpperInvariant() : string.Empty);
+
+            return new FscImportReplyItem {
+                ApplicationNoHex = binAppNo.ToString("X4", CultureInfo.InvariantCulture),
+                UpgradeIndexHex = binUpgIdx.ToString("X4", CultureInfo.InvariantCulture),
+                ApplicationNumber = binAppNo,
+                UpgradeIndex = binUpgIdx,
+                VinShort = vin7,
+                VinFull = binVin,
+                DiagnoseAddr = "00",
+                FscBase64 = Convert.ToBase64String(fscBytes),
+                FscBytes = fscBytes,
+                CertBase64 = Convert.ToBase64String(matchedCert),
+                CertBytes = matchedCert,
+                SourceLabel = System.IO.Path.GetFileName(fscName)
+            };
+        }
+
+        private static byte[] FindVerifiedCompanionCert(string fscName, byte[] unsignedData, byte[] signature, List<KeyValuePair<string, byte[]>> certs)
+        {
+            string stem = System.IO.Path.GetFileNameWithoutExtension(fscName ?? string.Empty);
+            for (int i = 0; i < certs.Count; i++) {
+                string cStem = System.IO.Path.GetFileNameWithoutExtension(certs[i].Key ?? string.Empty);
+                if (!String.IsNullOrEmpty(stem) && String.Equals(stem, cStem, StringComparison.OrdinalIgnoreCase)) {
+                    if (VerifyFscCertificateAndSignature(unsignedData, signature, certs[i].Value))
+                        return certs[i].Value;
+                }
+            }
+            for (int i = 0; i < certs.Count; i++) {
+                if (VerifyFscCertificateAndSignature(unsignedData, signature, certs[i].Value))
+                    return certs[i].Value;
+            }
+            return null;
+        }
+
+        internal static void ParseBinaryFsc(byte[] data, out int appNo, out int upgIdx, out string vin, out byte[] unsignedData, out byte[] signature)
+        {
+            const int MinimalSize = 179;
+            const int SignatureSize = 128;
+            if (data == null || data.Length < MinimalSize)
+                throw new InvalidOperationException(Strings.Get("ErrFscInvalid"));
+
+            int reqSize = MinimalSize;
+            appNo = (data[2] << 8) | data[3];
+            upgIdx = (data[4] << 8) | data[5];
+
+            byte reqIdType = data[14];
+            int reqIdLen;
+            if (reqIdType == 0 || reqIdType == 3) reqIdLen = 4;
+            else if (reqIdType == 1) reqIdLen = 2;
+            else if (reqIdType == 2) reqIdLen = 5;
+            else throw new InvalidOperationException(Strings.Get("ErrFscInvalid"));
+
+            int pos = 23 + reqIdLen;
+            reqSize += reqIdLen - 2;
+            if (pos >= data.Length || reqSize > data.Length)
+                throw new InvalidOperationException(Strings.Get("ErrFscInvalid"));
+
+            byte individType = data[pos++];
+            int individLen;
+            if (individType == 0) individLen = 0;
+            else if (individType == 1) individLen = 7;
+            else if (individType == 2) individLen = 17;
+            else throw new InvalidOperationException(Strings.Get("ErrFscInvalid"));
+
+            reqSize += individLen;
+            if (pos + individLen > data.Length || reqSize > data.Length)
+                throw new InvalidOperationException(Strings.Get("ErrFscInvalid"));
+
+            vin = individLen > 0 ? Encoding.ASCII.GetString(data, pos, individLen).Trim('\0', ' ') : string.Empty;
+            pos += individLen;
+
+            int valStart = pos;
+            while (pos < data.Length && data[pos] != 0) {
+                do {
+                    pos++;
+                    if (pos >= data.Length) throw new InvalidOperationException(Strings.Get("ErrFscInvalid"));
+                    int len = data[pos++];
+                    if (len > 0) pos += len;
+                    if (pos >= data.Length) throw new InvalidOperationException(Strings.Get("ErrFscInvalid"));
+                } while (data[pos] != 0);
+                pos++;
+            }
+            if (pos >= data.Length) throw new InvalidOperationException(Strings.Get("ErrFscInvalid"));
+            pos++;
+            reqSize += (pos - valStart) - 3;
+            if (pos > data.Length || reqSize > data.Length)
+                throw new InvalidOperationException(Strings.Get("ErrFscInvalid"));
+
+            pos += 8;
+            if (pos + 13 >= data.Length)
+                throw new InvalidOperationException(Strings.Get("ErrFscInvalid"));
+
+            int creationLen = data[pos + 12] == 90 ? 14 : 18;
+            pos += creationLen;
+            reqSize += creationLen - 14;
+            if (pos > data.Length || reqSize > data.Length)
+                throw new InvalidOperationException(Strings.Get("ErrFscInvalid"));
+
+            int extStart = pos;
+            while (pos < data.Length && data[pos] != 0) {
+                int extHdrLen = data[pos] & 127;
+                int afterHdr = pos + extHdrLen;
+                if (afterHdr >= data.Length) throw new InvalidOperationException(Strings.Get("ErrFscInvalid"));
+                int extDataLen = data[afterHdr];
+                int nextPos = afterHdr + extDataLen;
+                if (nextPos <= pos || nextPos > data.Length) throw new InvalidOperationException(Strings.Get("ErrFscInvalid"));
+                pos = nextPos;
+            }
+            if (pos >= data.Length) throw new InvalidOperationException(Strings.Get("ErrFscInvalid"));
+            pos++;
+            reqSize += (pos - extStart) - 1;
+            if (pos + SignatureSize != data.Length)
+                throw new InvalidOperationException(Strings.Get("ErrFscInvalid"));
+
+            signature = new byte[SignatureSize];
+            Buffer.BlockCopy(data, pos, signature, 0, SignatureSize);
+            unsignedData = new byte[pos];
+            Buffer.BlockCopy(data, 0, unsignedData, 0, pos);
+        }
+
+        private static bool VerifyFscCertificateAndSignature(byte[] unsignedData, byte[] signature, byte[] certBytes)
+        {
+            if (unsignedData == null || signature == null || certBytes == null || certBytes.Length == 0)
+                return false;
+            try {
+                using (System.Security.Cryptography.X509Certificates.X509Certificate2 cert = new System.Security.Cryptography.X509Certificates.X509Certificate2(certBytes)) {
+                    System.Security.Cryptography.RSACryptoServiceProvider rsa = cert.PublicKey != null ? (cert.PublicKey.Key as System.Security.Cryptography.RSACryptoServiceProvider) : null;
+                    if (rsa == null) return false;
+                    string md5Oid = System.Security.Cryptography.CryptoConfig.MapNameToOID("MD5");
+                    return rsa.VerifyData(unsignedData, md5Oid, signature);
+                }
+            }
+            catch (Exception) {
+                return false;
+            }
+        }
+
+        private static int ParseHexWord(string raw)
+        {
+            string s = (raw ?? string.Empty).Trim();
+            if (s.StartsWith("0x", StringComparison.OrdinalIgnoreCase)) s = s.Substring(2);
+            int value;
+            if (!int.TryParse(s, NumberStyles.HexNumber, CultureInfo.InvariantCulture, out value) || value < 0 || value > 0xFFFF)
+                throw new InvalidOperationException(Strings.Get("ErrFscInvalid"));
+            return value;
+        }
+
+        private static string NormalizeHexAddr(string raw)
+        {
+            if (String.IsNullOrWhiteSpace(raw)) return "00";
+            string s = raw.Trim();
+            if (s.StartsWith("0x", StringComparison.OrdinalIgnoreCase)) s = s.Substring(2);
+            int value;
+            if (!int.TryParse(s, NumberStyles.HexNumber, CultureInfo.InvariantCulture, out value) || value < 0 || value > 0xFFFF)
+                throw new InvalidOperationException(Strings.Get("ErrFscInvalid"));
+            return value.ToString("X2", CultureInfo.InvariantCulture);
+        }
+
+        internal static bool VinMatches(string a, string b)
+        {
+            if (String.IsNullOrEmpty(a) || String.IsNullOrEmpty(b)) return false;
+            string left = a.Trim().ToUpperInvariant();
+            string right = b.Trim().ToUpperInvariant();
+            if (String.Equals(left, right, StringComparison.Ordinal)) return true;
+            if (left.Length == 7 && right.Length == 17) return right.EndsWith(left, StringComparison.Ordinal);
+            if (right.Length == 7 && left.Length == 17) return left.EndsWith(right, StringComparison.Ordinal);
+            return false;
+        }
+
+        private static HashSet<string> ExtractNeededFscIds(AuthRequest request, out HashSet<string> requireCertIds)
+        {
+            HashSet<string> needed = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            requireCertIds = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            if (request == null || String.IsNullOrWhiteSpace(request.Payload)) return needed;
+            try {
+                JsonObject obj = StrictJson.ParseObject(request.Payload);
+                JsonArray arr = RequestSummaryHelper.GetValueIgnoreCase(obj, "needed") as JsonArray;
+                if (arr == null) return needed;
+                for (int i = 0; i < arr.Count; i++) {
+                    JsonObject item = arr[i] as JsonObject;
+                    if (item == null) continue;
+                    string appNo = RequestSummaryHelper.GetStringIgnoreCase(item, "appNo");
+                    string upg = RequestSummaryHelper.GetStringIgnoreCase(item, "upgradeIndex");
+                    if (!String.IsNullOrEmpty(appNo)) {
+                        string key = (appNo + (upg ?? "0000")).ToUpperInvariant();
+                        needed.Add(key);
+                        JsonNode reqCert = RequestSummaryHelper.GetValueIgnoreCase(item, "requireCert");
+                        if (reqCert != null && reqCert.AsBoolean() == true)
+                            requireCertIds.Add(key);
+                    }
+                }
+            }
+            catch (Exception) { }
+            return needed;
+        }
+
+        private static List<FscImportReplyItem> FilterMatchingFscItems(List<FscImportReplyItem> candidates, string expectedVin, HashSet<string> neededIds, HashSet<string> requireCertIds)
+        {
+            List<FscImportReplyItem> result = new List<FscImportReplyItem>();
+            HashSet<string> seenIds = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            List<string> missingCertKeys = new List<string>();
+            for (int i = 0; i < candidates.Count; i++) {
+                FscImportReplyItem item = candidates[i];
+                if (!String.IsNullOrEmpty(expectedVin)) {
+                    string candidateVin = !String.IsNullOrEmpty(item.VinFull) ? item.VinFull : item.VinShort;
+                    if (!String.IsNullOrEmpty(candidateVin) && !VinMatches(expectedVin, candidateVin)) continue;
+                }
+                string key = item.ApplicationNoHex + item.UpgradeIndexHex;
+                if (neededIds.Count > 0 && !neededIds.Contains(key)) continue;
+                if (requireCertIds != null && requireCertIds.Contains(key) && (item.CertBytes == null || item.CertBytes.Length == 0)) {
+                    missingCertKeys.Add(key);
+                    continue;
+                }
+                if (seenIds.Add(key)) result.Add(item);
+            }
+            for (int i = 0; i < missingCertKeys.Count; i++) {
+                if (!seenIds.Contains(missingCertKeys[i]))
+                    throw new InvalidOperationException(Strings.Get("ErrFscInvalid"));
+            }
+            return result;
+        }
+
+        private static void ValidateEcuValidationStatus(JsonObject obj)
+        {
+            string err = RequestSummaryHelper.GetStringIgnoreCase(obj, "errorMessage");
+            string errCode = RequestSummaryHelper.GetStringIgnoreCase(obj, "errorCode");
+            if (!String.IsNullOrEmpty(err) || !String.IsNullOrEmpty(errCode)) {
+                JsonNode certs = RequestSummaryHelper.GetValueIgnoreCase(obj, "bindings");
+                if (certs == null) certs = RequestSummaryHelper.GetValueIgnoreCase(obj, "certificates");
+                if (certs == null) certs = RequestSummaryHelper.GetValueIgnoreCase(obj, "certList");
+                if (certs == null) throw new InvalidOperationException(Strings.Get("ErrEcuValStatus"));
+            }
+            JsonNode stVal = RequestSummaryHelper.GetValueIgnoreCase(obj, "status");
+            JsonObject stObj = stVal as JsonObject;
+            if (stObj != null) {
+                string code = RequestSummaryHelper.GetStringIgnoreCase(stObj, "code");
+                if (!String.IsNullOrEmpty(code)
+                    && !String.Equals(code, "0200", StringComparison.OrdinalIgnoreCase)
+                    && !String.Equals(code, "200", StringComparison.OrdinalIgnoreCase)
+                    && !String.Equals(code, "OK", StringComparison.OrdinalIgnoreCase)
+                    && !String.Equals(code, "0", StringComparison.OrdinalIgnoreCase))
+                    throw new InvalidOperationException(Strings.Get("ErrEcuValStatus"));
+            }
+            else if (stVal != null && !(stVal is JsonArray)) {
+                string s = null;
+                try { s = stVal.AsString(); } catch (Exception) { }
+                if (!String.IsNullOrEmpty(s)
+                    && !String.Equals(s, "OK", StringComparison.OrdinalIgnoreCase)
+                    && !String.Equals(s, "SUCCESS", StringComparison.OrdinalIgnoreCase)
+                    && !String.Equals(s, "200", StringComparison.OrdinalIgnoreCase)
+                    && !String.Equals(s, "0200", StringComparison.OrdinalIgnoreCase))
+                    throw new InvalidOperationException(Strings.Get("ErrEcuValStatus"));
+            }
+        }
+
+        private static string FindVinRecursive(JsonNode value)
+        {
+            JsonObject obj = value as JsonObject;
+            if (obj != null) {
+                string direct = RequestSummaryHelper.FindVinIgnoreCase(obj);
+                if (!String.IsNullOrEmpty(direct)) return direct;
+                string[] containers = { "ecuValidationResponse", "response", "data", "result", "vehicle", "bindings", "certificates", "certList", "ecus" };
+                for (int i = 0; i < containers.Length; i++) {
+                    JsonNode child = RequestSummaryHelper.GetValueIgnoreCase(obj, containers[i]);
+                    if (child == null) continue;
+                    string nested = FindVinRecursive(child);
+                    if (!String.IsNullOrEmpty(nested)) return nested;
+                }
+            }
+            JsonArray arr = value as JsonArray;
+            if (arr != null) {
+                for (int i = 0; i < arr.Count; i++) {
+                    string nested = FindVinRecursive(arr[i]);
+                    if (!String.IsNullOrEmpty(nested)) return nested;
+                }
+            }
+            return null;
+        }
+
+        private static string GetStringIgnoreCase(JsonObject obj, string key)
+        {
+            return RequestSummaryHelper.GetStringIgnoreCase(obj, key);
+        }
+
+        private static void CheckBase64Bounded(string value, long maxBytes)
+        {
+            CheckBase64(value);
+            if (((long)value.Length * 3L) / 4L > maxBytes)
+                throw new InvalidOperationException(Strings.Get("ErrZipTooLarge"));
+        }
+
+        private static long WatchFolderMonitorMaxPayloadBytes()
+        {
+            return ReplyFileLoader.MaxPayloadBytes;
+        }
+
+        private static void ValidateXmlWithoutDtd(string xmlText)
+        {
+            if (String.IsNullOrWhiteSpace(xmlText))
+                throw new InvalidOperationException(Strings.Get("ErrReplyEmpty"));
+            System.Xml.XmlReaderSettings settings = new System.Xml.XmlReaderSettings();
+            settings.DtdProcessing = System.Xml.DtdProcessing.Prohibit;
+            settings.XmlResolver = null;
+            try {
+                using (System.IO.StringReader sr = new System.IO.StringReader(xmlText))
+                using (System.Xml.XmlReader reader = System.Xml.XmlReader.Create(sr, settings)) {
+                    while (reader.Read()) { }
+                }
+            }
+            catch (System.Xml.XmlException) {
+                throw SecurityFatal("ErrReplyFormat");
+            }
+        }
+
+        private static void ValidateSafeZipEntryPath(string fullName)
+        {
+            if (String.IsNullOrWhiteSpace(fullName))
+                throw SecurityFatal("ErrReplyFormat");
+            if (fullName.IndexOf("..", StringComparison.Ordinal) >= 0)
+                throw SecurityFatal("ErrReplyFormat");
+            if (fullName.StartsWith("/", StringComparison.Ordinal) || fullName.StartsWith("\\", StringComparison.Ordinal) || fullName.IndexOf(':') >= 0)
+                throw SecurityFatal("ErrReplyFormat");
+        }
+
+        private static string SanitizeFlatFileName(string name)
+        {
+            if (String.IsNullOrWhiteSpace(name)) return null;
+            string trimmed = name.Trim();
+            if (trimmed.IndexOfAny(System.IO.Path.GetInvalidFileNameChars()) >= 0) return null;
+            if (trimmed.IndexOf('/') >= 0 || trimmed.IndexOf('\\') >= 0 || trimmed.Contains("..")) return null;
+            return trimmed;
+        }
+
+        private static byte[] ReadZipEntryBounded(System.IO.Compression.ZipArchiveEntry entry, ref long totalUncompressed)
+        {
+            long maxEntry = WatchFolderMonitorMaxPayloadBytes();
+            if (entry.Length == 0)
+                throw new InvalidOperationException(Strings.Get("ErrReplyIncomplete"));
+            if (entry.Length < 0 || entry.Length > maxEntry)
+                throw new InvalidOperationException(Strings.Get("ErrZipTooLarge"));
+            using (System.IO.Stream stream = entry.Open())
+            using (System.IO.MemoryStream ms = new System.IO.MemoryStream()) {
+                byte[] buffer = new byte[8192];
+                int read;
+                long copied = 0;
+                while ((read = stream.Read(buffer, 0, buffer.Length)) > 0) {
+                    copied += read;
+                    totalUncompressed += read;
+                    if (copied > maxEntry || totalUncompressed > maxEntry * 2L)
+                        throw new InvalidOperationException(Strings.Get("ErrZipTooLarge"));
+                    ms.Write(buffer, 0, read);
+                }
+                if (ms.Length == 0)
+                    throw new InvalidOperationException(Strings.Get("ErrReplyIncomplete"));
+                return ms.ToArray();
+            }
+        }
+
+        private static void ValidateZipPathVin(string fullName, string expectedVin)
+        {
+            string[] segs = fullName.Split(new[] { '/', '\\' }, StringSplitOptions.RemoveEmptyEntries);
+            for (int i = 0; i < segs.Length; i++) {
+                string seg = segs[i].Trim();
+                if (seg.Length == 17 && IsAlnum17(seg) && !String.Equals(seg, expectedVin, StringComparison.OrdinalIgnoreCase))
+                    throw new InvalidOperationException(Strings.Get("ErrVehicleMismatch"));
+            }
+        }
+
+        private static bool IsAlnum17(string value)
+        {
+            for (int i = 0; i < value.Length; i++) {
+                char c = value[i];
+                bool ok = (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9');
+                if (!ok) return false;
+            }
+            return true;
+        }
+
+        private static string DecodeUtf8Strict(byte[] bytes)
+        {
+            using (System.IO.MemoryStream ms = new System.IO.MemoryStream(bytes, false))
+            using (System.IO.StreamReader reader = new System.IO.StreamReader(ms, new UTF8Encoding(false, true), true))
+                return reader.ReadToEnd();
+        }
+
         internal static byte[] ParseProtection(AuthRequest request, string text)
         {
             if (request == null || request.Kind != "ProgrammingProtection")
@@ -485,7 +1622,12 @@ namespace Bridge.IstaManualAuth
 
         internal static JsonObject ReadObject(string text)
         {
-            if (String.IsNullOrWhiteSpace(text) || text.Length > ReplyFileLoader.MaxPayloadBytes)
+            if (String.IsNullOrWhiteSpace(text))
+                throw new InvalidOperationException(Strings.Get("ErrReplyIncomplete"));
+            string trimmed = text.TrimStart();
+            bool isBundle = trimmed.StartsWith("{\"__bridgeBundle\":", StringComparison.Ordinal);
+            long maxChars = isBundle ? (ReplyFileLoader.MaxPayloadBytes * 3L) : ReplyFileLoader.MaxPayloadBytes;
+            if (text.Length > maxChars)
                 throw new InvalidOperationException(Strings.Get("ErrReplyIncomplete"));
             try {
                 return StrictJson.ParseObject(text);

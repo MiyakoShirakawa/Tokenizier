@@ -1064,6 +1064,482 @@ internal static class PatchTool
     }
 
 
+    private static List<Delta> PatchSecureCoding(ModuleDefinition module, TypeDefinition helper,
+        MethodDefinition calcMethod, MethodDefinition stateHandle, MethodDefinition actionMethod)
+    {
+        List<Delta> deltas = new List<Delta>();
+        deltas.Add(PatchSecureCodingLogic(module, helper, calcMethod));
+        deltas.Add(PatchCalculateNcdStateHandle(module, helper, stateHandle));
+        deltas.Add(PatchRequestOnlineNcdAction(module, helper, actionMethod));
+        return deltas;
+    }
+
+    private static Delta PatchSecureCodingLogic(ModuleDefinition module, TypeDefinition helper, MethodDefinition m)
+    {
+        if (!m.Body.Instructions.Any(i => Calls(i, "GetBackendServiceUrl")) ||
+            !m.Body.Instructions.Any(i => Calls(i, "TryCalculateNcdAtUrl")))
+            throw new InvalidOperationException("Unexpected CalculateAndSignNcd body.");
+        if (m.Body.HasExceptionHandlers)
+            throw new InvalidOperationException("Unexpected exception handlers in CalculateAndSignNcd.");
+        GenericInstanceType retGen = m.ReturnType as GenericInstanceType;
+        if (retGen == null || !retGen.ElementType.Name.StartsWith("BoolResultObject`1", StringComparison.Ordinal) || retGen.GenericArguments.Count != 1)
+            throw new InvalidOperationException("Unexpected CalculateAndSignNcd return type.");
+        FieldDefinition sessionField = FindFieldInHierarchy(m.DeclaringType, new[] { "session" }, "ProgrammingSession");
+        if (sessionField == null) throw new InvalidOperationException("SecureCodingLogic.session missing.");
+
+        TypeReference responseType = retGen.GenericArguments[0];
+        MethodReference getTypeFromHandle = module.ImportReference(typeof(Type).GetMethod("GetTypeFromHandle", new[] { typeof(RuntimeTypeHandle) }));
+        MethodReference hook = Hook(module, helper, "ReceiveSecureCodingReply");
+
+        Delta delta = new Delta(m) { FullReplacement = true };
+        ILProcessor il = m.Body.GetILProcessor();
+        Instruction firstOriginal = m.Body.Instructions[0];
+        InsertBefore(m, firstOriginal, new[] {
+            il.Create(OpCodes.Ldarg_1),
+            il.Create(OpCodes.Ldarg_0),
+            il.Create(OpCodes.Ldfld, module.ImportReference(sessionField)),
+            il.Create(OpCodes.Ldtoken, module.ImportReference(responseType)),
+            il.Create(OpCodes.Call, getTypeFromHandle),
+            il.Create(OpCodes.Ldtoken, module.ImportReference(m.ReturnType)),
+            il.Create(OpCodes.Call, getTypeFromHandle),
+            il.Create(OpCodes.Call, hook),
+            il.Create(OpCodes.Castclass, module.ImportReference(m.ReturnType)),
+            il.Create(OpCodes.Ret)
+        });
+        RemoveRange(delta, 0, delta.Original.Length);
+        FinalizeDelta(delta);
+        return delta;
+    }
+
+    private static Delta PatchCalculateNcdStateHandle(ModuleDefinition module, TypeDefinition helper, MethodDefinition m)
+    {
+        if (!m.Body.Instructions.Any(i => Calls(i, "RequestOnlineNcdCalculation")) ||
+            !m.Body.Instructions.Any(i => Calls(i, "CreateUserMessage")) ||
+            !m.Body.Instructions.Any(i => Calls(i, "RequestOfflineNcdCalculation")) ||
+            !m.Body.HasExceptionHandlers)
+            throw new InvalidOperationException("Unexpected CalculateNCDState.Handle body.");
+        ExpandBranches(m);
+        Delta delta = new Delta(m);
+        Instruction[] o = delta.Original;
+        int callIdx = -1;
+        for (int i = 0; i < o.Length; i++) {
+            if (Calls(o[i], "RequestOnlineNcdCalculation")) { callIdx = i; break; }
+        }
+        if (callIdx < 0) throw new InvalidOperationException("CalculateNCDState request call missing.");
+
+        int okBranchIdx = -1;
+        for (int i = callIdx + 1; i < Math.Min(callIdx + 6, o.Length); i++) {
+            if (o[i].OpCode == OpCodes.Brtrue || o[i].OpCode == OpCodes.Brtrue_S) { okBranchIdx = i; break; }
+        }
+        if (okBranchIdx < 0 || okBranchIdx + 1 >= o.Length)
+            throw new InvalidOperationException("CalculateNCDState result branch missing.");
+
+        Instruction popupStart = o[okBranchIdx + 1];
+        Instruction postLoopCheck = (Instruction)o[okBranchIdx].Operand;
+        Instruction leaveTarget = null;
+        int postIdx = Array.IndexOf(o, postLoopCheck);
+        if (postIdx >= 0) {
+            for (int i = postIdx + 1; i < Math.Min(postIdx + 6, o.Length); i++) {
+                if (o[i].OpCode == OpCodes.Brtrue || o[i].OpCode == OpCodes.Brtrue_S) {
+                    Instruction candidate = o[i].Operand as Instruction;
+                    if (candidate != null && (candidate.OpCode == OpCodes.Leave || candidate.OpCode == OpCodes.Leave_S)) {
+                        leaveTarget = candidate;
+                        break;
+                    }
+                }
+            }
+        }
+        if (leaveTarget == null) throw new InvalidOperationException("CalculateNCDState exit leave missing.");
+
+        MethodReference hook = Hook(module, helper, "ConsumeSecureCodingAborted");
+        ILProcessor il = m.Body.GetILProcessor();
+        Instruction firstNew = il.Create(OpCodes.Ldarg_1);
+        InsertBefore(m, popupStart, new[] {
+            firstNew,
+            il.Create(OpCodes.Call, hook),
+            il.Create(OpCodes.Brtrue, leaveTarget)
+        });
+        RedirectBranches(delta, popupStart, firstNew);
+        FinalizeDelta(delta);
+        return delta;
+    }
+
+    private static Delta PatchRequestOnlineNcdAction(ModuleDefinition module, TypeDefinition helper, MethodDefinition m)
+    {
+        if (!m.Body.Instructions.Any(i => Calls(i, "RequestOnlineNcdCalculation")) ||
+            !m.Body.Instructions.Any(i => Calls(i, "NotifyQuestion")))
+            throw new InvalidOperationException("Unexpected RequestOnlineNcdCalculationAndDisplayResult body.");
+        FieldDefinition sessionField = FindFieldInHierarchy(m.DeclaringType, new[] { "session" }, "ProgrammingSession");
+        if (sessionField == null) throw new InvalidOperationException("RequestOnlineNcdCalculationAction.session missing.");
+
+        ExpandBranches(m);
+        Delta delta = new Delta(m);
+        Instruction[] o = delta.Original;
+        int callIdx = -1;
+        for (int i = 0; i < o.Length; i++) {
+            if (Calls(o[i], "RequestOnlineNcdCalculation")) { callIdx = i; break; }
+        }
+        int okBranchIdx = -1;
+        for (int i = callIdx + 1; i < Math.Min(callIdx + 6, o.Length); i++) {
+            if (o[i].OpCode == OpCodes.Brtrue || o[i].OpCode == OpCodes.Brtrue_S) { okBranchIdx = i; break; }
+        }
+        if (okBranchIdx < 0 || okBranchIdx + 1 >= o.Length)
+            throw new InvalidOperationException("RequestOnlineNcdCalculationAction branch missing.");
+
+        Instruction popupStart = o[okBranchIdx + 1];
+        Instruction doneTarget = (Instruction)o[okBranchIdx].Operand;
+        MethodReference hook = Hook(module, helper, "ConsumeSecureCodingAborted");
+        ILProcessor il = m.Body.GetILProcessor();
+        Instruction firstNew = il.Create(OpCodes.Ldarg_0);
+        InsertBefore(m, popupStart, new[] {
+            firstNew,
+            il.Create(OpCodes.Ldfld, module.ImportReference(sessionField)),
+            il.Create(OpCodes.Call, hook),
+            il.Create(OpCodes.Brtrue, doneTarget)
+        });
+        RedirectBranches(delta, popupStart, firstNew);
+        FinalizeDelta(delta);
+        return delta;
+    }
+
+    private static List<Delta> PatchEcuValidation(ModuleDefinition module, TypeDefinition helper,
+        MethodDefinition checkServer, MethodDefinition retrieve, MethodDefinition executeIpb)
+    {
+        List<Delta> deltas = new List<Delta>();
+        deltas.Add(PatchCheckEcuValidationServer(module, checkServer));
+        deltas.Add(PatchRetrieveEcuValidationCertificates(module, helper, retrieve));
+        if (executeIpb != null) {
+            Delta ipbDelta = PatchExecuteIpbEcuValidation(module, helper, executeIpb);
+            if (ipbDelta != null) deltas.Add(ipbDelta);
+        }
+        return deltas;
+    }
+
+    private static Delta PatchExecuteIpbEcuValidation(ModuleDefinition module, TypeDefinition helper, MethodDefinition m)
+    {
+        ExpandBranches(m);
+        Delta delta = new Delta(m);
+        Instruction[] o = delta.Original;
+        int callIdx = -1;
+        for (int i = 0; i < o.Length; i++) {
+            if (Calls(o[i], "ExecuteEcuValidationViaBusinessServiceProgrammes")) {
+                if (callIdx >= 0) throw new InvalidOperationException("Multiple ExecuteEcuValidationViaBusinessServiceProgrammes calls.");
+                callIdx = i;
+            }
+        }
+        if (callIdx < 0) {
+            if (o.Any(i => Calls(i, "AutomaticRenewValidation") || Calls(i, "CheckECUValidationStatus")))
+                throw new InvalidOperationException("ExecuteIPBEcuValidation missing ExecuteEcuValidationViaBusinessServiceProgrammes fallback.");
+            return null;
+        }
+        if (callIdx < 2 || callIdx + 1 >= o.Length ||
+            o[callIdx - 2].OpCode != OpCodes.Ldarg_0 ||
+            o[callIdx + 1].OpCode != OpCodes.Br)
+            throw new InvalidOperationException("Unexpected ExecuteIPBEcuValidation fallback layout.");
+        VariableDefinition sessLocal = GetLoadedLocal(m, o[callIdx - 1]);
+        if (sessLocal == null || !sessLocal.VariableType.Name.EndsWith("ProgrammingSession", StringComparison.Ordinal))
+            throw new InvalidOperationException("Unexpected session local in ExecuteIPBEcuValidation.");
+
+        Instruction origCallStart = o[callIdx - 2];
+        Instruction storeTarget = (Instruction)o[callIdx + 1].Operand;
+        MethodReference hook = Hook(module, helper, "ConsumeEcuValidationAborted");
+        ILProcessor il = m.Body.GetILProcessor();
+        Instruction firstNew = il.Create(OpCodes.Ldloc, sessLocal);
+        InsertBefore(m, origCallStart, new[] {
+            firstNew,
+            il.Create(OpCodes.Call, hook),
+            il.Create(OpCodes.Brfalse, origCallStart),
+            il.Create(OpCodes.Ldc_I4_0),
+            il.Create(OpCodes.Br, storeTarget)
+        });
+        RedirectBranches(delta, origCallStart, firstNew);
+        FinalizeDelta(delta);
+        return delta;
+    }
+
+    private static Delta PatchCheckEcuValidationServer(ModuleDefinition module, MethodDefinition m)
+    {
+        MethodReference isOnlineCall = m.Body.Instructions.Select(i => i.Operand as MethodReference)
+            .FirstOrDefault(mr => mr != null && mr.Name == "IsBackendServerOnline");
+        MethodReference setOnlineCall = m.Body.Instructions.Select(i => i.Operand as MethodReference)
+            .FirstOrDefault(mr => mr != null && mr.Name == "set_IsValidationServerOnline");
+        if (isOnlineCall == null || setOnlineCall == null)
+            throw new InvalidOperationException("Unexpected CheckECUValidationServer body.");
+        if (m.Body.HasExceptionHandlers)
+            throw new InvalidOperationException("Unexpected exception handlers in CheckECUValidationServer.");
+
+        TypeDefinition broDef = isOnlineCall.ReturnType.Resolve();
+        MethodDefinition successGetter = broDef == null ? null : broDef.Methods.FirstOrDefault(x => x.Name == "get_SuccessResult" && x.Parameters.Count == 0);
+        if (successGetter == null) throw new InvalidOperationException("BoolResultObject.SuccessResult not found.");
+
+        Delta delta = new Delta(m) { FullReplacement = true };
+        ILProcessor il = m.Body.GetILProcessor();
+        InsertBefore(m, m.Body.Instructions[0], new[] {
+            il.Create(OpCodes.Ldarg_0),
+            il.Create(OpCodes.Call, module.ImportReference(successGetter)),
+            il.Create(OpCodes.Call, module.ImportReference(setOnlineCall)),
+            il.Create(OpCodes.Ret)
+        });
+        RemoveRange(delta, 0, delta.Original.Length);
+        FinalizeDelta(delta);
+        return delta;
+    }
+
+    private static Delta PatchRetrieveEcuValidationCertificates(ModuleDefinition module, TypeDefinition helper, MethodDefinition m)
+    {
+        if (!m.Body.Instructions.Any(i => Calls(i, "GetBackendServiceUrl")) ||
+            !m.Body.Instructions.Any(i => Calls(i, "PostJsonRequestToServer")))
+            throw new InvalidOperationException("Unexpected RetrieveCertificatesFromServer body.");
+        if (m.Body.HasExceptionHandlers)
+            throw new InvalidOperationException("Unexpected exception handlers in RetrieveCertificatesFromServer.");
+        GenericInstanceType retGen = m.ReturnType as GenericInstanceType;
+        if (retGen == null || !retGen.ElementType.Name.StartsWith("BoolResultObject`1", StringComparison.Ordinal) ||
+            retGen.GenericArguments.Count != 1 || retGen.GenericArguments[0].FullName != "System.String")
+            throw new InvalidOperationException("Unexpected RetrieveCertificatesFromServer return type.");
+        FieldDefinition sessionField = FindFieldInHierarchy(m.DeclaringType, new[] { "session" }, "ProgrammingSession");
+        if (sessionField == null) throw new InvalidOperationException("ECUValidationService.session missing.");
+
+        MethodReference getTypeFromHandle = module.ImportReference(typeof(Type).GetMethod("GetTypeFromHandle", new[] { typeof(RuntimeTypeHandle) }));
+        MethodReference hook = Hook(module, helper, "ReceiveEcuValidationReply");
+
+        Delta delta = new Delta(m) { FullReplacement = true };
+        ILProcessor il = m.Body.GetILProcessor();
+        InsertBefore(m, m.Body.Instructions[0], new[] {
+            il.Create(OpCodes.Ldarg_1),
+            il.Create(OpCodes.Ldarg_0),
+            il.Create(OpCodes.Ldfld, module.ImportReference(sessionField)),
+            il.Create(OpCodes.Ldtoken, module.ImportReference(m.ReturnType)),
+            il.Create(OpCodes.Call, getTypeFromHandle),
+            il.Create(OpCodes.Call, hook),
+            il.Create(OpCodes.Castclass, module.ImportReference(m.ReturnType)),
+            il.Create(OpCodes.Ret)
+        });
+        RemoveRange(delta, 0, delta.Original.Length);
+        FinalizeDelta(delta);
+        return delta;
+    }
+
+    private static List<Delta> PatchFscImport(ModuleDefinition module, TypeDefinition helper,
+        MethodDefinition dlRep, MethodDefinition dlNew, MethodDefinition checkState, MethodDefinition startMgr)
+    {
+        MethodReference getSwtRep = dlRep.Body.Instructions.Select(i => i.Operand as MethodReference)
+            .FirstOrDefault(mr => mr != null && mr.Name == "GetSWTCodes");
+        GenericInstanceType listIfscType = getSwtRep == null ? null : (getSwtRep.ReturnType as GenericInstanceType);
+        if (listIfscType == null || listIfscType.GenericArguments.Count != 1)
+            throw new InvalidOperationException("Unexpected FscImportService.DownloadRepFsc signature.");
+        TypeReference ifscTypeRef = listIfscType.GenericArguments[0];
+
+        List<Delta> deltas = new List<Delta>();
+        deltas.Add(PatchDownloadFsc(module, helper, dlRep, "TryCollectRepFscFromWatch", true, listIfscType, ifscTypeRef));
+        deltas.Add(PatchDownloadFsc(module, helper, dlNew, "ReceiveNewFscViaAuth", false, listIfscType, ifscTypeRef));
+        deltas.Add(PatchCheckFscImportState(module, helper, checkState, ifscTypeRef));
+        deltas.Add(PatchFscImportStart(module, helper, startMgr));
+        return deltas;
+    }
+
+    private static Delta PatchDownloadFsc(ModuleDefinition module, TypeDefinition helper, MethodDefinition m,
+        string hookName, bool isRepFsc, GenericInstanceType listIfscType, TypeReference ifscTypeRef)
+    {
+        MethodReference evalCall = m.Body.Instructions.Select(i => i.Operand as MethodReference)
+            .FirstOrDefault(mr => mr != null && mr.Name == "EvaluateFscs");
+        MethodReference writeCacheCall = isRepFsc
+            ? m.Body.Instructions.Select(i => i.Operand as MethodReference).FirstOrDefault(mr => mr != null && mr.Name == "WriteSWTCache")
+            : null;
+        if (evalCall == null || !m.Body.Instructions.Any(i => Calls(i, "GetSWTCodes")) || (isRepFsc && writeCacheCall == null))
+            throw new InvalidOperationException("Unexpected " + m.Name + " body.");
+        if (m.Body.HasExceptionHandlers)
+            throw new InvalidOperationException("Unexpected exception handlers in " + m.Name + ".");
+        FieldDefinition sessionField = FindFieldInHierarchy(m.DeclaringType, new[] { "session" }, "ProgrammingSession");
+        if (sessionField == null) throw new InvalidOperationException("FscImportService.session missing.");
+
+        MethodReference getTypeFromHandle = module.ImportReference(typeof(Type).GetMethod("GetTypeFromHandle", new[] { typeof(RuntimeTypeHandle) }));
+        MethodReference hook = Hook(module, helper, hookName);
+
+        Delta delta = new Delta(m) { FullReplacement = true };
+        ILProcessor il = m.Body.GetILProcessor();
+        if (isRepFsc) {
+            VariableDefinition listVar = m.Body.Variables.Count > 0 && m.Body.Variables[0].VariableType.FullName == listIfscType.FullName
+                ? m.Body.Variables[0]
+                : new VariableDefinition(module.ImportReference(listIfscType));
+            if (!m.Body.Variables.Contains(listVar)) {
+                m.Body.Variables.Add(listVar);
+                m.Body.InitLocals = true;
+            }
+            InsertBefore(m, m.Body.Instructions[0], new[] {
+                il.Create(OpCodes.Ldarg_0),
+                il.Create(OpCodes.Ldarg_0),
+                il.Create(OpCodes.Ldfld, module.ImportReference(sessionField)),
+                il.Create(OpCodes.Ldtoken, module.ImportReference(ifscTypeRef)),
+                il.Create(OpCodes.Call, getTypeFromHandle),
+                il.Create(OpCodes.Call, hook),
+                il.Create(OpCodes.Castclass, module.ImportReference(listIfscType)),
+                il.Create(OpCodes.Stloc, listVar),
+                il.Create(OpCodes.Ldarg_0),
+                il.Create(OpCodes.Ldloc, listVar),
+                il.Create(OpCodes.Ldc_I4_1),
+                il.Create(OpCodes.Call, module.ImportReference(evalCall)),
+                il.Create(OpCodes.Ldarg_0),
+                il.Create(OpCodes.Ldloc, listVar),
+                il.Create(OpCodes.Call, module.ImportReference(writeCacheCall)),
+                il.Create(OpCodes.Ret)
+            });
+        } else {
+            InsertBefore(m, m.Body.Instructions[0], new[] {
+                il.Create(OpCodes.Ldarg_0),
+                il.Create(OpCodes.Ldarg_0),
+                il.Create(OpCodes.Ldarg_0),
+                il.Create(OpCodes.Ldfld, module.ImportReference(sessionField)),
+                il.Create(OpCodes.Ldtoken, module.ImportReference(ifscTypeRef)),
+                il.Create(OpCodes.Call, getTypeFromHandle),
+                il.Create(OpCodes.Call, hook),
+                il.Create(OpCodes.Castclass, module.ImportReference(listIfscType)),
+                il.Create(OpCodes.Ldc_I4_0),
+                il.Create(OpCodes.Call, module.ImportReference(evalCall)),
+                il.Create(OpCodes.Ret)
+            });
+        }
+        RemoveRange(delta, 0, delta.Original.Length);
+        FinalizeDelta(delta);
+        return delta;
+    }
+
+    private static Delta PatchCheckFscImportState(ModuleDefinition module, TypeDefinition helper,
+        MethodDefinition m, TypeReference ifscTypeRef)
+    {
+        if (!m.Body.Instructions.Any(i => Calls(i, "ShowImportNewItemsPage")) ||
+            !m.Body.Instructions.Any(i => Calls(i, "ShowImportManualPage")) ||
+            !m.Body.Instructions.Any(i => Calls(i, "Validate")) ||
+            !m.Body.Instructions.Any(i => Calls(i, "FillTalWithFsc")) ||
+            !m.Body.Instructions.Any(i => Calls(i, "CheckIbac")))
+            throw new InvalidOperationException("Unexpected CheckFscImportState body.");
+
+        FieldDefinition svcField = FindFieldInHierarchy(m.DeclaringType, new[] { "service" }, "FscImportService");
+        FieldDefinition sessField = FindFieldInHierarchy(m.DeclaringType, new[] { "programmingSession", "session" }, "ProgrammingSession");
+        MethodReference setStateCall = m.Body.Instructions.Select(i => i.Operand as MethodReference)
+            .FirstOrDefault(mr => mr != null && mr.Name == "set_State");
+        if (svcField == null || sessField == null || setStateCall == null)
+            throw new InvalidOperationException("FscImportManager fields missing.");
+
+        ExpandBranches(m);
+        Delta delta = new Delta(m);
+        Instruction[] o = delta.Original;
+
+        int newItemsIdx = -1;
+        int manualIdx = -1;
+        int validateIdx = -1;
+        for (int i = 0; i < o.Length; i++) {
+            if (Calls(o[i], "ShowImportNewItemsPage") && newItemsIdx < 0) newItemsIdx = i;
+            else if (Calls(o[i], "ShowImportManualPage") && manualIdx < 0) manualIdx = i;
+            else if (Calls(o[i], "Validate") && validateIdx < 0) validateIdx = i;
+        }
+        if (newItemsIdx < 1 || manualIdx < 1 || validateIdx < 2 ||
+            o[newItemsIdx - 1].OpCode != OpCodes.Ldarg_0 ||
+            o[manualIdx - 1].OpCode != OpCodes.Ldarg_0 ||
+            newItemsIdx + 1 >= o.Length || manualIdx + 1 >= o.Length ||
+            (o[newItemsIdx + 1].OpCode != OpCodes.Br && o[newItemsIdx + 1].OpCode != OpCodes.Br_S) ||
+            (o[manualIdx + 1].OpCode != OpCodes.Br && o[manualIdx + 1].OpCode != OpCodes.Br_S))
+            throw new InvalidOperationException("Unexpected CheckFscImportState switch layout.");
+
+        Instruction completedLabel = null;
+        for (int i = validateIdx - 1; i >= 0; i--) {
+            if (o[i].OpCode == OpCodes.Ldarg_0) { completedLabel = o[i]; break; }
+        }
+        if (completedLabel == null) throw new InvalidOperationException("CheckFscImportState completed target missing.");
+
+        Instruction leaveTarget = (Instruction)o[newItemsIdx + 1].Operand;
+        MethodReference getTypeFromHandle = module.ImportReference(typeof(Type).GetMethod("GetTypeFromHandle", new[] { typeof(RuntimeTypeHandle) }));
+        MethodReference hook = Hook(module, helper, "HandleInteractiveFscImport");
+        ILProcessor il = m.Body.GetILProcessor();
+
+        Instruction firstAfterLdarg = il.Create(OpCodes.Dup);
+        Instruction abortTarget = il.Create(OpCodes.Ldarg_0);
+        InsertAfter(m, o[newItemsIdx - 1], new[] {
+            firstAfterLdarg,
+            il.Create(OpCodes.Ldfld, module.ImportReference(svcField)),
+            il.Create(OpCodes.Ldarg_0),
+            il.Create(OpCodes.Ldfld, module.ImportReference(sessField)),
+            il.Create(OpCodes.Ldtoken, module.ImportReference(ifscTypeRef)),
+            il.Create(OpCodes.Call, getTypeFromHandle),
+            il.Create(OpCodes.Call, hook),
+            il.Create(OpCodes.Brfalse, abortTarget),
+            il.Create(OpCodes.Ldarg_0),
+            il.Create(OpCodes.Ldc_I4_5),
+            il.Create(OpCodes.Call, module.ImportReference(setStateCall)),
+            il.Create(OpCodes.Br, completedLabel),
+            abortTarget,
+            il.Create(OpCodes.Ldc_I4_4),
+            il.Create(OpCodes.Call, module.ImportReference(setStateCall)),
+            il.Create(OpCodes.Br, leaveTarget)
+        });
+        InsertAfter(m, o[manualIdx - 1], new[] {
+            il.Create(OpCodes.Br, firstAfterLdarg)
+        });
+        RemoveRange(delta, newItemsIdx, newItemsIdx + 2);
+        RemoveRange(delta, manualIdx, manualIdx + 2);
+        FinalizeDelta(delta);
+        return delta;
+    }
+
+    private static Delta PatchFscImportStart(ModuleDefinition module, TypeDefinition helper, MethodDefinition m)
+    {
+        if (!m.Body.Instructions.Any(i => Calls(i, "DownloadRepFsc")) ||
+            !m.Body.Instructions.Any(i => Calls(i, "CheckFscImportState")) ||
+            !m.Body.Instructions.Any(i => Calls(i, "InteractionWizardController", "Start")))
+            throw new InvalidOperationException("Unexpected FscImportManager.Start body.");
+        FieldDefinition sessField = FindFieldInHierarchy(m.DeclaringType, new[] { "programmingSession", "session" }, "ProgrammingSession");
+        if (sessField == null) throw new InvalidOperationException("FscImportManager.programmingSession missing.");
+
+        ExpandBranches(m);
+        Delta delta = new Delta(m);
+        Instruction[] o = delta.Original;
+        int startCallIdx = -1;
+        for (int i = 0; i < o.Length; i++) {
+            if (Calls(o[i], "InteractionWizardController", "Start")) { startCallIdx = i; break; }
+        }
+        int beqIdx = -1;
+        for (int i = startCallIdx - 1; i >= 0; i--) {
+            if (o[i].OpCode == OpCodes.Beq || o[i].OpCode == OpCodes.Beq_S) { beqIdx = i; break; }
+        }
+        if (beqIdx < 0 || beqIdx + 1 >= o.Length)
+            throw new InvalidOperationException("FscImportManager.Start state check missing.");
+
+        Instruction wizardStart = o[beqIdx + 1];
+        Instruction skipTarget = (Instruction)o[beqIdx].Operand;
+        MethodReference hook = Hook(module, helper, "ConsumeFscAborted");
+        ILProcessor il = m.Body.GetILProcessor();
+        Instruction firstNew = il.Create(OpCodes.Ldarg_0);
+        InsertBefore(m, wizardStart, new[] {
+            firstNew,
+            il.Create(OpCodes.Ldfld, module.ImportReference(sessField)),
+            il.Create(OpCodes.Call, hook),
+            il.Create(OpCodes.Brtrue, skipTarget)
+        });
+        RedirectBranches(delta, wizardStart, firstNew);
+        FinalizeDelta(delta);
+        return delta;
+    }
+
+    private static FieldDefinition FindFieldInHierarchy(TypeDefinition type, string[] preferredNames, string typeSuffix)
+    {
+        for (TypeDefinition cur = type; cur != null; cur = cur.BaseType != null ? cur.BaseType.Resolve() : null) {
+            FieldDefinition byName = null;
+            for (int i = 0; i < preferredNames.Length && byName == null; i++) {
+                byName = cur.Fields.FirstOrDefault(f => f.Name == preferredNames[i]);
+            }
+            if (byName != null) return byName;
+            List<FieldDefinition> byType = cur.Fields.Where(f => f.FieldType.Name.EndsWith(typeSuffix, StringComparison.Ordinal)).ToList();
+            if (byType.Count == 1) return byType[0];
+        }
+        return null;
+    }
+
+    private static void FinalizeDelta(Delta delta)
+    {
+        if (!delta.FullReplacement && delta.Removed.Count > 0)
+            CheckNoExternalBranchesInto(delta, delta.Removed);
+        delta.VerifyNativeProjection();
+    }
+
     internal static string Fingerprint(MethodDefinition m)
     {
         if (!m.HasBody) return "no-body:" + m.Attributes + ":" + m.ImplAttributes;
@@ -1346,6 +1822,80 @@ internal static class PatchTool
                         Delta d = PatchPsdzAosSec4Diag(prog, helper, reg);
                         moduleDeltas["RheingoldProgramming.dll"].Add(d);
                         methods.Add("RheingoldProgramming.dll::" + d.Method.FullName);
+                        return "Applied";
+                    });
+
+                    ApplyCapability(report, "SecureCoding", modules, moduleDeltas, delegate(List<string> methods) {
+                        ModuleDefinition prog;
+                        if (!modules.TryGetValue("RheingoldProgramming.dll", out prog)) return "NotPresent";
+                        TypeDefinition logic = FindType(prog, "BMW.Rheingold.Programming.Controller.SecureCoding.SecureCodingLogic");
+                        if (logic == null) return "NotPresent";
+                        MethodDefinition calc = logic.Methods.FirstOrDefault(m => m.Name == "CalculateAndSignNcd" && m.Parameters.Count == 1 && m.Parameters[0].ParameterType.FullName == "System.String" && m.HasBody);
+                        if (calc == null) {
+                            if (logic.Methods.Any(m => m.Name == "CalculateAndSignNcd" && m.HasBody))
+                                throw new InvalidOperationException("Unsupported SecureCodingLogic.CalculateAndSignNcd signature.");
+                            return "NotPresent";
+                        }
+                        TypeDefinition stateType = FindType(prog, "BMW.Rheingold.Programming.ProgrammingEngine.States.CalculateNCDState");
+                        MethodDefinition stateHandle = stateType == null ? null : stateType.Methods.FirstOrDefault(m => m.Name == "Handle" && m.Parameters.Count == 1 && m.HasBody);
+                        TypeDefinition actionType = FindType(prog, "BMW.Rheingold.Programming.Controller.SecureCoding.Actions.RequestOnlineNcdCalculationAction");
+                        MethodDefinition actionMethod = actionType == null ? null : actionType.Methods.FirstOrDefault(m => m.Name == "RequestOnlineNcdCalculationAndDisplayResult" && m.Parameters.Count == 0 && m.HasBody);
+                        if (stateHandle == null || actionMethod == null)
+                            throw new InvalidOperationException("SecureCoding callers missing.");
+                        List<Delta> deltas = PatchSecureCoding(prog, helper, calc, stateHandle, actionMethod);
+                        moduleDeltas["RheingoldProgramming.dll"].AddRange(deltas);
+                        foreach (Delta d in deltas) methods.Add("RheingoldProgramming.dll::" + d.Method.FullName);
+                        return "Applied";
+                    });
+
+                    ApplyCapability(report, "EcuValidation", modules, moduleDeltas, delegate(List<string> methods) {
+                        ModuleDefinition prog;
+                        if (!modules.TryGetValue("RheingoldProgramming.dll", out prog)) return "NotPresent";
+                        TypeDefinition evs = FindType(prog, "BMW.Rheingold.Programming.Common.ECUValidationService");
+                        if (evs == null) return "NotPresent";
+                        MethodDefinition checkServer = evs.Methods.FirstOrDefault(m => m.Name == "CheckECUValidationServer" && m.Parameters.Count == 0 && m.HasBody);
+                        MethodDefinition retrieve = evs.Methods.FirstOrDefault(m => m.Name == "RetrieveCertificatesFromServer" && m.Parameters.Count == 1 && m.Parameters[0].ParameterType.FullName == "System.String" && m.HasBody);
+                        if (checkServer == null && retrieve == null) {
+                            if (evs.Methods.Any(m => m.HasBody && (m.Name == "CheckECUValidationServer" || m.Name == "RetrieveCertificatesFromServer")))
+                                throw new InvalidOperationException("Unsupported ECUValidationService method signatures.");
+                            return "NotPresent";
+                        }
+                        if (checkServer == null || retrieve == null)
+                            throw new InvalidOperationException("ECUValidationService methods incomplete.");
+                        TypeDefinition progSvc = FindType(prog, "BMW.Rheingold.Programming.ProgrammingService");
+                        MethodDefinition ipb = progSvc == null ? null : progSvc.Methods.FirstOrDefault(m => m.Name == "ExecuteIPBEcuValidation" && m.HasBody);
+                        List<Delta> deltas = PatchEcuValidation(prog, helper, checkServer, retrieve, ipb);
+                        moduleDeltas["RheingoldProgramming.dll"].AddRange(deltas);
+                        foreach (Delta d in deltas) methods.Add("RheingoldProgramming.dll::" + d.Method.FullName);
+                        return "Applied";
+                    });
+
+                    ApplyCapability(report, "FscImport", modules, moduleDeltas, delegate(List<string> methods) {
+                        ModuleDefinition prog;
+                        if (!modules.TryGetValue("RheingoldProgramming.dll", out prog)) return "NotPresent";
+                        TypeDefinition fscSvc = FindType(prog, "BMW.Rheingold.Programming.Common.FscImportService");
+                        TypeDefinition fscMgr = FindType(prog, "BMW.Rheingold.Programming.Controller.FscImportManager");
+                        if (fscSvc == null && fscMgr == null) return "NotPresent";
+                        if (fscSvc == null || fscMgr == null) {
+                            bool hasSvc = fscSvc != null && fscSvc.Methods.Any(m => m.HasBody && (m.Name == "DownloadRepFsc" || m.Name == "DownloadNewFsc"));
+                            bool hasMgr = fscMgr != null && fscMgr.Methods.Any(m => m.HasBody && m.Name == "CheckFscImportState");
+                            if (!hasSvc && !hasMgr) return "NotPresent";
+                            throw new InvalidOperationException("Incomplete FscImport types.");
+                        }
+                        MethodDefinition dlRep = fscSvc.Methods.FirstOrDefault(m => m.Name == "DownloadRepFsc" && m.Parameters.Count == 0 && m.HasBody);
+                        MethodDefinition dlNew = fscSvc.Methods.FirstOrDefault(m => m.Name == "DownloadNewFsc" && m.Parameters.Count == 0 && m.HasBody);
+                        if (dlRep == null && dlNew == null) {
+                            if (fscSvc.Methods.Any(m => m.HasBody && (m.Name == "DownloadRepFsc" || m.Name == "DownloadNewFsc")))
+                                throw new InvalidOperationException("Unsupported FscImportService method signatures.");
+                            return "NotPresent";
+                        }
+                        MethodDefinition checkState = fscMgr.Methods.FirstOrDefault(m => m.Name == "CheckFscImportState" && m.Parameters.Count == 0 && m.HasBody);
+                        MethodDefinition startMgr = fscMgr.Methods.FirstOrDefault(m => m.Name == "Start" && m.Parameters.Count == 3 && m.HasBody);
+                        if (dlRep == null || dlNew == null || checkState == null || startMgr == null)
+                            throw new InvalidOperationException("FscImport methods incomplete.");
+                        List<Delta> deltas = PatchFscImport(prog, helper, dlRep, dlNew, checkState, startMgr);
+                        moduleDeltas["RheingoldProgramming.dll"].AddRange(deltas);
+                        foreach (Delta d in deltas) methods.Add("RheingoldProgramming.dll::" + d.Method.FullName);
                         return "Applied";
                     });
 

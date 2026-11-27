@@ -212,6 +212,9 @@ internal static class UiSmoke
             RunResultWindow(true, true, false);
             RunResultWindow(false, true, false);
             RunResultWindow(false, true, true);
+            CapturePhase1Badge("SecureCoding", "{\"fa\":\"<fa/>\",\"calcEcuData\":{\"ecuData\":[{\"btld\":\"btld_00001234_001_001_001\",\"cafd\":[\"cafd_0000aaaa_001_001_001\"]}]}}", "request.json", "authwindow-securecoding");
+            CapturePhase1Badge("EcuValidation", "{\"vin\":\"TEST0000000000000\",\"ecuValidationRequest\":[{\"ecu\":\"IPB\"}]}", "ValidationRequest.json", "authwindow-ecuvalidation");
+            CapturePhase1Badge("FscActivate", "{\"vin\":\"TEST0000000000000\",\"needed\":[{\"appNo\":\"009C\",\"upgradeIndex\":\"0001\"},{\"appNo\":\"00A0\",\"upgradeIndex\":\"0001\"}]}", "FscRequest.json", "authwindow-fscactivate");
             app.Shutdown();
             Console.WriteLine("UI smoke passed. Evidence: " + root);
             return 0;
@@ -424,6 +427,31 @@ internal static class UiSmoke
             }
             catch (Exception error) { failure = error; }
             finally { window.Close(); }
+        };
+        window.Loaded += delegate { timer.Start(); };
+        window.ShowDialog(); timer.Stop();
+        if (failure != null) throw failure;
+    }
+
+    private static void CapturePhase1Badge(string kind, string payload, string fileName, string shotName)
+    {
+        Strings.CurrentLanguage = UiLanguage.ZhCn;
+        UserSettings testSettings = new UserSettings { Language = "zh-CN", TimeoutSeconds = 600, WatchEnabled = false };
+        AuthRequest request = AuthRequest.Create(kind, payload, Encoding.UTF8.GetBytes(payload), "TEST0000000000000", fileName);
+        AuthWindow window = new AuthWindow(request, new CaptureStore(Path.Combine(root, "sessions")),
+            delegate(string text) { return new PreparedReply(); },
+            CancellationToken.None, AuthWindow.ReplyTimeout, testSettings);
+        window.WindowStartupLocation = WindowStartupLocation.CenterScreen;
+        DispatcherTimer timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(200) };
+        timer.Tick += async delegate {
+            timer.Stop();
+            try {
+                await System.Threading.Tasks.Task.Delay(150);
+                Assert(Children(window).OfType<TextBlock>().Any(t => t.Text == "TEST0000000000000"), kind + " dialog displays VIN");
+                CaptureWindow(window, shotName);
+                Click(window, "取消");
+            }
+            catch (Exception error) { failure = error; window.Close(); }
         };
         window.Loaded += delegate { timer.Start(); };
         window.ShowDialog(); timer.Stop();

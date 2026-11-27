@@ -272,7 +272,503 @@ internal static class AdapterTests
     private static int Main()
     {
         string root=Path.Combine(Path.GetTempPath(),"IstaManualAdapter-"+Guid.NewGuid().ToString("N"));Directory.CreateDirectory(root);
-        try { NativeJson(); RejectionsAndToken(); TokenContracts(); LocalizationAndStrictJson(); CertificateExchange(root); Registry(root); ContextGetter(); count+=ReviewTests.Run(root); count+=ResultTests.Run(root); count+=Sec4DiagResultTests.Run(root); count+=SfaPackageTests.Run(root); count+=ProtectionReplyTests.Run(root); count+=SfaPlanningTests.Run(); count+=ProtectionLifecycleTests.Run(root); Console.WriteLine("Passed " + count + " adapter checks. Synthetic evidence: "+root); return 0; }
+        try { NativeJson(); RejectionsAndToken(); TokenContracts(); LocalizationAndStrictJson(); CertificateExchange(root); Registry(root); ContextGetter(); count+=RunPhase1AdapterTests(root); count+=ReviewTests.Run(root); count+=ResultTests.Run(root); count+=Sec4DiagResultTests.Run(root); count+=SfaPackageTests.Run(root); count+=ProtectionReplyTests.Run(root); count+=SfaPlanningTests.Run(); count+=ProtectionLifecycleTests.Run(root); Console.WriteLine("Passed " + count + " adapter checks. Synthetic evidence: "+root); return 0; }
         catch (Exception error) { Console.Error.WriteLine(error); return 1; }
     }
+
+    private static int RunPhase1AdapterTests(string root)
+    {
+        int added = 0;
+        Action<bool, string> verify = delegate(bool cond, string msg) { Check(cond, msg); added++; };
+        Action<Action, string> deny = delegate(Action act, string msg) { Reject(act, msg); added++; };
+
+        string[] phase1Keys = {
+            "KindSecureCoding", "KindEcuValidation", "KindFscActivate", "FilterFscReply",
+            "ErrZipNoNcd", "ErrZipNoFsc", "ErrFscNeedCert", "ErrFscInvalid", "ErrFscMismatch",
+            "ErrScStatus", "ErrEcuValStatus", "StatusMultiFilesSelected"
+        };
+        UiLanguage[] langs = { Strings.ParseLanguage("zh-CN"), Strings.ParseLanguage("en-US"), Strings.ParseLanguage("ja-JP") };
+        UiLanguage origLang = Strings.CurrentLanguage;
+        try {
+            foreach (UiLanguage lang in langs) {
+                Strings.CurrentLanguage = lang;
+                foreach (string key in phase1Keys) {
+                    string val = Strings.Get(key);
+                    verify(!string.IsNullOrEmpty(val) && val != key, "localization has " + key + " for " + lang);
+                }
+            }
+        }
+        finally { Strings.CurrentLanguage = origLang; }
+
+        string scReqPath = Path.Combine(root, "sc_request.json");
+        string scReqJson = "{\"fa\":\"<fa/>\",\"testerNo\":\"1\",\"vpc\":\"abc\",\"calcEcuData\":{\"ecuData\":[{\"btld\":\"btld_00001234_001_001_001\",\"cafd\":[\"cafd_0000aaaa_001_001_001\",\"cafd_0000bbbb_001_001_001\"]}]}}";
+        File.WriteAllText(scReqPath, scReqJson, new UTF8Encoding(false));
+        AuthRequest scReq = EntryPoints.ConsumeDirectReplyAborted(null) ? null : CreateScReq(scReqPath, Vin);
+        RequestSummary scSum = RequestSummaryHelper.Summarize(scReq);
+        verify(scSum.KindLabel == Strings.Get("KindSecureCoding") && scSum.TargetsSummary.Contains("btld_00001234_001_001_001") && scSum.TargetsSummary.Contains("2 CAFD"),
+            "SecureCoding summary extracts kind and CAFD targets");
+
+        string sampleNcdB64 = Convert.ToBase64String(new byte[] { 0x01, 0x02, 0x03, 0x04 });
+        string scGoodJson = "{\"vin17\":\"" + Vin + "\",\"status\":{\"code\":\"0200\",\"errorMessage\":\"\",\"appErrorId\":\"\"},\"signedNcd\":[{\"btld\":\"btld_00001234\",\"cafd\":\"cafd_0000aaaa\",\"ncd\":\"" + sampleNcdB64 + "\"}]}";
+        SecureCodingReplyPayload scFormA = ReplyAdapter.ParseSecureCoding(scReq, scGoodJson);
+        verify(!scFormA.IsPrecomputedZip && scFormA.Vin17 == Vin, "SecureCoding Form A accepts valid SCB ResponseJson");
+
+        string scUpperDataMemberJson = "{\"vin17\":\"" + Vin + "\",\"status\":{\"code\":\"0200\",\"errorMessage\":\"\",\"appErrorId\":\"\"},\"signedNcd\":[{\"BTLD-SGBM-NO\":\"btld_00001234\",\"CAFD-SGBM-ID\":\"cafd_0000aaaa\",\"ncd\":\"" + sampleNcdB64 + "\"}]}";
+        SecureCodingReplyPayload scFormANativeKeys = ReplyAdapter.ParseSecureCoding(scReq, scUpperDataMemberJson);
+        verify(!scFormANativeKeys.IsPrecomputedZip && scFormANativeKeys.Vin17 == Vin, "SecureCoding Form A accepts native BTLD-SGBM-NO and CAFD-SGBM-ID keys");
+
+        deny(delegate { ReplyAdapter.ParseSecureCoding(scReq, ""); }, "SecureCoding rejects empty reply");
+        deny(delegate { ReplyAdapter.ParseSecureCoding(scReq, scGoodJson.Replace(Vin, "TEST0000000000999")); }, "SecureCoding rejects VIN mismatch");
+        deny(delegate { ReplyAdapter.ParseSecureCoding(scReq, scGoodJson.Replace("\"0200\"", "\"0300\"")); }, "SecureCoding rejects non-0200 status");
+        deny(delegate { ReplyAdapter.ParseSecureCoding(scReq, "{\"vin17\":\"" + Vin + "\",\"vin17\":\"" + Vin + "\",\"status\":{\"code\":\"0200\"},\"signedNcd\":[{\"btld\":\"b\",\"cafd\":\"c\",\"ncd\":\"" + sampleNcdB64 + "\"}]}"); }, "SecureCoding rejects duplicate JSON keys");
+        deny(delegate { ReplyAdapter.ParseSecureCoding(scReq, "{\"vin17\":\"" + Vin + "\",\"status\":{\"code\":\"0200\"},\"signedNcd\":[]}"); }, "SecureCoding rejects empty signedNcd array");
+        deny(delegate { ReplyAdapter.ParseSecureCoding(scReq, scGoodJson.Replace("\"btld_00001234\"", "\"..\\\\..\\\\evil\"")); }, "SecureCoding Form A rejects path traversal in BTLD");
+        verify(scFormA.ResponseJsonText.Contains("\"BTLD-SGBM-NO\":\"btld_00001234\"") && scFormA.ResponseJsonText.Contains("\"CAFD-SGBM-ID\":\"cafd_0000aaaa\""),
+            "SecureCoding Form A normalizes btld/cafd aliases into canonical DataMember keys");
+        SecureCodingReplyPayload scHexVpc = ReplyAdapter.ParseSecureCoding(scReq, scUpperDataMemberJson.Replace("\"signedNcd\"", "\"vpcResponse\":\"01A2B3C4\",\"signedNcd\""));
+        verify(scHexVpc.ResponseJsonText.Contains("\"vpcResponse\":\"01A2B3C4\""), "SecureCoding Form A accepts non-Base64 hex vpcResponse verbatim");
+
+        string scZipPath = Path.Combine(root, "sc_offline.zip");
+        WriteZipFile(scZipPath, new System.Collections.Generic.Dictionary<string, byte[]> {
+            { "ncd/" + Vin + "/cafd_0000aaaa_001_001_001.ncd", new byte[] { 0x10, 0x20, 0x30 } },
+            { "ncd/" + Vin + "/cafd_0000bbbb_001_001_001.ncd", new byte[] { 0x40, 0x50, 0x60 } },
+            { "fp_backend.xml", Encoding.UTF8.GetBytes("<fp><ok/></fp>") },
+            { "vpc_crc.txt", Encoding.UTF8.GetBytes("01A2B3C4") }
+        });
+        string[] scZipPayloads = ReplyFileLoader.LoadCandidatesForKind(new[] { scZipPath }, "SecureCoding");
+        verify(scZipPayloads.Length == 1 && scZipPayloads[0].Contains("\"__bridgeBundle\":\"ncdzip\""), "ReplyFileLoader packs Form B .ncd .zip cleanly");
+        SecureCodingReplyPayload scFormB = ReplyAdapter.ParseSecureCoding(scReq, scZipPayloads[0]);
+        verify(scFormB.IsPrecomputedZip && scFormB.NcdFiles.ContainsKey("cafd_0000aaaa_001_001_001.ncd") && !string.IsNullOrEmpty(scFormB.FpBase64) && scFormB.VpcResponse == "01A2B3C4",
+            "SecureCoding Form B parses precomputed .ncd .zip + fp.xml + verbatim vpcResponse");
+
+        string scMissingCafdZip = Path.Combine(root, "sc_missing_cafd.zip");
+        WriteZipFile(scMissingCafdZip, new System.Collections.Generic.Dictionary<string, byte[]> {
+            { "ncd/" + Vin + "/cafd_00009999_001_001_001.ncd", new byte[] { 0x01, 0x02 } }
+        });
+        deny(delegate { ReplyAdapter.ParseSecureCodingZip(scReq, File.ReadAllBytes(scMissingCafdZip)); }, "SecureCoding Form B rejects ZIP missing requested calcEcuData CAFD");
+
+        string scTraversalZip = Path.Combine(root, "sc_slip.zip");
+        WriteZipFile(scTraversalZip, new System.Collections.Generic.Dictionary<string, byte[]> {
+            { "../evil.ncd", new byte[] { 1, 2 } }
+        });
+        deny(delegate { ReplyAdapter.ParseSecureCodingZip(scReq, File.ReadAllBytes(scTraversalZip)); }, "SecureCoding zip rejects path traversal");
+
+        string scWrongVinZip = Path.Combine(root, "sc_badvin.zip");
+        WriteZipFile(scWrongVinZip, new System.Collections.Generic.Dictionary<string, byte[]> {
+            { "WBA99999999999999/cafd_0000aaaa.ncd", new byte[] { 1, 2 } }
+        });
+        deny(delegate { ReplyAdapter.ParseSecureCodingZip(scReq, File.ReadAllBytes(scWrongVinZip)); }, "SecureCoding zip rejects mismatched VIN segment");
+
+        string scNoNcdZip = Path.Combine(root, "sc_empty_ncd.zip");
+        WriteZipFile(scNoNcdZip, new System.Collections.Generic.Dictionary<string, byte[]> {
+            { "fp_backend.xml", Encoding.UTF8.GetBytes("<fp/>") }
+        });
+        deny(delegate { ReplyAdapter.ParseSecureCodingZip(scReq, File.ReadAllBytes(scNoNcdZip)); }, "SecureCoding zip rejects missing .ncd files");
+
+        string scXxeZip = Path.Combine(root, "sc_xxe.zip");
+        WriteZipFile(scXxeZip, new System.Collections.Generic.Dictionary<string, byte[]> {
+            { "cafd_0000aaaa.ncd", new byte[] { 1, 2 } },
+            { "fp_backend.xml", Encoding.UTF8.GetBytes("<!DOCTYPE x [<!ENTITY e SYSTEM \"file:///c:/windows/win.ini\">]><fp>&e;</fp>") }
+        });
+        deny(delegate { ReplyAdapter.ParseSecureCodingZip(scReq, File.ReadAllBytes(scXxeZip)); }, "SecureCoding zip rejects XXE DTD in fp.xml");
+
+        string scZeroEntryZip = Path.Combine(root, "sc_zero_entry.zip");
+        WriteZipFile(scZeroEntryZip, new System.Collections.Generic.Dictionary<string, byte[]> {
+            { "cafd_0000aaaa.ncd", new byte[0] }
+        });
+        try {
+            ReplyAdapter.ParseSecureCodingZip(scReq, File.ReadAllBytes(scZeroEntryZip));
+            Check(false, "SecureCoding 0-byte zip entry throws");
+        }
+        catch (InvalidOperationException ex) {
+            verify(String.Equals(ex.Message, Strings.Get("ErrReplyIncomplete"), StringComparison.Ordinal),
+                "SecureCoding 0-byte zip entry throws ErrReplyIncomplete instead of ErrZipTooLarge");
+        }
+
+        string evReqPayload = "{\"vin\":\"" + Vin + "\",\"ecuValidationRequest\":[{\"ecu\":\"IPB\"}]}";
+        AuthRequest evReq = AuthRequest.Create("EcuValidation", evReqPayload, Encoding.UTF8.GetBytes(evReqPayload), Vin, "ValidationRequest.json");
+        RequestSummary evSum = RequestSummaryHelper.Summarize(evReq);
+        verify(evSum.KindLabel == Strings.Get("KindEcuValidation") && evSum.TargetsSummary == "1 ECU", "EcuValidation summary displays ECU count");
+        string evGoodJson = "{\"vin17\":\"" + Vin + "\",\"status\":{\"code\":\"0200\"},\"bindings\":[{\"ecu\":\"IPB\"}]}";
+        verify(ReplyAdapter.ParseEcuValidation(evReq, evGoodJson) == evGoodJson, "EcuValidation accepts valid response JSON");
+        deny(delegate { ReplyAdapter.ParseEcuValidation(evReq, "{}"); }, "EcuValidation rejects empty JSON object");
+        deny(delegate { ReplyAdapter.ParseEcuValidation(evReq, "{\"vin17\":\"" + Vin + "\",\"vin17\":\"" + Vin + "\",\"bindings\":[]}"); }, "EcuValidation rejects duplicate JSON keys");
+        deny(delegate { ReplyAdapter.ParseEcuValidation(evReq, "{\"ecuValidationResponse\":{\"vin17\":\"WBA00000000000001\"},\"status\":\"OK\"}"); }, "EcuValidation rejects nested VIN mismatch");
+        deny(delegate { ReplyAdapter.ParseEcuValidation(evReq, "{\"vin17\":\"" + Vin + "\",\"status\":{\"code\":\"500\"}}"); }, "EcuValidation rejects failure status");
+        deny(delegate { ReplyAdapter.ParseEcuValidation(evReq, "{\"foo\":\"bar\"}"); }, "EcuValidation rejects unrelated JSON object");
+
+        string largeBundle = "{\"__bridgeBundle\":\"ncdzip\",\"name\":\"big.zip\",\"b64\":\"" + new string('A', 17500000) + "\"}";
+        CaptureStore largeStore = new CaptureStore(Path.Combine(root, "large-sessions"));
+        string largeSessionDir = largeStore.Save(evReq, largeBundle);
+        verify(largeStore.ReadReply(evReq, largeSessionDir).Length == largeBundle.Length, "CaptureStore.Save accepts >16MB Base64 __bridgeBundle wrapper");
+
+        System.Security.Cryptography.RSACryptoServiceProvider rsa;
+        byte[] certDer;
+        CreateSelfSignedRsaCert(out rsa, out certDer);
+        try {
+            byte[] fscBytes9C = BuildSignedFscBytes(0x009C, 0x0001, Vin, rsa);
+            byte[] fscBytesA0 = BuildSignedFscBytes(0x00A0, 0x0002, Vin, rsa);
+            string fscReqPayload = "{\"vin\":\"" + Vin + "\",\"needed\":[{\"appNo\":\"009C\",\"upgradeIndex\":\"0001\"}]}";
+            AuthRequest fscReq = AuthRequest.Create("FscActivate", fscReqPayload, Encoding.UTF8.GetBytes(fscReqPayload), Vin, "FscRequest.json");
+            RequestSummary fscSum = RequestSummaryHelper.Summarize(fscReq);
+            verify(fscSum.KindLabel == Strings.Get("KindFscActivate") && fscSum.TargetsSummary == "009C0001", "FscActivate summary extracts AppNo+UpgradeIndex");
+
+            string validXml = "<fscProvided><vinShort>" + Vin.Substring(Vin.Length - 7) + "</vinShort><fscItem><swID><applicationNo>009C</applicationNo><upgradeIndex>0001</upgradeIndex></swID><diagnoseAddr>63</diagnoseAddr><fsc code=\"Base64\">" + Convert.ToBase64String(fscBytes9C) + "</fsc></fscItem><certificate code=\"Base64\">" + Convert.ToBase64String(certDer) + "</certificate></fscProvided>";
+            FscImportReplyItem[] xmlItems = ReplyAdapter.ParseFscImport(fscReq, validXml);
+            verify(xmlItems.Length == 1 && xmlItems[0].ApplicationNoHex == "009C" && xmlItems[0].DiagnoseAddr == "63", "FscActivate parses signed BMW SWT XML");
+
+            string xxeXml = "<!DOCTYPE foo [<!ENTITY xxe SYSTEM \"file:///c:/windows/win.ini\">]>" + validXml;
+            deny(delegate { ReplyAdapter.ParseFscImport(fscReq, xxeXml); }, "FscActivate rejects XXE DTD in XML");
+
+            string fscDir = Path.Combine(root, "fsc-files");
+            Directory.CreateDirectory(fscDir);
+            string rawFscPath = Path.Combine(fscDir, "009C0001.fsc");
+            string rawDerPath = Path.Combine(fscDir, "009C0001.der");
+            File.WriteAllBytes(rawFscPath, fscBytes9C);
+            File.WriteAllBytes(rawDerPath, certDer);
+
+            string[] pairPayload = ReplyFileLoader.LoadCandidatesForKind(new[] { rawFscPath, rawDerPath }, "FscActivate");
+            FscImportReplyItem[] pairItems = ReplyAdapter.ParseFscImport(fscReq, pairPayload[0]);
+            verify(pairItems.Length == 1 && pairItems[0].CertBytes != null && pairItems[0].VinShort == Vin.Substring(Vin.Length - 7),
+                "FscActivate pairs raw .fsc + companion .der and verifies RSA-MD5 signature");
+
+            string rawOnlyDir = Path.Combine(root, "fsc-nocert");
+            Directory.CreateDirectory(rawOnlyDir);
+            string noCertFsc = Path.Combine(rawOnlyDir, "009C0001.fsc");
+            File.WriteAllBytes(noCertFsc, fscBytes9C);
+            string[] noCertPayload = ReplyFileLoader.LoadCandidatesForKind(new[] { noCertFsc }, "FscActivate");
+            deny(delegate { ReplyAdapter.ParseFscImport(fscReq, noCertPayload[0]); }, "FscActivate rejects .fsc without companion cert");
+
+            string wrongNeedPayload = ReplyFileLoader.LoadCandidatesForKind(new[] { CreateWrongZip(root, fscBytesA0, certDer) }, "FscActivate")[0];
+            deny(delegate { ReplyAdapter.ParseFscImport(fscReq, wrongNeedPayload); }, "FscActivate rejects unmatched AppNo/UpgradeIndex");
+
+            byte[] tamperedFsc = (byte[])fscBytes9C.Clone();
+            tamperedFsc[tamperedFsc.Length - 1] ^= 0xFF;
+            string badSigZip = Path.Combine(root, "fsc_badsig.zip");
+            WriteZipFile(badSigZip, new System.Collections.Generic.Dictionary<string, byte[]> {
+                { "bad.fsc", tamperedFsc },
+                { "cert.der", certDer }
+            });
+            string badSigBundle = ReplyFileLoader.LoadCandidatesForKind(new[] { badSigZip }, "FscActivate")[0];
+            deny(delegate { ReplyAdapter.ParseFscImport(fscReq, badSigBundle); }, "FscActivate rejects invalid RSA signature");
+
+            string salapaReqPayload = "{\"vin\":\"" + Vin + "\",\"needed\":[{\"appNo\":\"009C\",\"upgradeIndex\":\"0001\",\"requireCert\":true}]}";
+            AuthRequest salapaReq = AuthRequest.Create("FscActivate", salapaReqPayload, Encoding.UTF8.GetBytes(salapaReqPayload), Vin, "FscRequest.json");
+            string xmlNoCert = "<fscProvided><vinShort>" + Vin.Substring(Vin.Length - 7) + "</vinShort><fscItem><swID><applicationNo>009C</applicationNo><upgradeIndex>0001</upgradeIndex></swID><diagnoseAddr>63</diagnoseAddr><fsc code=\"Base64\">" + Convert.ToBase64String(fscBytes9C) + "</fsc></fscItem></fscProvided>";
+            deny(delegate { ReplyAdapter.ParseFscImport(salapaReq, xmlNoCert); }, "FscActivate rejects XML lacking certificate when requireCert=true (Salapa)");
+
+            string watchDir = Path.Combine(root, "fsc-watch");
+            Directory.CreateDirectory(watchDir);
+            System.Collections.Generic.List<string[]> received = new System.Collections.Generic.List<string[]>();
+            using (System.Threading.ManualResetEventSlim got = new System.Threading.ManualResetEventSlim(false))
+            using (WatchFolderMonitor mon = new WatchFolderMonitor(watchDir, fscReq, false, delegate(string[] c) { received.Add(c); got.Set(); })) {
+                File.WriteAllBytes(Path.Combine(watchDir, "car_cert.der"), certDer);
+                System.Threading.Thread.Sleep(100);
+                File.WriteAllBytes(Path.Combine(watchDir, "009C0001.fsc"), fscBytes9C);
+                mon.ScanNow();
+                verify(got.Wait(2000) && received.Count > 0 && ReplyAdapter.ParseFscImport(fscReq, received[0][0]).Length == 1,
+                    "WatchFolderMonitor detects companion .der + .fsc pair for FscActivate");
+            }
+
+            string emptyCertWatch = Path.Combine(root, "fsc-watch-emptycert");
+            Directory.CreateDirectory(emptyCertWatch);
+            File.WriteAllBytes(Path.Combine(emptyCertWatch, "00_empty.der"), new byte[0]);
+            File.WriteAllBytes(Path.Combine(emptyCertWatch, "car_cert.der"), certDer);
+            System.Collections.Generic.List<string[]> emptyCertReceived = new System.Collections.Generic.List<string[]>();
+            using (System.Threading.ManualResetEventSlim gotEmptyCert = new System.Threading.ManualResetEventSlim(false))
+            using (WatchFolderMonitor monEmptyCert = new WatchFolderMonitor(emptyCertWatch, fscReq, false, delegate(string[] c) { emptyCertReceived.Add(c); gotEmptyCert.Set(); })) {
+                File.WriteAllBytes(Path.Combine(emptyCertWatch, "009C0001.fsc"), fscBytes9C);
+                monEmptyCert.ScanNow();
+                verify(gotEmptyCert.Wait(2000) && emptyCertReceived.Count > 0 && ReplyAdapter.ParseFscImport(fscReq, emptyCertReceived[0][0]).Length == 1,
+                    "WatchFolderMonitor FscActivate skips 0-byte companion cert without aborting valid pair");
+            }
+
+            string dirtyWatchDir = Path.Combine(root, "fsc-watch-dirty");
+            Directory.CreateDirectory(dirtyWatchDir);
+            string staleOtherZip = Path.Combine(dirtyWatchDir, "00_other_car.zip");
+            WriteZipFile(staleOtherZip, new System.Collections.Generic.Dictionary<string, byte[]> {
+                { "WBA99999999999999/other.xml", Encoding.UTF8.GetBytes("<fscProvided><vinShort>9999999</vinShort></fscProvided>") }
+            });
+            File.WriteAllText(Path.Combine(dirtyWatchDir, "01_stale_invalid.xml"), "<broken/>", Encoding.UTF8);
+            System.Collections.Generic.List<string[]> dirtyReceived = new System.Collections.Generic.List<string[]>();
+            using (System.Threading.ManualResetEventSlim gotDirty = new System.Threading.ManualResetEventSlim(false))
+            using (WatchFolderMonitor monDirty = new WatchFolderMonitor(dirtyWatchDir, fscReq, false, delegate(string[] c) { dirtyReceived.Add(c); gotDirty.Set(); })) {
+                File.WriteAllText(Path.Combine(dirtyWatchDir, "z_valid.xml"), validXml, Encoding.UTF8);
+                monDirty.ScanNow();
+                verify(gotDirty.Wait(2000) && dirtyReceived.Count > 0 && ReplyAdapter.ParseFscImport(fscReq, dirtyReceived[0][0]).Length == 1,
+                    "WatchFolderMonitor FscActivate isolates stale wrong-VIN/invalid files from newly dropped valid FSC");
+            }
+
+            byte[] largeNcdData = new byte[13000000];
+            largeNcdData[0] = 0xAA; largeNcdData[largeNcdData.Length - 1] = 0xBB;
+            byte[] largeScZip = BuildStoredZipBytes(
+                "ncd/" + Vin + "/cafd_0000aaaa_001_001_001.ncd", largeNcdData,
+                "ncd/" + Vin + "/cafd_0000bbbb_001_001_001.ncd", new byte[] { 0x05, 0x06 },
+                "fp.xml", Encoding.UTF8.GetBytes("<fa />"));
+            string largeNcdBundle = "{\"__bridgeBundle\":\"ncdzip\",\"name\":\"large.zip\",\"b64\":\"" + Convert.ToBase64String(largeScZip) + "\"}";
+            verify(largeNcdBundle.Length > 16 * 1024 * 1024, "Large ncdzip bundle string exceeds 16 MB Base64 char threshold");
+            SecureCodingReplyPayload largeScParsed = ReplyAdapter.ParseSecureCoding(scReq, largeNcdBundle);
+            verify(largeScParsed != null && largeScParsed.IsPrecomputedZip && largeScParsed.NcdFiles.ContainsKey("cafd_0000aaaa_001_001_001.ncd"),
+                "ReplyAdapter.ParseSecureCoding accepts >16 MB Base64 ncdzip bundle");
+
+            byte[] largePadFscZip = BuildStoredZipBytes("009C0001.fsc", fscBytes9C, "cert.der", certDer, "padding_large.bin", new byte[13000000]);
+            string largeFscBundle = "{\"__bridgeBundle\":\"fsc\",\"files\":[{\"name\":\"large_fsc.zip\",\"b64\":\"" + Convert.ToBase64String(largePadFscZip) + "\"}]}";
+            verify(largeFscBundle.Length > 16 * 1024 * 1024, "Large fsc bundle string exceeds 16 MB Base64 char threshold");
+            FscImportReplyItem[] largeFscItems = ReplyAdapter.ParseFscImport(fscReq, largeFscBundle);
+            verify(largeFscItems != null && largeFscItems.Length == 1 && largeFscItems[0].ApplicationNoHex == "009C",
+                "ReplyAdapter.ParseFscImport accepts >16 MB Base64 fsc bundle");
+
+            string oversizedRawJson = "{\"VIN17\":\"" + Vin + "\",\"pad\":\"" + new string('A', (16 * 1024 * 1024) + 100) + "\"}";
+            deny(delegate { ReplyAdapter.ParseSecureCoding(scReq, oversizedRawJson); }, "Oversized non-bundle raw JSON >16 MB remains rejected");
+
+            string wrongSiblingBundle = "{\"__bridgeBundle\":\"fsc\",\"files\":[{\"name\":\"wrong.zip\",\"b64\":\"" + Convert.ToBase64String(File.ReadAllBytes(staleOtherZip)) + "\"},{\"name\":\"valid.xml\",\"b64\":\"" + Convert.ToBase64String(Encoding.UTF8.GetBytes(validXml)) + "\"}]}";
+            FscImportReplyItem[] isolatedItems = ReplyAdapter.ParseFscImport(fscReq, wrongSiblingBundle);
+            verify(isolatedItems != null && isolatedItems.Length == 1 && isolatedItems[0].ApplicationNoHex == "009C",
+                "ParseFscImport multi-file bundle skips wrong-VIN sibling and returns valid matching FSC");
+
+            string zeroFscZip = Path.Combine(root, "fsc_zero_entry.zip");
+            WriteZipFile(zeroFscZip, new System.Collections.Generic.Dictionary<string, byte[]> {
+                { "empty.fsc", new byte[0] }
+            });
+            string zeroFscBundle = "{\"__bridgeBundle\":\"fsc\",\"files\":[{\"name\":\"zero.zip\",\"b64\":\"" + Convert.ToBase64String(File.ReadAllBytes(zeroFscZip)) + "\"}]}";
+            try {
+                ReplyAdapter.ParseFscImport(fscReq, zeroFscBundle);
+                Check(false, "FscActivate 0-byte zip entry throws");
+            }
+            catch (InvalidOperationException ex) {
+                verify(String.Equals(ex.Message, Strings.Get("ErrReplyIncomplete"), StringComparison.Ordinal),
+                    "FscActivate 0-byte zip entry throws ErrReplyIncomplete");
+            }
+            string zeroPlusValidBundle = "{\"__bridgeBundle\":\"fsc\",\"files\":[{\"name\":\"zero.zip\",\"b64\":\"" + Convert.ToBase64String(File.ReadAllBytes(zeroFscZip)) + "\"},{\"name\":\"valid.xml\",\"b64\":\"" + Convert.ToBase64String(Encoding.UTF8.GetBytes(validXml)) + "\"}]}";
+            FscImportReplyItem[] zeroIsolated = ReplyAdapter.ParseFscImport(fscReq, zeroPlusValidBundle);
+            verify(zeroIsolated != null && zeroIsolated.Length == 1 && zeroIsolated[0].ApplicationNoHex == "009C",
+                "FscActivate multi-file bundle skips 0-byte entry sibling and delivers valid XML");
+
+            byte[] extFscBytes = BuildSignedFscWithExtensionBytes(0x009C, 0x0001, Vin, rsa);
+            string extFscZip = Path.Combine(root, "fsc_ext.zip");
+            WriteZipFile(extFscZip, new System.Collections.Generic.Dictionary<string, byte[]> {
+                { "009C0001_ext.fsc", extFscBytes },
+                { "cert.der", certDer }
+            });
+            FscImportReplyItem[] extItems = ReplyAdapter.ParseFscImport(fscReq, ReplyFileLoader.LoadCandidatesForKind(new[] { extFscZip }, "FscActivate")[0]);
+            verify(extItems != null && extItems.Length == 1 && extItems[0].ApplicationNoHex == "009C",
+                "ParseBinaryFsc advances past self-inclusive extension block cleanly and verifies RSA-MD5 signature");
+
+            byte[] twoValFsc = BuildSignedFscBytesWithLayouts(0x009C, 0x0001, Vin, rsa,
+                new byte[] { 0x01, 0x04, 0x20, 0x26, 0x01, 0x01, 0x00, 0x02, 0x02, 0x11, 0x22, 0x00, 0x00 },
+                new byte[] { 0x00 });
+            FscImportReplyItem[] twoValItems = ReplyAdapter.ParseFscImport(fscReq, "<fscProvided><fscItem><fsc>" + Convert.ToBase64String(twoValFsc) + "</fsc></fscItem><certificate>" + Convert.ToBase64String(certDer) + "</certificate></fscProvided>");
+            verify(twoValItems != null && twoValItems.Length == 1 && twoValItems[0].ApplicationNoHex == "009C",
+                "ParseBinaryFsc handles two-entry BMW validity block cleanly");
+
+            byte[] emptyValFsc = BuildSignedFscBytesWithLayouts(0x009C, 0x0001, Vin, rsa,
+                new byte[] { 0x00 },
+                new byte[] { 0x02, 0xAA, 0x03, 0xBB, 0xCC, 0x00 });
+            FscImportReplyItem[] emptyValItems = ReplyAdapter.ParseFscImport(fscReq, "<fscProvided><fscItem><fsc>" + Convert.ToBase64String(emptyValFsc) + "</fsc></fscItem><certificate>" + Convert.ToBase64String(certDer) + "</certificate></fscProvided>");
+            verify(emptyValItems != null && emptyValItems.Length == 1 && emptyValItems[0].ApplicationNoHex == "009C",
+                "ParseBinaryFsc handles empty validity plus self-inclusive extension block cleanly");
+
+            byte[] singleNullFsc = BuildSignedFscBytesWithLayouts(0x009C, 0x0001, Vin, rsa,
+                new byte[] { 0x01, 0x00, 0x00 },
+                new byte[] { 0x00 });
+            deny(delegate {
+                ReplyAdapter.ParseFscImport(fscReq, "<fscProvided><fscItem><fsc>" + Convert.ToBase64String(singleNullFsc) + "</fsc></fscItem><certificate>" + Convert.ToBase64String(certDer) + "</certificate></fscProvided>");
+            }, "ParseBinaryFsc rejects non-BMW single-null validity block");
+
+            byte[] exclExtFsc = BuildSignedFscBytesWithLayouts(0x009C, 0x0001, Vin, rsa,
+                new byte[] { 0x01, 0x04, 0x20, 0x26, 0x01, 0x01, 0x00, 0x00 },
+                new byte[] { 0x02, 0xAA, 0xBB, 0x03, 0x11, 0x22, 0x33, 0x00 });
+            deny(delegate {
+                ReplyAdapter.ParseFscImport(fscReq, "<fscProvided><fscItem><fsc>" + Convert.ToBase64String(exclExtFsc) + "</fsc></fscItem><certificate>" + Convert.ToBase64String(certDer) + "</certificate></fscProvided>");
+            }, "ParseBinaryFsc rejects exclusive-length extension block mismatching native ISTA");
+
+            string badCerSiblingDir = Path.Combine(root, "fsc-bad-cer-first");
+            Directory.CreateDirectory(badCerSiblingDir);
+            string badCerZero = Path.Combine(badCerSiblingDir, "00_empty.cer");
+            File.WriteAllBytes(badCerZero, new byte[0]);
+            File.WriteAllBytes(Path.Combine(badCerSiblingDir, "good_cert.der"), certDer);
+            string goodFscStandalone = Path.Combine(badCerSiblingDir, "009C0001.fsc");
+            File.WriteAllBytes(goodFscStandalone, fscBytes9C);
+            FscImportReplyItem[] multiSelectItems = ReplyAdapter.ParseFscImport(fscReq, ReplyFileLoader.LoadCandidatesForKind(new[] { badCerZero, goodFscStandalone }, "FscActivate")[0]);
+            verify(multiSelectItems != null && multiSelectItems.Length == 1 && multiSelectItems[0].ApplicationNoHex == "009C",
+                "LoadFscCandidates ignores skipped bad cert at filePaths[0] and resolves directory cert from validated .fsc");
+
+            string badPrimaryWatch = Path.Combine(root, "fsc-watch-badprimary");
+            Directory.CreateDirectory(badPrimaryWatch);
+            File.WriteAllBytes(Path.Combine(badPrimaryWatch, "00_empty.fsc"), new byte[0]);
+            using (FileStream fsBig = new FileStream(Path.Combine(badPrimaryWatch, "01_huge.xml"), FileMode.Create, FileAccess.Write)) {
+                fsBig.SetLength((16L * 1024L * 1024L) + 128L);
+            }
+            System.Collections.Generic.List<string[]> badPrimaryReceived = new System.Collections.Generic.List<string[]>();
+            using (System.Threading.ManualResetEventSlim gotBadPrimary = new System.Threading.ManualResetEventSlim(false))
+            using (WatchFolderMonitor monBadPrimary = new WatchFolderMonitor(badPrimaryWatch, fscReq, false, delegate(string[] c) { badPrimaryReceived.Add(c); gotBadPrimary.Set(); })) {
+                File.WriteAllText(Path.Combine(badPrimaryWatch, "valid_next.xml"), validXml, Encoding.UTF8);
+                monBadPrimary.ScanNow();
+                verify(gotBadPrimary.Wait(2000) && badPrimaryReceived.Count > 0 && ReplyAdapter.ParseFscImport(fscReq, badPrimaryReceived[0][0]).Length == 1,
+                    "WatchFolderMonitor FscActivate does not wedge when 0-byte or >16 MB primary files are present");
+            }
+
+            string noCertProvidedXml = "<fscProvided><vinShort>" + Vin.Substring(Vin.Length - 7) + "</vinShort><fscItem><swID><applicationNo>009C</applicationNo><upgradeIndex>0001</upgradeIndex></swID><diagnoseAddr>63</diagnoseAddr><fsc code=\"Base64\">" + Convert.ToBase64String(fscBytes9C) + "</fsc></fscItem></fscProvided>";
+            string fallbackValidBundle = "{\"__bridgeBundle\":\"fsc\",\"files\":[{\"name\":\"a_nocert.xml\",\"b64\":\"" + Convert.ToBase64String(Encoding.UTF8.GetBytes(noCertProvidedXml)) + "\"},{\"name\":\"b_valid.fsc\",\"b64\":\"" + Convert.ToBase64String(fscBytes9C) + "\"},{\"name\":\"b_cert.der\",\"b64\":\"" + Convert.ToBase64String(certDer) + "\"}]}";
+            FscImportReplyItem[] recoveredCertItems = ReplyAdapter.ParseFscImport(salapaReq, fallbackValidBundle);
+            verify(recoveredCertItems != null && recoveredCertItems.Length == 1 && recoveredCertItems[0].CertBytes != null && recoveredCertItems[0].CertBytes.Length > 0,
+                "FilterMatchingFscItems continues past earlier cert-less match to pick valid cert-bearing FSC");
+            deny(delegate { ReplyAdapter.ParseFscImport(salapaReq, noCertProvidedXml); },
+                "FilterMatchingFscItems still rejects cert-less match when no cert-bearing candidate exists");
+        }
+        finally { rsa.Dispose(); }
+
+        return added;
+    }
+
+    private static byte[] BuildSignedFscWithExtensionBytes(int appNo, int upgIdx, string vin, System.Security.Cryptography.RSACryptoServiceProvider rsa)
+    {
+        return BuildSignedFscBytesWithLayouts(appNo, upgIdx, vin, rsa,
+            new byte[] { 0x01, 0x04, 0x20, 0x26, 0x01, 0x01, 0x00, 0x00 },
+            new byte[] { 0x02, 0xAA, 0x03, 0xBB, 0xCC, 0x00 });
+    }
+
+    private static byte[] BuildStoredZipBytes(string name1, byte[] data1, string name2, byte[] data2, string name3 = null, byte[] data3 = null)
+    {
+        using (MemoryStream ms = new MemoryStream()) {
+            using (System.IO.Compression.ZipArchive archive = new System.IO.Compression.ZipArchive(ms, System.IO.Compression.ZipArchiveMode.Create, true)) {
+                var e1 = archive.CreateEntry(name1, System.IO.Compression.CompressionLevel.NoCompression);
+                using (Stream s1 = e1.Open()) s1.Write(data1, 0, data1.Length);
+                var e2 = archive.CreateEntry(name2, System.IO.Compression.CompressionLevel.NoCompression);
+                using (Stream s2 = e2.Open()) s2.Write(data2, 0, data2.Length);
+                if (name3 != null && data3 != null) {
+                    var e3 = archive.CreateEntry(name3, System.IO.Compression.CompressionLevel.NoCompression);
+                    using (Stream s3 = e3.Open()) s3.Write(data3, 0, data3.Length);
+                }
+            }
+            return ms.ToArray();
+        }
+    }
+
+    private static AuthRequest CreateScReq(string path, string vin)
+    {
+        return (AuthRequest)typeof(AuthRequest).GetMethod("FromSecureCodingFile", BindingFlags.Static | BindingFlags.NonPublic)
+            .Invoke(null, new object[] { path, vin, "request.json" });
+    }
+
+    private static string CreateWrongZip(string root, byte[] fscBytes, byte[] certDer)
+    {
+        string p = Path.Combine(root, "fsc_wrong_app.zip");
+        WriteZipFile(p, new System.Collections.Generic.Dictionary<string, byte[]> {
+            { "00A00002.fsc", fscBytes },
+            { "cert.der", certDer }
+        });
+        return p;
+    }
+
+    private static void WriteZipFile(string zipPath, System.Collections.Generic.Dictionary<string, byte[]> entries)
+    {
+        if (File.Exists(zipPath)) File.Delete(zipPath);
+        using (FileStream fs = File.Create(zipPath))
+        using (System.IO.Compression.ZipArchive archive = new System.IO.Compression.ZipArchive(fs, System.IO.Compression.ZipArchiveMode.Create)) {
+            foreach (System.Collections.Generic.KeyValuePair<string, byte[]> kv in entries) {
+                System.IO.Compression.ZipArchiveEntry entry = archive.CreateEntry(kv.Key);
+                using (Stream es = entry.Open()) es.Write(kv.Value, 0, kv.Value.Length);
+            }
+        }
+    }
+
+    private static byte[] BuildSignedFscBytes(int appNo, int upgIdx, string vin, System.Security.Cryptography.RSACryptoServiceProvider rsa)
+    {
+        return BuildSignedFscBytesWithLayouts(appNo, upgIdx, vin, rsa,
+            new byte[] { 0x01, 0x04, 0x20, 0x26, 0x01, 0x01, 0x00, 0x00 },
+            new byte[] { 0x00 });
+    }
+
+    private static byte[] BuildSignedFscBytesWithLayouts(int appNo, int upgIdx, string vin, System.Security.Cryptography.RSACryptoServiceProvider rsa, byte[] validityBlock, byte[] extensionBlock)
+    {
+        System.Collections.Generic.List<byte> body = new System.Collections.Generic.List<byte>();
+        body.Add(0x01);
+        body.Add(0x04);
+        body.Add((byte)((appNo >> 8) & 0xFF));
+        body.Add((byte)(appNo & 0xFF));
+        body.Add((byte)((upgIdx >> 8) & 0xFF));
+        body.Add((byte)(upgIdx & 0xFF));
+        for (int i = 0; i < 8; i++) body.Add((byte)(0x30 + i));
+        body.Add(0x00);
+        for (int i = 0; i < 8; i++) body.Add((byte)(0x41 + i));
+        for (int i = 0; i < 4; i++) body.Add(0x01);
+        byte[] vinBytes = Encoding.ASCII.GetBytes(vin);
+        body.Add((byte)(vinBytes.Length == 17 ? 2 : (vinBytes.Length == 7 ? 1 : 0)));
+        if (vinBytes.Length == 17 || vinBytes.Length == 7) body.AddRange(vinBytes);
+        body.AddRange(validityBlock);
+        for (int i = 0; i < 8; i++) body.Add((byte)(0x50 + i));
+        body.AddRange(Encoding.ASCII.GetBytes("202601011200Z "));
+        body.AddRange(extensionBlock);
+        byte[] unsignedData = body.ToArray();
+        byte[] sig = rsa.SignData(unsignedData, System.Security.Cryptography.CryptoConfig.MapNameToOID("MD5"));
+        byte[] full = new byte[unsignedData.Length + sig.Length];
+        Buffer.BlockCopy(unsignedData, 0, full, 0, unsignedData.Length);
+        Buffer.BlockCopy(sig, 0, full, unsignedData.Length, sig.Length);
+        return full;
+    }
+
+    private static void CreateSelfSignedRsaCert(out System.Security.Cryptography.RSACryptoServiceProvider rsa, out byte[] certDer)
+    {
+        rsa = new System.Security.Cryptography.RSACryptoServiceProvider(1024);
+        System.Security.Cryptography.RSAParameters p = rsa.ExportParameters(false);
+        byte[] modPos = TrimAndPrefixZero(p.Modulus);
+        byte[] pubKeySeq = DerSeq(DerInt(modPos), DerInt(p.Exponent));
+        byte[] spki = DerSeq(
+            DerSeq(DerOid(new byte[] { 0x2A, 0x86, 0x48, 0x86, 0xF7, 0x0D, 0x01, 0x01, 0x01 }), DerNull()),
+            DerBitString(pubKeySeq));
+        byte[] algId = DerSeq(DerOid(new byte[] { 0x2A, 0x86, 0x48, 0x86, 0xF7, 0x0D, 0x01, 0x01, 0x04 }), DerNull());
+        byte[] name = DerSeq(DerSet(DerSeq(DerOid(new byte[] { 0x55, 0x04, 0x03 }), DerUtf8("TestFSC"))));
+        byte[] validity = DerSeq(DerUtcTime("250101000000Z"), DerUtcTime("350101000000Z"));
+        byte[] tbs = DerSeq(DerInt(new byte[] { 0x01 }), algId, name, validity, name, spki);
+        byte[] sig = rsa.SignData(tbs, System.Security.Cryptography.CryptoConfig.MapNameToOID("MD5"));
+        certDer = DerSeq(tbs, algId, DerBitString(sig));
+    }
+
+    private static byte[] TrimAndPrefixZero(byte[] raw)
+    {
+        int start = 0;
+        while (start < raw.Length - 1 && raw[start] == 0) start++;
+        bool needZero = (raw[start] & 0x80) != 0;
+        byte[] outBytes = new byte[(raw.Length - start) + (needZero ? 1 : 0)];
+        Buffer.BlockCopy(raw, start, outBytes, needZero ? 1 : 0, raw.Length - start);
+        return outBytes;
+    }
+
+    private static byte[] DerTag(byte tag, byte[] content)
+    {
+        System.Collections.Generic.List<byte> lenBytes = new System.Collections.Generic.List<byte>();
+        int len = content.Length;
+        if (len < 128) lenBytes.Add((byte)len);
+        else {
+            System.Collections.Generic.List<byte> tmp = new System.Collections.Generic.List<byte>();
+            while (len > 0) { tmp.Insert(0, (byte)(len & 0xFF)); len >>= 8; }
+            lenBytes.Add((byte)(0x80 | tmp.Count));
+            lenBytes.AddRange(tmp);
+        }
+        byte[] res = new byte[1 + lenBytes.Count + content.Length];
+        res[0] = tag;
+        lenBytes.CopyTo(res, 1);
+        Buffer.BlockCopy(content, 0, res, 1 + lenBytes.Count, content.Length);
+        return res;
+    }
+
+    private static byte[] ConcatBytes(params byte[][] parts)
+    {
+        int total = 0;
+        foreach (byte[] p in parts) total += p.Length;
+        byte[] res = new byte[total];
+        int off = 0;
+        foreach (byte[] p in parts) { Buffer.BlockCopy(p, 0, res, off, p.Length); off += p.Length; }
+        return res;
+    }
+
+    private static byte[] DerSeq(params byte[][] items) { return DerTag(0x30, ConcatBytes(items)); }
+    private static byte[] DerSet(params byte[][] items) { return DerTag(0x31, ConcatBytes(items)); }
+    private static byte[] DerInt(byte[] val) { return DerTag(0x02, TrimAndPrefixZero(val)); }
+    private static byte[] DerOid(byte[] oid) { return DerTag(0x06, oid); }
+    private static byte[] DerNull() { return new byte[] { 0x05, 0x00 }; }
+    private static byte[] DerUtf8(string s) { return DerTag(0x0C, Encoding.UTF8.GetBytes(s)); }
+    private static byte[] DerUtcTime(string s) { return DerTag(0x17, Encoding.ASCII.GetBytes(s)); }
+    private static byte[] DerBitString(byte[] content) { return DerTag(0x03, ConcatBytes(new byte[] { 0x00 }, content)); }
 }
