@@ -97,7 +97,7 @@ namespace Bridge.IstaManualAuth
             this.cancellation = cancellation;
             this.replyTimeout = replyTimeout;
             this.settings = settings ?? UserSettings.Load();
-            if (settings == null && !String.IsNullOrEmpty(this.settings.Language)) {
+            if (!String.IsNullOrEmpty(this.settings.Language)) {
                 Strings.CurrentLanguage = Strings.ParseLanguage(this.settings.Language);
             }
 
@@ -120,7 +120,7 @@ namespace Bridge.IstaManualAuth
             Foreground = ColorBrush(0x182b43);
             FontFamily = new FontFamily("Microsoft YaHei UI, Segoe UI");
             FontSize = 13.5;
-            ShowInTaskbar = false;
+            ShowInTaskbar = true;
             UseLayoutRounding = true;
             SnapsToDevicePixels = true;
             TextOptions.SetTextFormattingMode(this, TextFormattingMode.Display);
@@ -636,6 +636,9 @@ namespace Bridge.IstaManualAuth
         private void OnLoaded(object sender, RoutedEventArgs e)
         {
             Loaded -= OnLoaded;
+            EnsureWindowVisibleOnScreen(this);
+            SystemEvents.DisplaySettingsChanged += OnDisplaySettingsChanged;
+            Activate();
             TimeSpan remaining = replyTimeout - elapsed.Elapsed;
             deadline.Interval = remaining <= TimeSpan.Zero ? TimeSpan.FromMilliseconds(1) : remaining;
             deadline.Start();
@@ -649,6 +652,101 @@ namespace Bridge.IstaManualAuth
             RequestHistoryStore.Record(request.Vin, request.Kind, request.DefaultFileName, summary.TargetsSummary, request.PayloadBytes);
             RenderQr();
             RefreshWatchMonitor();
+        }
+
+        private void OnDisplaySettingsChanged(object sender, EventArgs e)
+        {
+            if (closed) return;
+            if (Dispatcher.CheckAccess()) EnsureWindowVisibleOnScreen(this);
+            else Dispatcher.BeginInvoke((Action)delegate { if (!closed) EnsureWindowVisibleOnScreen(this); });
+        }
+
+        internal static Rect ClampDipRectToWorkingArea(Rect windowDipRect, Rect workAreaDip)
+        {
+            double width = windowDipRect.Width > 0 ? windowDipRect.Width : 1;
+            double height = windowDipRect.Height > 0 ? windowDipRect.Height : 1;
+            double maxX = workAreaDip.Right - width;
+            double maxY = workAreaDip.Bottom - height;
+            double x = windowDipRect.Left;
+            double y = windowDipRect.Top;
+            if (maxX < workAreaDip.Left) x = workAreaDip.Left;
+            else x = Math.Max(workAreaDip.Left, Math.Min(x, maxX));
+            if (maxY < workAreaDip.Top) y = workAreaDip.Top;
+            else y = Math.Max(workAreaDip.Top, Math.Min(y, maxY));
+            return new Rect(x, y, width, height);
+        }
+
+        internal static void EnsureWindowVisibleOnScreen(Window window)
+        {
+            if (window == null) return;
+            try {
+                Matrix fromDevice = Matrix.Identity;
+                Matrix toDevice = Matrix.Identity;
+                PresentationSource source = PresentationSource.FromVisual(window);
+                if (source != null && source.CompositionTarget != null) {
+                    fromDevice = source.CompositionTarget.TransformFromDevice;
+                    toDevice = source.CompositionTarget.TransformToDevice;
+                }
+
+                double winW = window.ActualWidth > 0 ? window.ActualWidth : window.Width;
+                double winH = window.ActualHeight > 0 ? window.ActualHeight : window.Height;
+                if (Double.IsNaN(winW) || winW <= 0) winW = window.MinWidth > 0 ? window.MinWidth : 540;
+                if (Double.IsNaN(winH) || winH <= 0) winH = window.MinHeight > 0 ? window.MinHeight : 290;
+
+                bool hasUsableOwner = window.Owner != null && window.Owner.IsVisible && window.Owner.WindowState != WindowState.Minimized;
+                bool needsCenter = Double.IsNaN(window.Left) || Double.IsNaN(window.Top) ||
+                    (!hasUsableOwner && window.WindowStartupLocation == WindowStartupLocation.CenterOwner);
+
+                System.Windows.Forms.Screen targetScreen = null;
+                if (hasUsableOwner && !Double.IsNaN(window.Owner.Left) && !Double.IsNaN(window.Owner.Top)) {
+                    double ow = window.Owner.ActualWidth > 0 ? window.Owner.ActualWidth : window.Owner.Width;
+                    double oh = window.Owner.ActualHeight > 0 ? window.Owner.ActualHeight : window.Owner.Height;
+                    Point ownerCenterPx = toDevice.Transform(new Point(window.Owner.Left + (ow > 0 ? ow / 2.0 : 0), window.Owner.Top + (oh > 0 ? oh / 2.0 : 0)));
+                    targetScreen = System.Windows.Forms.Screen.FromPoint(new System.Drawing.Point((int)Math.Round(ownerCenterPx.X), (int)Math.Round(ownerCenterPx.Y)));
+                } else if (!needsCenter) {
+                    Point topLeftPx = toDevice.Transform(new Point(window.Left, window.Top));
+                    Point bottomRightPx = toDevice.Transform(new Point(window.Left + winW, window.Top + winH));
+                    System.Drawing.Rectangle currentPx = new System.Drawing.Rectangle(
+                        (int)Math.Round(topLeftPx.X),
+                        (int)Math.Round(topLeftPx.Y),
+                        Math.Max(1, (int)Math.Round(bottomRightPx.X - topLeftPx.X)),
+                        Math.Max(1, (int)Math.Round(bottomRightPx.Y - topLeftPx.Y)));
+                    System.Windows.Forms.Screen[] all = System.Windows.Forms.Screen.AllScreens;
+                    for (int i = 0; i < all.Length; i++) {
+                        System.Drawing.Rectangle inter = System.Drawing.Rectangle.Intersect(currentPx, all[i].WorkingArea);
+                        if (inter.Width >= 64 && inter.Height >= 32) {
+                            targetScreen = System.Windows.Forms.Screen.FromRectangle(currentPx);
+                            break;
+                        }
+                    }
+                }
+                if (targetScreen == null) {
+                    targetScreen = System.Windows.Forms.Screen.FromPoint(System.Windows.Forms.Cursor.Position)
+                        ?? System.Windows.Forms.Screen.PrimaryScreen;
+                }
+                System.Drawing.Rectangle areaPx = targetScreen != null
+                    ? targetScreen.WorkingArea
+                    : new System.Drawing.Rectangle(0, 0, 1024, 768);
+
+                Point workTopLeftDip = fromDevice.Transform(new Point(areaPx.Left, areaPx.Top));
+                Point workBottomRightDip = fromDevice.Transform(new Point(areaPx.Right, areaPx.Bottom));
+                Rect workAreaDip = new Rect(
+                    workTopLeftDip.X,
+                    workTopLeftDip.Y,
+                    Math.Max(1, workBottomRightDip.X - workTopLeftDip.X),
+                    Math.Max(1, workBottomRightDip.Y - workTopLeftDip.Y));
+
+                double startX = needsCenter ? (workAreaDip.Left + (workAreaDip.Width - winW) / 2.0) : window.Left;
+                double startY = needsCenter ? (workAreaDip.Top + (workAreaDip.Height - winH) / 2.0) : window.Top;
+                Rect clamped = ClampDipRectToWorkingArea(new Rect(startX, startY, winW, winH), workAreaDip);
+                if (needsCenter || Double.IsNaN(window.Left) || Math.Abs(window.Left - clamped.Left) >= 0.5) {
+                    window.Left = clamped.Left;
+                }
+                if (needsCenter || Double.IsNaN(window.Top) || Math.Abs(window.Top - clamped.Top) >= 0.5) {
+                    window.Top = clamped.Top;
+                }
+            }
+            catch (Exception) { }
         }
 
         private void OnAuthPreviewKeyDown(object sender, KeyEventArgs e)
@@ -749,9 +847,20 @@ namespace Bridge.IstaManualAuth
                     if (!String.IsNullOrWhiteSpace(settings.WatchDirectory) && Directory.Exists(settings.WatchDirectory))
                         dialog.SelectedPath = settings.WatchDirectory;
                     if (dialog.ShowDialog() != System.Windows.Forms.DialogResult.OK) return;
+                    string normalizedDir;
+                    string errKey;
+                    if (!WorkbenchStorage.TryValidateWatchDirectory(dialog.SelectedPath, out normalizedDir, out errKey)) {
+                        string statusKey = !String.IsNullOrEmpty(errKey) && Strings.Get(errKey) != errKey ? errKey : "StatusWatchFailed";
+                        SetStatusKey(statusKey, true);
+                        return;
+                    }
+                    if (!Directory.Exists(normalizedDir)) {
+                        SetStatusKey("ErrWatchDirMissing", true);
+                        return;
+                    }
                     string prevDir = settings.WatchDirectory;
                     bool prevEnabled = settings.WatchEnabled;
-                    settings.WatchDirectory = dialog.SelectedPath;
+                    settings.WatchDirectory = normalizedDir;
                     settings.WatchEnabled = true;
                     suppressWatchEvent = true;
                     try { watchCheckBox.IsChecked = true; }
@@ -781,10 +890,14 @@ namespace Bridge.IstaManualAuth
             StopWatchMonitor();
             if (closed || !settings.WatchEnabled)
                 return true;
-            if (String.IsNullOrWhiteSpace(settings.WatchDirectory) || !Directory.Exists(settings.WatchDirectory)) {
+            string normalizedDir;
+            string errKey;
+            if (!WorkbenchStorage.TryValidateWatchDirectory(settings.WatchDirectory, out normalizedDir, out errKey) ||
+                !Directory.Exists(normalizedDir)) {
                 DisableWatchWithStatus();
                 return false;
             }
+            settings.WatchDirectory = normalizedDir;
             try {
                 watchMonitor = new WatchFolderMonitor(settings.WatchDirectory, request, settings.AutoExportToWatch, HandleWatchCandidates);
                 SetStatusKey("StatusWatchActive", false);
@@ -1152,6 +1265,7 @@ namespace Bridge.IstaManualAuth
         private void WindowClosed(object sender, EventArgs e)
         {
             closed = true;
+            SystemEvents.DisplaySettingsChanged -= OnDisplaySettingsChanged;
             Strings.LanguageChanged -= OnLanguageChanged;
             deadline.Stop();
             countdownTimer.Stop();

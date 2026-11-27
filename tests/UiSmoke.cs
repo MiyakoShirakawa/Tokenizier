@@ -69,11 +69,28 @@ internal static class UiSmoke
         Strings.CurrentLanguage = UiLanguage.ZhCn;
         UserSettings testSettings = new UserSettings { Language = "zh-CN", TimeoutSeconds = 600, WatchEnabled = false };
         AuthRequest request = Request(large);
+        if (!large && save) {
+            UserSettings enSettings = new UserSettings { Language = "en-US", TimeoutSeconds = 600, WatchEnabled = false };
+            AuthWindow enProbe = new AuthWindow(request, new CaptureStore(Path.Combine(root, "sessions-lang")),
+                delegate(string text) { return new PreparedReply(); },
+                CancellationToken.None, AuthWindow.ReplyTimeout, enSettings);
+            Assert(enProbe.ShowInTaskbar, "AuthWindow enables ShowInTaskbar by default");
+            Assert(enProbe.Title == "SFA Security Auth", "AuthWindow initializes language from explicit UserSettings");
+            enProbe.Close();
+            Strings.CurrentLanguage = UiLanguage.ZhCn;
+            Rect negArea = new Rect(2560, -557, 1440, 2520);
+            Rect negClamped = AuthWindow.ClampDipRectToWorkingArea(new Rect(2700, -500, 820, 540), negArea);
+            Assert(Math.Abs(negClamped.Left - 2700) < 0.1 && Math.Abs(negClamped.Top - (-500)) < 0.1,
+                "ClampDipRectToWorkingArea preserves negative monitor Y coordinates");
+            Rect rescued = AuthWindow.ClampDipRectToWorkingArea(new Rect(-5000, -4000, 820, 540), negArea);
+            Assert(Math.Abs(rescued.Left - 2560) < 0.1 && Math.Abs(rescued.Top - (-557)) < 0.1,
+                "ClampDipRectToWorkingArea rescues off-screen AuthWindow into working area");
+        }
         AuthWindow window = new AuthWindow(request, new CaptureStore(Path.Combine(root, "sessions")),
             delegate(string text) { return new PreparedReply { CertificatePayload = ReplyAdapter.ParseSec4DiagPayload(request, text, "CaSubCa") }; },
             CancellationToken.None, AuthWindow.ReplyTimeout, testSettings);
+        Assert(window.ShowInTaskbar, "AuthWindow keeps ShowInTaskbar true");
         window.WindowStartupLocation = WindowStartupLocation.CenterScreen;
-        window.ShowInTaskbar = true;
         window.Topmost = true;
         if (large) { window.Width = window.MinWidth; window.Height = window.MinHeight; }
         DispatcherTimer timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(200) };
@@ -432,6 +449,7 @@ internal static class UiSmoke
         if (!diagnostic) request = AuthRequest.Create("SecureToken", request.Payload, request.PayloadBytes, request.Vin, "request.json");
         NativeResultData result = diagnostic ? NativeResultData.ReadSec4Diag(new Sec4DiagResultCompletion(request, native, native, accepted)) : NativeResultData.Read(native);
         NativeResultWindow window = new NativeResultWindow(request, result);
+        Assert(window.ShowInTaskbar, "NativeResultWindow enables ShowInTaskbar by default");
         window.WindowStartupLocation = WindowStartupLocation.CenterScreen;
         DispatcherTimer timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(200) };
         timer.Tick += delegate {
