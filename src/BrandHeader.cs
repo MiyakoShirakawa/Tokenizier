@@ -14,13 +14,13 @@ namespace Bridge.IstaManualAuth
             StackPanel brands = new StackPanel {
                 Orientation = Orientation.Horizontal,
                 VerticalAlignment = VerticalAlignment.Center,
-                Margin = new Thickness(24, 0, 0, 0)
+                Margin = new Thickness(0, 0, 12, 0)
             };
-            brands.Children.Add(Logo(Bmw(), 48, 48, "BMW"));
+            brands.Children.Add(Logo(Bmw(), 22, 22, "BMW"));
             brands.Children.Add(Divider());
-            brands.Children.Add(Logo(Mini(), 92, 48, "MINI"));
+            brands.Children.Add(Logo(Mini(), 42, 22, "MINI"));
             brands.Children.Add(Divider());
-            brands.Children.Add(Logo(RollsRoyce(), 36, 48, "Rolls-Royce"));
+            brands.Children.Add(Logo(RollsRoyce(), 17, 22, "Rolls-Royce"));
             return brands;
         }
 
@@ -37,9 +37,11 @@ namespace Bridge.IstaManualAuth
 
         private static FrameworkElement Divider()
         {
+            SolidColorBrush brush = new SolidColorBrush(Color.FromRgb(0x3B, 0x53, 0x6E));
+            brush.Freeze();
             return new Border {
-                Width = 1, Height = 32, Margin = new Thickness(16, 0, 16, 0),
-                Background = new SolidColorBrush(Color.FromArgb(72, 255, 255, 255)),
+                Width = 1, Height = 14, Margin = new Thickness(8, 0, 8, 0),
+                Background = brush,
                 VerticalAlignment = VerticalAlignment.Center
             };
         }

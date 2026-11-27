@@ -62,6 +62,10 @@ internal static class ProtectionReplyTests
         Check(Encoding.UTF8.GetString(ReplyAdapter.ParseToken(Create(direct,"SecureToken"),complete))==complete,"complete diagnostic target set retains native JSON");
         string partialFailure=Change(partial,delegate(JObject m) {m["Status"]["Overall"]=6;m["Status"]["Detailed"]=JArray.Parse("[{\"Feature\":\"0x100\",\"DiagnosisAddress\":\"0x13\",\"StatusCode\":1}]");});
         Reject(delegate {ReplyAdapter.ParseToken(Create(direct,"SecureToken"),partialFailure);},"native partial failure does not satisfy complete manual token delivery","回复未包含全部请求目标。");
+
+        string multiProtReq=Change(Request,delegate(JObject m) {((JArray)m["TokenRequests"][0]["Features"]).Add(JObject.Parse("{\"Feature\":\"0x101\"}"));});
+        string multiProtRep=Change(Reply,delegate(JObject m) {JObject second=(JObject)Token(m).DeepClone();second["Feature"]="0x101";((JArray)m["TokenPackage"]).Add(second);});
+        Accept(multiProtReq,multiProtRep,"multi-feature programming protection succeeds when all requested features have matching vehicle tokens");
         return count;
     }
 }

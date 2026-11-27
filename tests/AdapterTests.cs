@@ -6,6 +6,8 @@ using System.Reflection;
 using System.Runtime.Remoting.Messaging;
 using System.Runtime.Remoting.Proxies;
 using BMW.Rheingold.CoreFramework.Contracts.Vehicle;
+using BMW.Rheingold.InfoProvider;
+using BMW.Rheingold.InfoProvider.Sec4Diag.Models;
 using Newtonsoft.Json;
 using Newtonsoft.Json.Linq;
 using Bridge.IstaManualAuth;
@@ -18,6 +20,12 @@ internal static class AdapterTests
     private const string TokenReply="{\"VIN17\":\"TEST0000000000000\",\"MessageFormatVersion\":2,\"Status\":{\"Overall\":0,\"Detailed\":[]},\"TokenPackage\":[{\"Feature\":\"0x1\",\"DiagnosisAddress\":\"0x12\",\"TokenId\":\"123\",\"TokenRaw\":\"0x1234\",\"SigningCert\":\"0x5678\"}]}";
     private const string CertificateReply="{\"vin17\":\"TEST0000000000000\",\"certificate\":\"AA==\",\"certificateChain\":[\"AQ==\"]}";
     private static AuthRequest Token() {return AuthRequest.Create("SecureToken",TokenRequest,Encoding.UTF8.GetBytes(TokenRequest),Vin,"native-request.json");}
+    private static Sec4DiagResponseData ParseSec4DiagDto(AuthRequest req, string reply, string route)
+    {
+        var payload = ReplyAdapter.ParseSec4DiagPayload(req, reply, route);
+        var wrapper = (WebCallResponse<Sec4DiagResponseData>)ReplyAdapter.HydrateSec4DiagResponse(payload, typeof(WebCallResponse<Sec4DiagResponseData>));
+        return wrapper.Response;
+    }
     private sealed class VehicleProxy : RealProxy
     {
         internal int Calls;
@@ -41,7 +49,7 @@ internal static class AdapterTests
         string input = "{\"vin17\":\"TEST0000000000000\",\"certReqProfile\":\"crp_subCA_4ISTA\",\"publicKey\":\"AA==\"}";
         AuthRequest request = AuthRequest.Create("Sec4Diag", input, Encoding.UTF8.GetBytes(input), "TEST0000000000000", "request.json");
         string reply = "{\"vin17\":\"TEST0000000000000\",\"certificate\":\"AA==\",\"certificateChain\":[\"AQ==\"]}";
-        var dto = ReplyAdapter.ParseSec4Diag(request, reply, "CaSubCa");
+        var dto = ParseSec4DiagDto(request, reply, "CaSubCa");
         Check(dto.Vin17 == request.Vin && dto.Certificate == "AA==" && dto.CertificateChain[0] == "AQ==", "complete native JSON preserves native certificate roles");
     }
 
@@ -56,10 +64,10 @@ internal static class AdapterTests
         string raw="{\"vin17\":\"TEST0000000000000\"}";
         AuthRequest req=AuthRequest.Create("Sec4Diag",raw,Encoding.UTF8.GetBytes(raw),"TEST0000000000000","request.json");
         string reply="{\"vin17\":\"TEST0000000000000\",\"certificate\":\"AA==\",\"certificateChain\":[\"AQ==\"]}";
-        Reject(delegate { ReplyAdapter.ParseSec4Diag(req,reply.Replace("TEST0000000000000","TEST0000000000001"),"CaSubCa"); },"wrong VIN is rejected");
-        Reject(delegate { ReplyAdapter.ParseSec4Diag(req,reply,"S29"); },"S29 requires both chain entries");
-        Reject(delegate { ReplyAdapter.ParseSec4Diag(req,reply.Replace("\"certificate\":","\"certificate\":\"AQ==\",\"certificate\":"),"CaSubCa"); },"duplicate properties are rejected");
-        Reject(delegate { ReplyAdapter.ParseSec4Diag(req,Convert.ToBase64String(Encoding.UTF8.GetBytes(reply)),"CaSubCa"); },"unconfirmed encodings do not reach native response");
+        Reject(delegate { ParseSec4DiagDto(req,reply.Replace("TEST0000000000000","TEST0000000000001"),"CaSubCa"); },"wrong VIN is rejected");
+        Reject(delegate { ParseSec4DiagDto(req,reply,"S29"); },"S29 requires both chain entries");
+        Reject(delegate { ParseSec4DiagDto(req,reply.Replace("\"certificate\":","\"certificate\":\"AQ==\",\"certificate\":"),"CaSubCa"); },"duplicate properties are rejected");
+        Reject(delegate { ParseSec4DiagDto(req,Convert.ToBase64String(Encoding.UTF8.GetBytes(reply)),"CaSubCa"); },"unconfirmed encodings do not reach native response");
         string tokenRequest="{\"VIN17\":\"TEST0000000000000\",\"MessageFormatVersion\":2,\"TokenRequests\":[{\"Type\":\"vin_ecu-uid\",\"Features\":[{\"Feature\":\"0x1\",\"DiagnosisAddress\":\"0x12\",\"ECU-UID\":\"0x1234\"}]}]}";
         string tokenReply="{\"VIN17\":\"TEST0000000000000\",\"MessageFormatVersion\":2,\"Status\":{\"Overall\":0,\"Detailed\":[]},\"TokenPackage\":[{\"Feature\":\"0x1\",\"DiagnosisAddress\":\"0x12\",\"TokenId\":\"123\",\"TokenRaw\":\"0x1234\",\"SigningCert\":\"0x5678\"}]}";
         AuthRequest token=AuthRequest.Create("SecureToken",tokenRequest,Encoding.UTF8.GetBytes(tokenRequest),req.Vin,"request.json");
@@ -91,6 +99,48 @@ internal static class AdapterTests
         Reject(delegate {ReplyAdapter.ParseToken(partial,TokenReply);},"partial response cannot complete all requested targets");
         Reject(delegate {ReplyAdapter.ParseToken(request,"{\"VIN17\":\""+Vin+"\",\"MessageFormatVersion\":2,\"Status\":{\"Overall\":1,\"Detailed\":[]}}");},"status-only reply cannot manufacture a response");
         Reject(delegate {ReplyAdapter.ReadObject(TokenReply+" {}");},"trailing JSON is rejected");
+
+        string vinTokenReq = "{\"VIN17\":\"" + Vin + "\",\"MessageFormatVersion\":2,\"TokenRequests\":[{\"Type\":\"vin\",\"Features\":[{\"Feature\":\"0x100\"}]}]}";
+        string vinTokenRep = "{\"VIN17\":\"" + Vin + "\",\"MessageFormatVersion\":2,\"Status\":{\"Overall\":0,\"Detailed\":[]},\"TokenPackage\":[{\"Feature\":\"0x100\",\"DiagnosisAddress\":\"\",\"TokenId\":\"1\",\"TokenRaw\":\"0xAA\",\"SigningCert\":\"0xBB\"}]}";
+        AuthRequest vinTok = AuthRequest.Create("SecureToken", vinTokenReq, Encoding.UTF8.GetBytes(vinTokenReq), Vin, "vin-req.json");
+        Check(Encoding.UTF8.GetString(ReplyAdapter.ParseToken(vinTok, vinTokenRep)) == vinTokenRep, "vin-scoped SecureToken without DiagnosisAddress matches empty response address");
+        Reject(delegate { ReplyAdapter.ParseToken(vinTok, vinTokenRep.Replace("\"DiagnosisAddress\":\"\"", "\"DiagnosisAddress\":\"0x12\"")); }, "vin-scoped SecureToken rejects ECU-addressed response");
+
+        string nfReqNoRet = "{\"VIN17\":\"" + Vin + "\",\"MessageFormatVersion\":2,\"ReturnToken\":false,\"TokenRequests\":[{\"Type\":\"vin\",\"Features\":[{\"Feature\":\"0x100\"}]}]}";
+        string nfRepNoTok = "{\"VIN17\":\"" + Vin + "\",\"MessageFormatVersion\":2,\"Status\":{\"Overall\":0,\"Detailed\":[]},\"TokenPackage\":[]}";
+        AuthRequest nfAuth = AuthRequest.Create("SfaNewFeature", nfReqNoRet, Encoding.UTF8.GetBytes(nfReqNoRet), Vin, "nf.json");
+        Check(Encoding.UTF8.GetString(ReplyAdapter.ParseNewFeature(nfAuth, nfRepNoTok)) == nfRepNoTok, "SfaNewFeature ReturnToken=false accepts empty TokenPackage");
+
+        string nfReqRet = nfReqNoRet.Replace("false", "true");
+        AuthRequest nfAuthRet = AuthRequest.Create("SfaNewFeature", nfReqRet, Encoding.UTF8.GetBytes(nfReqRet), Vin, "nf2.json");
+        Reject(delegate { ReplyAdapter.ParseNewFeature(nfAuthRet, nfRepNoTok); }, "SfaNewFeature ReturnToken=true rejects empty TokenPackage");
+        Check(Encoding.UTF8.GetString(ReplyAdapter.ParseNewFeature(nfAuthRet, vinTokenRep)) == vinTokenRep, "SfaNewFeature ReturnToken=true accepts valid token");
+
+        string kdsErrRep = "{\"VIN17\":\"" + Vin + "\",\"MessageFormatVersion\":2,\"Status\":{\"Overall\":1,\"Detailed\":[{\"Feature\":\"0x1\",\"DiagnosisAddress\":\"0x12\",\"StatusCode\":70}]}}";
+        AuthRequest kdsReq = AuthRequest.Create("KdsToken", TokenRequest, Encoding.UTF8.GetBytes(TokenRequest), Vin, "kds.json");
+        Check(Encoding.UTF8.GetString(ReplyAdapter.ParseKdsToken(kdsReq, kdsErrRep)) == kdsErrRep, "KdsToken preserves nonzero backend error envelope for native KDS code mapping");
+
+        string bigPad = new string('A', 2 * 1024 * 1024);
+        string bigReply = "{\"VIN17\":\"" + Vin + "\",\"MessageFormatVersion\":2,\"Status\":{\"Overall\":0,\"Detailed\":[]},\"TokenPackage\":[{\"Feature\":\"0x1\",\"DiagnosisAddress\":\"0x12\",\"TokenId\":\"1\",\"TokenRaw\":\"" + bigPad + "\",\"SigningCert\":\"0xBB\"}]}";
+        Check(ReplyAdapter.ParseToken(request, bigReply).Length > 2 * 1024 * 1024, "large token reply above 1MB is accepted");
+    }
+
+    private static void LocalizationAndStrictJson()
+    {
+        UiLanguage orig = Strings.CurrentLanguage;
+        try {
+            Strings.CurrentLanguage = UiLanguage.ZhCn;
+            string zh = Strings.Get("Submit");
+            Strings.CurrentLanguage = UiLanguage.EnUs;
+            string en = Strings.Get("Submit");
+            Strings.CurrentLanguage = UiLanguage.JaJp;
+            string ja = Strings.Get("Submit");
+            Check(zh != en && en != ja && zh != ja, "runtime language switcher supplies distinct ZH/EN/JA strings");
+        } finally { Strings.CurrentLanguage = orig; }
+
+        bool dupThrown = false;
+        try { StrictJson.ParseObject("{\"a\":1,\"a\":2}"); } catch (JsonFormatException) { dupThrown = true; }
+        Check(dupThrown, "StrictJson rejects duplicate keys");
     }
 
     private static void CertificateExchange(string root)
@@ -104,13 +154,13 @@ internal static class AdapterTests
             PreparedReply reply=prepare(CertificateReply);
             return new CaptureOutcome {Action=CaptureAction.Saved,Reply=reply,SessionDirectory=lastSaved=target.Save(req,CertificateReply)};
         };
-        var response=EntryPoints.ExchangeSec4Diag(request(),"CaSubCa",delegate {return currentVin;},delegate {return currentKey;},verify,store,save);
+        var response=(WebCallResponse<Sec4DiagResponseData>)EntryPoints.ExchangeSec4Diag(request(),"CaSubCa",delegate {return currentVin;},delegate {return currentKey;},verify,store,save,null,typeof(WebCallResponse<Sec4DiagResponseData>));
         Check(response.Response!=null && response.IsSuccessful,"native generic wrapper recognizes a delivered response");
         Check(response.HttpStatus==null,"adapter does not manufacture HTTP status");
-        var s29=ReplyAdapter.ParseSec4Diag(request(),CertificateReply.Replace("[\"AQ==\"]","[\"AQ==\",\"Ag==\"]"),"S29");
+        var s29=ParseSec4DiagDto(request(),CertificateReply.Replace("[\"AQ==\"]","[\"AQ==\",\"Ag==\"]"),"S29");
         Check(s29.Certificate=="AA==" && s29.CertificateChain.SequenceEqual(new[] {"AQ==","Ag=="}),"S29 certificate roles retain native order");
         EntryPoints.CaptureHandler cancel=delegate(AuthRequest req,CaptureStore target,Func<string,PreparedReply> prepare) {return new CaptureOutcome {Action=CaptureAction.Cancelled};};
-        try {EntryPoints.ExchangeSec4Diag(request(),"CaSubCa",delegate {return currentVin;},delegate {return currentKey;},verify,store,cancel);throw new Exception("cancellation accepted");}
+        try {EntryPoints.ExchangeSec4Diag(request(),"CaSubCa",delegate {return currentVin;},delegate {return currentKey;},verify,store,cancel,null,typeof(WebCallResponse<Sec4DiagResponseData>));throw new Exception("cancellation accepted");}
         catch(OperationCanceledException) {Check(true,"cancel yields no native response");}
         bool bound=false;Action boundVerify=null;AuthRequest boundRequest=request();
         EntryPoints.CaptureHandler cancelAfterBind=delegate(AuthRequest req,CaptureStore target,Func<string,PreparedReply> prepare) {
@@ -119,7 +169,7 @@ internal static class AdapterTests
         };
         try {
             EntryPoints.ExchangeSec4Diag(boundRequest,"CaSubCa",delegate {return currentVin;},delegate {return currentKey;},verify,store,cancelAfterBind,
-                delegate(AuthRequest req,Action check) {bound=Object.ReferenceEquals(req,boundRequest);boundVerify=check;});
+                delegate(AuthRequest req,Action check) {bound=Object.ReferenceEquals(req,boundRequest);boundVerify=check;},typeof(WebCallResponse<Sec4DiagResponseData>));
             throw new Exception("cancellation accepted");
         } catch(OperationCanceledException) {Check(true,"bound Sec4Diag cancellation still propagates to the original native error mapping");}
         currentKey="AQ==";
@@ -127,18 +177,18 @@ internal static class AdapterTests
         currentVin="TEST0000000000001";
         bound=false;
         Reject(delegate {EntryPoints.ExchangeSec4Diag(request(),"CaSubCa",delegate {return currentVin;},delegate {return currentKey;},verify,store,save,
-            delegate {bound=true;});},"changed current VIN blocks delivery");
+            delegate {bound=true;},typeof(WebCallResponse<Sec4DiagResponseData>));},"changed current VIN blocks delivery");
         Check(!bound,"invalid initial Sec4Diag context cannot bind a terminal request");currentVin=Vin;
         currentKey="AQ==";
-        Reject(delegate {EntryPoints.ExchangeSec4Diag(request(),"CaSubCa",delegate {return currentVin;},delegate {return currentKey;},verify,store,save);},"changed handler public key blocks delivery");currentKey="AA==";
+        Reject(delegate {EntryPoints.ExchangeSec4Diag(request(),"CaSubCa",delegate {return currentVin;},delegate {return currentKey;},verify,store,save,null,typeof(WebCallResponse<Sec4DiagResponseData>));},"changed handler public key blocks delivery");currentKey="AA==";
         EntryPoints.CaptureHandler changeDuringWait=delegate(AuthRequest req,CaptureStore target,Func<string,PreparedReply> prepare) {CaptureOutcome outcome=save(req,target,prepare);modified=true;return outcome;};
-        Reject(delegate {EntryPoints.ExchangeSec4Diag(request(),"CaSubCa",delegate {return currentVin;},delegate {return currentKey;},verify,store,changeDuringWait);},"request rechecked after manual wait");modified=false;
+        Reject(delegate {EntryPoints.ExchangeSec4Diag(request(),"CaSubCa",delegate {return currentVin;},delegate {return currentKey;},verify,store,changeDuringWait,null,typeof(WebCallResponse<Sec4DiagResponseData>));},"request rechecked after manual wait");modified=false;
         Check(!Directory.Exists(lastSaved),"late invalid certificate context removes committed capture files");
         EntryPoints.CaptureHandler nested=delegate(AuthRequest req,CaptureStore target,Func<string,PreparedReply> prepare) {
             Reject(delegate {EntryPoints.Collect(req,target,prepare,cancel);},"concurrent manual dialog is rejected");return cancel(req,target,prepare);
         };
         try {EntryPoints.Collect(request(),store,null,nested);} catch(OperationCanceledException) { }
-        Check(EntryPoints.ExchangeSec4Diag(request(),"CaSubCa",delegate {return currentVin;},delegate {return currentKey;},verify,store,save).Response!=null,"cancel and failure release dialog guard");
+        Check(((WebCallResponse<Sec4DiagResponseData>)EntryPoints.ExchangeSec4Diag(request(),"CaSubCa",delegate {return currentVin;},delegate {return currentKey;},verify,store,save,null,typeof(WebCallResponse<Sec4DiagResponseData>))).Response!=null,"cancel and failure release dialog guard");
     }
 
     private static void Registry(string root)
@@ -158,8 +208,10 @@ internal static class AdapterTests
             File.WriteAllBytes(native,request.PayloadBytes);registry.Confirm(owner,export,native);
             Reject(delegate {registry.TryAcquire(owner,delegate {return Vin;},out path);},"copied request waits for native success return");
             registry.FinishCapture(owner,export,true);
+            Check(registry.HasReadyReply(owner),"ready reply flag is true before acquisition");
             Reject(delegate {registry.TryAcquire(owner,delegate {return "TEST0000000000001";},out path);},"session VIN is rechecked at import");
             Check(registry.TryAcquire(owner,delegate {return Vin;},out path) && File.ReadAllText(path)==TokenReply,"bound reply reaches an owned native-compatible path");
+            Check(!registry.HasReadyReply(owner),"ready reply flag clears after acquisition");
             string lease=path;
             Reject(delegate {registry.TryAcquire(owner,delegate {return Vin;},out path);},"concurrent import cannot acquire same reply");
             using(TokenReplyRegistry observer=new TokenReplyRegistry(store,work)) Check(File.Exists(lease),"startup cleanup leaves active lease untouched");
@@ -220,7 +272,7 @@ internal static class AdapterTests
     private static int Main()
     {
         string root=Path.Combine(Path.GetTempPath(),"IstaManualAdapter-"+Guid.NewGuid().ToString("N"));Directory.CreateDirectory(root);
-        try { NativeJson(); RejectionsAndToken(); TokenContracts(); CertificateExchange(root); Registry(root); ContextGetter(); count+=ReviewTests.Run(root); count+=ResultTests.Run(root); count+=Sec4DiagResultTests.Run(root); count+=SfaPackageTests.Run(root); count+=ProtectionReplyTests.Run(root); count+=SfaPlanningTests.Run(); count+=ProtectionLifecycleTests.Run(root); Console.WriteLine("Passed " + count + " adapter checks. Synthetic evidence: "+root); return 0; }
+        try { NativeJson(); RejectionsAndToken(); TokenContracts(); LocalizationAndStrictJson(); CertificateExchange(root); Registry(root); ContextGetter(); count+=ReviewTests.Run(root); count+=ResultTests.Run(root); count+=Sec4DiagResultTests.Run(root); count+=SfaPackageTests.Run(root); count+=ProtectionReplyTests.Run(root); count+=SfaPlanningTests.Run(); count+=ProtectionLifecycleTests.Run(root); Console.WriteLine("Passed " + count + " adapter checks. Synthetic evidence: "+root); return 0; }
         catch (Exception error) { Console.Error.WriteLine(error); return 1; }
     }
 }

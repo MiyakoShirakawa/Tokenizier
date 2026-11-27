@@ -1,49 +1,46 @@
 # 验证范围
 
-日期：2026-10-23。源码构建基线：ISTA 4.60.30.33676，Windows x64、.NET Framework 4.x。
+日期：2026-11-27。源码构建基线：ISTA 4.60.30.33676，Windows x64、.NET Framework 4.x。
 
-## 本地验证
+## 本地验证结果
 
-- 36 项核心、379 项适配器、140 项静态路径、87 项界面检查，共 642 项通过。
-- 10 组模拟安装与回滚检查、178 项安装器检查通过。
-- 最后一次全量验证基线为 `93a40e4`。随后仅修改取消清理，按要求执行 25 项定向检查（含 100 轮、每轮四个独立实例并发清理），未重跑全套；重新构建后核对实际安装与程序集加载。
-- 辅助程序集强名称验签、5 个程序集加载及 16 个接入方法的独立 CLR/JIT 检查通过。
-- 完整记录：`evidence/protection-final-tests.log`、`evidence/protection-installer-tests.log`；产物：`dist`、`release`。
+- **辅助程序集依赖隔离与 CLR/JIT**：`Bridge.IstaManualAuth.dll` 仅保留唯一外部非框架引用 `QRCoder.dll`（零 ISTA / WebView2 / BouncyCastle / Newtonsoft.Json 引用），强名称验签有效，全部 21 个原生接入方法（6 大模块）通过隔离 CLR 加载与 JIT 编译准备。
+- **主测试套件（`.\tests\run.ps1 -Ui`）**：总共 704 项独立检查通过，包括：
+  - 44 项核心存储、DPAPI 加密绑定、监视目录并发释放无死锁、空 `.json` 跳过及重解析点导出拦截检查通过；
+  - 393 项适配器检查通过（涵盖 Sec4Diag S29 / CA-SubCA、`SecureToken` v1/v2 与空地址 `vin` 范围、`SfaNewFeature`、`KdsToken`、`SfaPackage`、`ProgrammingProtection`、>1 MB 大载荷、严格 JSON 重复键拒绝、ZH/EN/JA 运行期词条、`RealProxy` 透明代理 VIN 读取）；
+  - 145 项静态 IL 路由与结果观察门禁检查通过；
+  - 10 组目录句柄锁定、联接防护与安装回滚测试通过；
+  - **14 项离线原生执行测试（`OfflineNativeExecutionTests.cs`）通过**：直接加载构建后的 `RheingoldVehicleCommunication.dll`、`RheingoldProgramming.dll` 与 `Bridge.IstaManualAuth.dll`，以真实 BouncyCastle 密钥对及轻量化接口代理配合真实 `AuthWindow` + 监听文件夹自动应答（含 `.zip` 自动解包），离线跑通：
+    1. `ECUKom.HandleS29Authentication`（离线旁路 `SEC4DIAG_Error_004` 且无 `IstaLoginServiceClient`）；
+    2. `ECUKom.RequestCertificate`（无 `IstaLoginServiceClient` 构建 AOS S29 证书）；
+    3. `ConnectionManager.RegisterCallbackAndPassCertificatesToPsdz`；
+    4. `SecureECUModeTokenGenerator.RetrieveSfaResponseFromServer`（`SfaTokenDirect` `.zip`、`SfaNewFeatureForVehicle`、`KdsToken` 错误码映射、`CancellationToken` 取消）；
+    5. `SecureECUModeTokenGenerator.GetSecureTokensForEcu`（自动成功验证空 `IList<string>` 防空修复，取消传播跳过 `StartFullManualProcedure`）；
+    6. `SfaService.IsSecureFeatureActivationServerOnline`；
+    7. `SfaService.TryRetrieveSecureTokensFromServer`；
+    8. `SecureEcuModeService.PostEcuProgrammingProtectionTokenRequest`；
+    9. `SecureECUModeManualManager.StartFullManualProcedure`（跳过二次询问弹窗、`ImportTokenResponseJson` 导入并回收明文租约）。
+  - UI 冒烟检查通过：无边框扁平弹窗样式（`WindowStyle.None`）、原生 WPF 二维码渲染（无 WebView2）、Win32 `ClipboardHelper` 复制、标题栏单按钮 `文/A` 循环切换 ZH/EN/JA 并自动保存、监听文件夹 `.zip` 自动导入、600 秒倒计时超时与取消不落盘、原生结果弹窗呈现。
+- **安装器与跨版本兼容套件（`.\installer\tests\run.ps1` + `StartupTests.ps1`）**：
+  - 225 项安装器测试通过（含权限/联接安全测试、旧版 `.Bridge-SfaSettings-*` 拦截测试、`ErrReparse`/`ErrNetworkDrive` 错误分类测试、`9.8.7.6` 依赖版本解耦测试、`RequestCertificate` IL 移位容忍测试、无边框窗口与 `文/A` 单按钮循环切换及持久化验证）；
+  - 26 项 `MultiVersionPatchTests`（V1–V6 + V5b/V5c/V6b Mono.Cecil 变异矩阵）通过：
+    - `V1`（4.60 基线）：6/6 模块 `Applied`，21 方法 JIT 通过；
+    - `V2`（模拟未来 4.6x+，插入额外 `Nop`/局部变量及升级依赖版本号）：6/6 模块 `Applied`，21 方法 JIT 通过；
+    - `V3`（模拟 4.5x，移除保护/AOS 方法及 WebView2 DLL）：2 个模块 `NotPresent` 跳过，4 个模块 17 方法 JIT 通过；
+    - `V4`（模拟 4.4x，移除 Sec4Diag/保护/AOS/在线检查及 BouncyCastle/WebView2 DLL）：3 个模块 `NotPresent`，仅修补 `RheingoldProgramming.dll`（10 方法 JIT 通过）；
+    - `V5`/`V5b`/`V5c`/`V6`/`V6b`（破坏 `SendDataToBackend`、残缺 `CheckAuthentificationState` 或缺失 `RheingoldVehicleCommunication.dll` 时 `Logic::HandleVCIDevice->InitVCI` 存在、破坏 `PostJsonRequestToServer` 或 `BuildRequestModelForPSdZInAos` 锚点）：判定对应模块 `Unsupported`，非零退出且不写入任何修补后的原生 DLL；
+  - 5 项 `StartupTests` 通过（非 ISTA 目录任意启动不报错退出并可正常关闭、路径检测合法与非法目录区分、`E:\ISTA` 正常初始化）。
 
-静态检查使用构建原件，核对包清单原件哈希，并保留其余方法、资源、身份、引用及异常处理验证。安装器按原件生成三个原生程序集，交付两个辅助程序集。
+## 本机 `E:\ISTA` 实装与启动验证
 
-## 人工交接范围
+1. 确认无活跃 ISTA 进程与残留临时工作目录（`SFA-Patch-*` 计数为 0）。
+2. 通过 `manage.ps1 -Action Revert -IstaPath 'E:\ISTA'` 卸载旧补丁并还原原版，`RheingoldVehicleCommunication.dll`、`RheingoldProgramming.dll` 与 `RheingoldSessionController.dll` SHA-256 与基线原件完全一致。
+3. 使用新打包的 `release\SFA安全认证补丁.exe` 执行 `Inspect`（`Ready`，版本 `4.60.30.33676`，6 个模块全部 `Applied`）与 `Apply`（`Applied`）。
+4. 对 `E:\ISTA\TesterGUI\bin\Release` 执行独立 `Test-ClrLoad.ps1`：辅助程序集强名称验签有效，21/21 方法 `jitPrepared=True`。
+5. 当前 `release\SFA安全认证补丁.exe` SHA-256：`209ba7239a8b6636fcc9130ee4ba98016d20cb4b6263ba9949c5ab8ab4b90c97`。
+6. 离线启动 `E:\ISTA\TesterGUI\bin\Release\ISTAGUI.exe` 冒烟 15 秒：`ISTAGUI` 进程存活、响应正常、成功创建 `'ISTA'` 主窗口，应用程序事件日志无 `.NET Runtime` 或 `Application Error` 崩溃记录，随后正常关闭。
 
-诊断令牌路径将回复绑定到当前会话，在原生导入步骤提供文件。编程 SFA 路径在 `TryRetrieveSecureTokensFromServer` 处取得人工回复，再执行原生 `TrySaveValidationJson`、结果构造和后续消费。该方法不再执行 URL 查找和 HTTP 请求；原生保存失败、异常及下游解析判断保留，补丁不构造认证成功结果。
+## 仍需实车环境最终验收的边界
 
-编程请求使用 `VIN17/Host/System/RebuildToken/MessageFormatVersion/Date`，没有 `TokenRequests`。校验器不套用诊断请求的目标列表要求，完整回复及状态原样交回原生处理。仅含失败状态而缺少令牌数据的回复可能被原生解析拒绝，未保证显示后端原始状态码。
-
-三类人工窗口的连续交接测试使用合成数据。诊断测试止于回复文件交接，编程测试止于完整文本交回保存边界。没有调用原生 PSdZ 解析服务、写入 ECU 或读取功能状态。
-
-
-编程保护使用独立 `ProgrammingProtection` 请求类型：手动生成入口标记捕获来源，手动导入入口限定消费者；原自动获取入口改为人工完整正文交接，再由原生 `SaveResponseJson` 保存。共享 KDS 传输方法保持不变。支持单一功能的车级回复，保留空诊断地址，不添加或猜测 ECU 地址；原生 `GetAllowedEcus`、黑名单、SVT 和写入调用保持不变。多功能车级请求明确拒绝，未声称一个车级令牌覆盖多个功能。
-
-诊断回复必须覆盖请求中的全部 ECU/Feature 目标，部分回复不进入本次人工交接。导入退出时释放未开始解析的所属回复文件；解析中的文件仍由解析 finally 释放。提前失败时只终止本次快照请求，不清理后续请求。
-
-普通编程 SFA 在开始取得数据时清理旧令牌与目标集合，检查两次原生结果及其实际赋值身份。原生失败、会话变化或非空令牌缺少目标集合进入原有错误处理。保留原生成功空集合的无操作语义，不宣称已授权；不改写现有 TAL 或当前 ECU 状态。
-
-## 等待与结果
-
-回复窗口使用 300 秒单调时钟期限，提交前、解析后及保存提交前检查；保存期间超时或取消会撤销本次记录。超时与用户取消分别返回。测试使用缩短的注入期限，未实等 300 秒；UI 线程阻塞时关闭须等待调度恢复，过期提交仍被拒绝。
-
-诊断手动令牌成功页显示“导入成功”，依据原生写入结果；通用入口没有逐项回读 ECU Feature，不代表所有目标功能已经启用。编程路径继续显示原生流程自己的后续结果。
-
-## 安装与实车状态
-
-2026-10-23 已更新 `E:\ISTA`：以已核对哈希的构建原件恢复后安装本次构建，并完成安装、恢复、再次安装及状态检查，5 个文件哈希均与已验证包一致，安装状态为 Applied。安装目录中的辅助程序集验签及 16 个方法 CLR/JIT 检查通过。重新打包后 178 项安装器检查通过；桌面和 ISTA 根目录中的安装包均已替换，旧安装包副本已删除，恢复备份保留。记录见 `evidence/local-update-apply.json`、`evidence/local-update-clr.json`、`evidence/local-update-installer-tests.log` 和 `evidence/local-update-distribution.json`。本轮未进行主界面启动或车辆操作验收。
-
-真实配对回复、具体编程操作、刹车油排气等关键部件工序，以及 ECU 写入和目标功能状态仍未实测。CLR/JIT、静态检查和合成界面测试不代替这些验收。实测步骤见 [人工验收](MANUAL-ACCEPTANCE.md)。
-## 安装器安全修复
-
-临时载荷目录由 Administrators 所有，仅 Administrators/SYSTEM 可访问，并设置可继承的高完整性写入限制。生成的 DLL、清单及其权限不能由同用户的中完整性进程改写。
-
-安装器首次验证前即持有选定目录，界面各次操作复用同一实例，直到窗口关闭才释放。管理脚本以无跟随方式逐级打开目录，保留目录句柄贯穿安装、恢复、错误回滚及日志提交。文件读写、目录创建、原子替换和删除使用相对目录句柄；既有目标的受保护 DACL 保持不变。包含真实联接创建、并发切换、预先持有删除句柄，以及安装/恢复权限保持测试。低权限攻击测试使用同用户、禁用管理员组并降至中完整性的令牌；旧权限模型作为可成功攻击的对照。
-
-持久化回滚目录在创建时使用管理员专用权限及可继承的高完整性写入限制；每次读取日志前验证目录所有者、受保护 DACL 和完整性标签。拒绝预建的不可信备份，防止日志与载荷被共同伪造。
-
-人工回复在保存后、关联后或确认后被取消或会话校验失败时，清除该请求所属的持久化回复文件；诊断、普通 SFA、编程保护及证书交接均有回归检查。
+- 真实车辆 VCI 连接下的 EDIABAS / PSdZ 端到端硬件通信及真实后台签发 S29/SFA/KDS 配对回复包写入结果。
+- 生产级跨版本大包中实际旧版（如真实 4.4x / 4.5x）完整原件的安装实测（本轮已通过 4.4x/4.5x/4.6x+ 构造变异矩阵验证）。

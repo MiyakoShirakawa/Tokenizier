@@ -11,17 +11,33 @@ using Mono.Cecil.Cil;
 
 internal static class PatchTool
 {
-    private const string EntryType="Bridge.IstaManualAuth.EntryPoints";
-    private static readonly Dictionary<string,string> Sources=new Dictionary<string,string> {
-        {"RheingoldVehicleCommunication.dll","f33951829711e09eea1b7a40f326e723fcc1bd0bebc9c0d2e8a9d7808b14cf02"},
-        {"RheingoldProgramming.dll","5c47338bb5df47035db239d300f1a5754b41a370660d9bb9883b6177eec7d85e"},
-        {"RheingoldSessionController.dll","2f1f386a211f2487554c54f1931856f6ede23781f1a9286ce20677399452a4e7"}
-    };
-    private static IEnumerable<TypeDefinition> Types(IEnumerable<TypeDefinition> roots)
-    {foreach(TypeDefinition t in roots) {yield return t;foreach(TypeDefinition n in Types(t.NestedTypes)) yield return n;}}
-    private static string Hash(byte[] bytes) {using(SHA256 sha=SHA256.Create()) return BitConverter.ToString(sha.ComputeHash(bytes)).Replace("-","").ToLowerInvariant();}
-    private static bool Calls(Instruction i,string name) {MethodReference m=i.Operand as MethodReference;return m!=null && m.Name==name;}
-    private static string Code(OpCode code) {string s=code.Code.ToString();return code.OperandType==OperandType.ShortInlineBrTarget?s.Substring(0,s.Length-2):s;}
+    private const string EntryType = "Bridge.IstaManualAuth.EntryPoints";
+
+    internal sealed class ModulePatchSummary
+    {
+        public string id { get; set; }
+        public string status { get; set; }
+        public string reason { get; set; }
+        public List<string> methods { get; set; }
+        public ModulePatchSummary() { methods = new List<string>(); reason = ""; }
+    }
+
+    internal sealed class PatchExecutionReport
+    {
+        public bool ok { get; set; }
+        public string error { get; set; }
+        public List<ModulePatchSummary> modules { get; set; }
+        public List<string> patchedAssemblies { get; set; }
+        public List<object> modifiedMethods { get; set; }
+        public string scope { get; set; }
+        public PatchExecutionReport()
+        {
+            modules = new List<ModulePatchSummary>();
+            patchedAssemblies = new List<string>();
+            modifiedMethods = new List<object>();
+            scope = "Structural CIL verification, serialization readback and stack heights; no native services executed.";
+        }
+    }
 
     private sealed class Delta
     {
@@ -34,500 +50,1399 @@ internal static class PatchTool
         internal readonly Instruction[][] Regions;
         internal readonly ExceptionHandlerType[] HandlerTypes;
         internal readonly string[] CatchTypes;
-        internal readonly HashSet<Instruction> Removed=new HashSet<Instruction>();
-        internal readonly HashSet<Instruction> Returns=new HashSet<Instruction>();
-        internal readonly Dictionary<ExceptionHandler,Instruction> MovedStarts=new Dictionary<ExceptionHandler,Instruction>();
+        internal readonly HashSet<Instruction> Removed = new HashSet<Instruction>();
+        internal readonly HashSet<Instruction> Returns = new HashSet<Instruction>();
+        internal readonly Dictionary<ExceptionHandler, Instruction> MovedStarts = new Dictionary<ExceptionHandler, Instruction>();
+        internal readonly Dictionary<Instruction, Instruction> MovedBranches = new Dictionary<Instruction, Instruction>();
         internal Instruction Epilogue;
         internal VariableDefinition ReturnLocal;
         internal string PatchedHash;
+        internal string PatchedText;
         internal int MaxStack;
+        internal bool FullReplacement;
+
         internal Delta(MethodDefinition method)
         {
-            Method=method;Original=method.Body.Instructions.ToArray();Codes=Original.Select(i=>i.OpCode).ToArray();Operands=Original.Select(i=>i.Operand).ToArray();
-            Locals=method.Body.Variables.Select(v=>v.VariableType.FullName).ToArray();Handlers=method.Body.ExceptionHandlers.ToArray();
-            Regions=Handlers.Select(h=>new[] {h.TryStart,h.TryEnd,h.HandlerStart,h.HandlerEnd,h.FilterStart}).ToArray();
-            HandlerTypes=Handlers.Select(h=>h.HandlerType).ToArray();CatchTypes=Handlers.Select(h=>h.CatchType==null?null:h.CatchType.FullName).ToArray();
+            Method = method; Original = method.Body.Instructions.ToArray(); Codes = Original.Select(i => i.OpCode).ToArray(); Operands = Original.Select(i => i.Operand).ToArray();
+            Locals = method.Body.Variables.Select(v => v.VariableType.FullName).ToArray(); Handlers = method.Body.ExceptionHandlers.ToArray();
+            Regions = Handlers.Select(h => new[] { h.TryStart, h.TryEnd, h.HandlerStart, h.HandlerEnd, h.FilterStart }).ToArray();
+            HandlerTypes = Handlers.Select(h => h.HandlerType).ToArray(); CatchTypes = Handlers.Select(h => h.CatchType == null ? null : h.CatchType.FullName).ToArray();
         }
-        internal void MoveTryStart(Instruction oldStart,Instruction newStart)
+
+        internal void MoveTryStart(Instruction oldStart, Instruction newStart)
         {
-            foreach(ExceptionHandler h in Handlers.Where(h=>h.TryStart==oldStart)) {h.TryStart=newStart;MovedStarts.Add(h,newStart);}
+            foreach (ExceptionHandler h in Handlers.Where(h => h.TryStart == oldStart)) {
+                h.TryStart = newStart;
+                MovedStarts[h] = newStart;
+            }
         }
+
         internal void VerifyNativeProjection()
         {
-            Instruction[] kept=Original.Where(i=>!Removed.Contains(i)).ToArray();
-            if(!Method.Body.Instructions.Where(i=>Original.Contains(i)).SequenceEqual(kept)) throw new InvalidDataException("Native instruction order changed: "+Method.FullName);
-            for(int n=0;n<Original.Length;n++) {
-                Instruction i=Original[n];if(Removed.Contains(i)) continue;
-                if(Returns.Contains(i)) {
-                    if(i.OpCode!=OpCodes.Stloc || i.Operand!=ReturnLocal || i.Next.OpCode!=OpCodes.Leave || i.Next.Operand!=Epilogue)
-                        throw new InvalidDataException("Return/finally bridge changed.");
-                } else if(Code(i.OpCode)!=Code(Codes[n]) || !Object.Equals(i.Operand,Operands[n])) throw new InvalidDataException("Native instruction changed: "+Method.FullName+" #"+n);
+            if (!FullReplacement) {
+                Instruction[] kept = Original.Where(i => !Removed.Contains(i)).ToArray();
+                if (!Method.Body.Instructions.Where(i => Original.Contains(i)).SequenceEqual(kept))
+                    throw new InvalidDataException("Native instruction order changed: " + Method.FullName);
+                for (int n = 0; n < Original.Length; n++) {
+                    Instruction i = Original[n]; if (Removed.Contains(i)) continue;
+                    if (Returns.Contains(i)) {
+                        if (i.OpCode != OpCodes.Stloc || i.Operand != ReturnLocal || i.Next.OpCode != OpCodes.Leave || i.Next.Operand != Epilogue)
+                            throw new InvalidDataException("Return/finally bridge changed.");
+                    } else {
+                        object expectedOperand = MovedBranches.ContainsKey(i) ? MovedBranches[i] : Operands[n];
+                        if (Code(i.OpCode) != Code(Codes[n]) || !Object.Equals(i.Operand, expectedOperand)) {
+                            throw new InvalidDataException("Native instruction changed: " + Method.FullName + " #" + n);
+                        }
+                    }
+                }
+                if (!Locals.SequenceEqual(Method.Body.Variables.Take(Locals.Length).Select(v => v.VariableType.FullName)))
+                    throw new InvalidDataException("Native local changed.");
+                if (!Handlers.SequenceEqual(Method.Body.ExceptionHandlers.Take(Handlers.Length)))
+                    throw new InvalidDataException("Native exception handler order changed.");
+                for (int n = 0; n < Handlers.Length; n++) {
+                    ExceptionHandler h = Handlers[n]; Instruction[] old = Regions[n];
+                    if (h.HandlerType != HandlerTypes[n] || (h.CatchType == null ? null : h.CatchType.FullName) != CatchTypes[n] ||
+                        h.TryStart != (MovedStarts.ContainsKey(h) ? MovedStarts[h] : old[0]) || h.TryEnd != old[1] || h.HandlerStart != old[2] || h.HandlerEnd != old[3] || h.FilterStart != old[4])
+                        throw new InvalidDataException("Native exception region changed.");
+                }
             }
-            if(!Locals.SequenceEqual(Method.Body.Variables.Take(Locals.Length).Select(v=>v.VariableType.FullName))) throw new InvalidDataException("Native local changed.");
-            if(!Handlers.SequenceEqual(Method.Body.ExceptionHandlers.Take(Handlers.Length))) throw new InvalidDataException("Native exception handler order changed.");
-            for(int n=0;n<Handlers.Length;n++) {
-                ExceptionHandler h=Handlers[n];Instruction[] old=Regions[n];
-                if(h.HandlerType!=HandlerTypes[n] || (h.CatchType==null?null:h.CatchType.FullName)!=CatchTypes[n] ||
-                    h.TryStart!=(MovedStarts.ContainsKey(h)?MovedStarts[h]:old[0]) || h.TryEnd!=old[1] || h.HandlerStart!=old[2] || h.HandlerEnd!=old[3] || h.FilterStart!=old[4]) throw new InvalidDataException("Native exception region changed.");
-            }
-            MaxStack=VerifyStack(Method);Method.Body.MaxStackSize=Math.Max(Method.Body.MaxStackSize,MaxStack);
-            PatchedHash=Fingerprint(Method);
+            MaxStack = VerifyStack(Method);
+            Method.Body.MaxStackSize = Math.Max(Method.Body.MaxStackSize, MaxStack);
+            PatchedText = FingerprintText(Method);
+            PatchedHash = Hash(Encoding.UTF8.GetBytes(PatchedText));
         }
     }
 
-    private static void InsertBefore(MethodDefinition m,Instruction target,IEnumerable<Instruction> items)
-    {ILProcessor il=m.Body.GetILProcessor();foreach(Instruction i in items) il.InsertBefore(target,i);}
-    private static void InsertAfter(MethodDefinition m,Instruction target,IEnumerable<Instruction> items)
-    {ILProcessor il=m.Body.GetILProcessor();foreach(Instruction i in items) {il.InsertAfter(target,i);target=i;}}
-    private static MethodReference Hook(ModuleDefinition module,TypeDefinition helper,string name)
-    {return module.ImportReference(helper.Methods.Single(m=>m.Name==name));}
-    private static VariableDefinition Local(MethodDefinition m,TypeReference type) {VariableDefinition v=new VariableDefinition(type);m.Body.Variables.Add(v);m.Body.InitLocals=true;return v;}
+    private static IEnumerable<TypeDefinition> Types(IEnumerable<TypeDefinition> roots)
+    {
+        foreach (TypeDefinition t in roots) {
+            yield return t;
+            foreach (TypeDefinition n in Types(t.NestedTypes)) yield return n;
+        }
+    }
+
+    private static TypeDefinition FindType(ModuleDefinition module, string fullName)
+    {
+        return Types(module.Types).SingleOrDefault(t => t.FullName == fullName);
+    }
+
+    private static string Hash(byte[] bytes)
+    {
+        using (SHA256 sha = SHA256.Create()) return BitConverter.ToString(sha.ComputeHash(bytes)).Replace("-", "").ToLowerInvariant();
+    }
+
+    private static bool Calls(Instruction i, string name)
+    {
+        MethodReference m = i.Operand as MethodReference;
+        return m != null && m.Name == name;
+    }
+
+    private static bool Calls(Instruction i, string declaringTypeSuffix, string name)
+    {
+        MethodReference m = i.Operand as MethodReference;
+        return m != null && m.Name == name && m.DeclaringType.FullName.EndsWith(declaringTypeSuffix, StringComparison.Ordinal);
+    }
+
+    private static string Code(OpCode code)
+    {
+        string s = code.Code.ToString();
+        return code.OperandType == OperandType.ShortInlineBrTarget ? s.Substring(0, s.Length - 2) : s;
+    }
+
+    private static void InsertBefore(MethodDefinition m, Instruction target, IEnumerable<Instruction> items)
+    {
+        ILProcessor il = m.Body.GetILProcessor();
+        foreach (Instruction i in items) il.InsertBefore(target, i);
+    }
+
+    private static void InsertAfter(MethodDefinition m, Instruction target, IEnumerable<Instruction> items)
+    {
+        ILProcessor il = m.Body.GetILProcessor();
+        foreach (Instruction i in items) { il.InsertAfter(target, i); target = i; }
+    }
+
+    private static MethodReference Hook(ModuleDefinition module, TypeDefinition helper, string name)
+    {
+        return module.ImportReference(helper.Methods.Single(m => m.Name == name));
+    }
+
+    private static VariableDefinition Local(MethodDefinition m, TypeReference type)
+    {
+        VariableDefinition v = new VariableDefinition(type);
+        m.Body.Variables.Add(v);
+        m.Body.InitLocals = true;
+        return v;
+    }
+
+    private static VariableDefinition GetLoadedLocal(MethodDefinition m, Instruction i)
+    {
+        if (i.OpCode == OpCodes.Ldloc_0) return m.Body.Variables[0];
+        if (i.OpCode == OpCodes.Ldloc_1) return m.Body.Variables[1];
+        if (i.OpCode == OpCodes.Ldloc_2) return m.Body.Variables[2];
+        if (i.OpCode == OpCodes.Ldloc_3) return m.Body.Variables[3];
+        if (i.OpCode == OpCodes.Ldloc || i.OpCode == OpCodes.Ldloc_S || i.OpCode == OpCodes.Ldloca || i.OpCode == OpCodes.Ldloca_S)
+            return (VariableDefinition)i.Operand;
+        return null;
+    }
+
+    private static VariableDefinition GetStoredLocal(MethodDefinition m, Instruction i)
+    {
+        if (i.OpCode == OpCodes.Stloc_0) return m.Body.Variables[0];
+        if (i.OpCode == OpCodes.Stloc_1) return m.Body.Variables[1];
+        if (i.OpCode == OpCodes.Stloc_2) return m.Body.Variables[2];
+        if (i.OpCode == OpCodes.Stloc_3) return m.Body.Variables[3];
+        if (i.OpCode == OpCodes.Stloc || i.OpCode == OpCodes.Stloc_S)
+            return (VariableDefinition)i.Operand;
+        return null;
+    }
+
+    private static bool IsLdarg(Instruction i, MethodDefinition m, int paramIndex)
+    {
+        int slot = m.HasThis ? paramIndex + 1 : paramIndex;
+        if (slot == 0 && i.OpCode == OpCodes.Ldarg_0) return true;
+        if (slot == 1 && i.OpCode == OpCodes.Ldarg_1) return true;
+        if (slot == 2 && i.OpCode == OpCodes.Ldarg_2) return true;
+        if (slot == 3 && i.OpCode == OpCodes.Ldarg_3) return true;
+        if (i.OpCode == OpCodes.Ldarg || i.OpCode == OpCodes.Ldarg_S) {
+            ParameterDefinition p = i.Operand as ParameterDefinition;
+            return p != null && p == m.Parameters[paramIndex];
+        }
+        return false;
+    }
+
+    private static FieldDefinition FindField(TypeDefinition type, string[] preferredNames, string typeSuffix)
+    {
+        foreach (string name in preferredNames) {
+            FieldDefinition f = type.Fields.FirstOrDefault(x => x.Name == name);
+            if (f != null) return f;
+        }
+        if (!String.IsNullOrEmpty(typeSuffix)) {
+            FieldDefinition[] byType = type.Fields.Where(x => x.FieldType.FullName.EndsWith(typeSuffix, StringComparison.Ordinal)).ToArray();
+            if (byType.Length == 1) return byType[0];
+        }
+        throw new InvalidDataException("Missing expected field on " + type.FullName);
+    }
 
     private static void ExpandBranches(MethodDefinition m)
     {
-        foreach(Instruction i in m.Body.Instructions.Where(i=>i.OpCode.OperandType==OperandType.ShortInlineBrTarget)) {
-            string name=i.OpCode.Name.Substring(0,i.OpCode.Name.Length-2);
-            i.OpCode=(OpCode)typeof(OpCodes).GetFields().Single(f=>f.FieldType==typeof(OpCode) && ((OpCode)f.GetValue(null)).Name==name).GetValue(null);
+        foreach (Instruction i in m.Body.Instructions.Where(i => i.OpCode.OperandType == OperandType.ShortInlineBrTarget)) {
+            string name = i.OpCode.Name.Substring(0, i.OpCode.Name.Length - 2);
+            i.OpCode = (OpCode)typeof(OpCodes).GetFields().Single(f => f.FieldType == typeof(OpCode) && ((OpCode)f.GetValue(null)).Name == name).GetValue(null);
         }
     }
 
-    private static void Finally(Delta delta,IEnumerable<Instruction> cleanup)
+    private static void RedirectBranches(Delta delta, Instruction oldTarget, Instruction newTarget)
     {
-        MethodDefinition m=delta.Method;ILProcessor il=m.Body.GetILProcessor();
-        delta.ReturnLocal=Local(m,m.ReturnType);delta.Epilogue=Instruction.Create(OpCodes.Ldloc,delta.ReturnLocal);
-        Instruction finallyStart=Instruction.Create(OpCodes.Nop);
-        foreach(Instruction i in m.Body.Instructions.Where(i=>i.OpCode==OpCodes.Ret).ToArray()) {
-            delta.Returns.Add(i);i.OpCode=OpCodes.Stloc;i.Operand=delta.ReturnLocal;il.InsertAfter(i,Instruction.Create(OpCodes.Leave,delta.Epilogue));
+        foreach (Instruction i in delta.Original) {
+            if (delta.Removed.Contains(i)) continue;
+            if (i.Operand == oldTarget) {
+                i.Operand = newTarget;
+                delta.MovedBranches[i] = newTarget;
+            }
+            else if (i.Operand is Instruction[]) {
+                Instruction[] arr = (Instruction[])i.Operand;
+                for (int k = 0; k < arr.Length; k++) if (arr[k] == oldTarget) arr[k] = newTarget;
+            }
         }
-        Instruction start=m.Body.Instructions[0];il.Append(finallyStart);foreach(Instruction i in cleanup) il.Append(i);
-        il.Append(Instruction.Create(OpCodes.Endfinally));il.Append(delta.Epilogue);il.Append(Instruction.Create(OpCodes.Ret));
-        m.Body.ExceptionHandlers.Add(new ExceptionHandler(ExceptionHandlerType.Finally) {TryStart=start,TryEnd=finallyStart,HandlerStart=finallyStart,HandlerEnd=delta.Epilogue});
+        delta.MoveTryStart(oldTarget, newTarget);
     }
 
-    private static void ObserveReturns(Delta delta,Func<VariableDefinition,IEnumerable<Instruction>> observe)
+    private static void CheckNoExternalBranchesInto(Delta delta, HashSet<Instruction> removed)
     {
-        MethodDefinition m=delta.Method;
-        Instruction[] returns=delta.Original.Where(i=>i.OpCode==OpCodes.Ret).ToArray();
-        if(returns.Length==0 || delta.Original.Any(i=>i.Operand is Instruction && returns.Contains((Instruction)i.Operand) ||
+        foreach (Instruction i in delta.Original.Where(x => !removed.Contains(x))) {
+            if (i.Operand is Instruction && removed.Contains((Instruction)i.Operand))
+                throw new InvalidDataException("External branch targets removed block in " + delta.Method.FullName);
+            if (i.Operand is Instruction[] && ((Instruction[])i.Operand).Any(removed.Contains))
+                throw new InvalidDataException("External switch targets removed block in " + delta.Method.FullName);
+        }
+        foreach (ExceptionHandler h in delta.Handlers) {
+            if (removed.Contains(h.TryStart) || removed.Contains(h.TryEnd) || removed.Contains(h.HandlerStart) || removed.Contains(h.HandlerEnd) ||
+                (h.FilterStart != null && removed.Contains(h.FilterStart)))
+                throw new InvalidDataException("Exception handler boundary points into removed block in " + delta.Method.FullName);
+        }
+    }
+
+    private static void RemoveRange(Delta delta, int firstIndexInclusive, int lastIndexExclusive)
+    {
+        Instruction[] o = delta.Original;
+        for (int n = firstIndexInclusive; n < lastIndexExclusive; n++) delta.Removed.Add(o[n]);
+        CheckNoExternalBranchesInto(delta, delta.Removed);
+        foreach (Instruction i in delta.Removed) delta.Method.Body.Instructions.Remove(i);
+    }
+
+    private static void Finally(Delta delta, IEnumerable<Instruction> cleanup)
+    {
+        MethodDefinition m = delta.Method; ILProcessor il = m.Body.GetILProcessor();
+        delta.ReturnLocal = Local(m, m.ReturnType); delta.Epilogue = Instruction.Create(OpCodes.Ldloc, delta.ReturnLocal);
+        Instruction finallyStart = Instruction.Create(OpCodes.Nop);
+        foreach (Instruction i in m.Body.Instructions.Where(i => i.OpCode == OpCodes.Ret).ToArray()) {
+            delta.Returns.Add(i); i.OpCode = OpCodes.Stloc; i.Operand = delta.ReturnLocal;
+            il.InsertAfter(i, Instruction.Create(OpCodes.Leave, delta.Epilogue));
+        }
+        Instruction start = m.Body.Instructions[0]; il.Append(finallyStart);
+        foreach (Instruction i in cleanup) il.Append(i);
+        il.Append(Instruction.Create(OpCodes.Endfinally)); il.Append(delta.Epilogue); il.Append(Instruction.Create(OpCodes.Ret));
+        m.Body.ExceptionHandlers.Add(new ExceptionHandler(ExceptionHandlerType.Finally) { TryStart = start, TryEnd = finallyStart, HandlerStart = finallyStart, HandlerEnd = delta.Epilogue });
+    }
+
+    private static void ObserveReturns(Delta delta, Func<VariableDefinition, IEnumerable<Instruction>> observe)
+    {
+        MethodDefinition m = delta.Method;
+        Instruction[] returns = delta.Original.Where(i => i.OpCode == OpCodes.Ret).ToArray();
+        if (returns.Length == 0 || delta.Original.Any(i => i.Operand is Instruction && returns.Contains((Instruction)i.Operand) ||
             i.Operand is Instruction[] && ((Instruction[])i.Operand).Any(returns.Contains)))
-            throw new InvalidDataException("Native return has an unsupported direct branch target: "+m.FullName);
-        VariableDefinition value=Local(m,m.ReturnType);
-        foreach(Instruction ret in returns) {
-            List<Instruction> code=new List<Instruction> {Instruction.Create(OpCodes.Stloc,value)};
-            code.AddRange(observe(value));code.Add(Instruction.Create(OpCodes.Ldloc,value));
-            InsertBefore(m,ret,code);
+            throw new InvalidDataException("Native return has an unsupported direct branch target: " + m.FullName);
+        VariableDefinition value = Local(m, m.ReturnType);
+        foreach (Instruction ret in returns) {
+            List<Instruction> code = new List<Instruction> { Instruction.Create(OpCodes.Stloc, value) };
+            code.AddRange(observe(value));
+            code.Add(Instruction.Create(OpCodes.Ldloc, value));
+            InsertBefore(m, ret, code);
         }
     }
 
-    private static Delta PatchSec4DiagAttempt(ModuleDefinition module,TypeDefinition helper,MethodDefinition m)
+    private static Dictionary<Instruction, int> AnalyzeStack(MethodDefinition m, out int maxStack)
     {
-        if(m.Name!="InitVCI" || m.Parameters.Count!=3 || m.Parameters[0].Name!="device" ||
-            m.ReturnType.FullName!="BMW.Rheingold.CoreFramework.Contracts.BoolResultObject")
-            throw new InvalidDataException("Unexpected native VCI initialization signature.");
-        Delta d=new Delta(m);VariableDefinition scope=Local(m,module.TypeSystem.Object);
-        InsertBefore(m,d.Original[0],new[] {Instruction.Create(OpCodes.Ldarg_0),Instruction.Create(OpCodes.Ldarg,m.Parameters[0]),
-            Instruction.Create(OpCodes.Call,Hook(module,helper,"BeginSec4DiagAttempt")),Instruction.Create(OpCodes.Stloc,scope)});
-        ObserveReturns(d,value=>new[] {Instruction.Create(OpCodes.Ldloc,scope),Instruction.Create(OpCodes.Ldloc,value),
-            Instruction.Create(OpCodes.Call,Hook(module,helper,"CompleteSec4DiagAttempt"))});
-        Finally(d,new[] {Instruction.Create(OpCodes.Ldloc,scope),Instruction.Create(OpCodes.Call,Hook(module,helper,"EndSec4DiagAttempt"))});
-        ExpandBranches(m);d.VerifyNativeProjection();return d;
-    }
-
-    private static Delta PatchSec4DiagProof(ModuleDefinition module,TypeDefinition helper,MethodDefinition m)
-    {
-        if(m.Name!="CheckAuthentificationState" || m.ReturnType.MetadataType!=MetadataType.Boolean || m.Parameters.Count!=1 ||
-            m.Body.Variables[0].VariableType.FullName!="BMW.Rheingold.CoreFramework.Sec4Diag.ISec4DiagHandler")
-            throw new InvalidDataException("Unexpected native authentication proof context.");
-        Delta d=new Delta(m);VariableDefinition handler=m.Body.Variables[0];
-        ObserveReturns(d,value=>new[] {Instruction.Create(OpCodes.Ldarg_0),Instruction.Create(OpCodes.Ldarg,m.Parameters[0]),
-            Instruction.Create(OpCodes.Ldloc,handler),Instruction.Create(OpCodes.Ldloc,value),
-            Instruction.Create(OpCodes.Call,Hook(module,helper,"ObserveSec4DiagProof"))});
-        ExpandBranches(m);d.VerifyNativeProjection();return d;
-    }
-
-    private static Delta PatchSec4DiagOuter(ModuleDefinition module,TypeDefinition helper,MethodDefinition m)
-    {
-        if(m.Name!="HandleVCI" || m.Parameters.Count!=3 || !m.Parameters[0].ParameterType.IsByReference ||
-            m.ReturnType.FullName!="BMW.Rheingold.CoreFramework.Contracts.BoolResultObject" || m.Body.ExceptionHandlers.Count!=0)
-            throw new InvalidDataException("Unexpected native outer authentication signature.");
-        Delta d=new Delta(m);
-        MethodDefinition getEcu=m.DeclaringType.Methods.Single(x=>x.Name=="get_EcuKom");
-        if(getEcu.Body.Instructions.Count!=3 || getEcu.Body.Instructions[0].OpCode!=OpCodes.Ldarg_0 ||
-            getEcu.Body.Instructions[1].OpCode!=OpCodes.Ldfld || ((FieldReference)getEcu.Body.Instructions[1].Operand).Name!="ecuKom" ||
-            getEcu.Body.Instructions[2].OpCode!=OpCodes.Ret)
-            throw new InvalidDataException("Native current VCI context getter changed.");
-        Instruction[] retries=d.Original.Where(i=>Calls(i,"HandleVCI") && ((MethodReference)i.Operand).FullName==m.FullName).ToArray();
-        if(retries.Length!=2) throw new InvalidDataException("Unexpected native authentication retry sites.");
-        VariableDefinition scope=Local(m,module.TypeSystem.Object);
-        InsertBefore(m,d.Original[0],new[] {Instruction.Create(OpCodes.Ldarg_0),Instruction.Create(OpCodes.Ldarg,m.Parameters[0]),Instruction.Create(OpCodes.Ldind_Ref),
-            Instruction.Create(OpCodes.Call,Hook(module,helper,"BeginSec4DiagOuter")),Instruction.Create(OpCodes.Stloc,scope)});
-        foreach(Instruction retry in retries) InsertBefore(m,retry,new[] {Instruction.Create(OpCodes.Ldloc,scope),Instruction.Create(OpCodes.Call,Hook(module,helper,"AllowSec4DiagRetry"))});
-        ObserveReturns(d,value=>new[] {Instruction.Create(OpCodes.Ldloc,scope),Instruction.Create(OpCodes.Ldarg_0),Instruction.Create(OpCodes.Call,getEcu),
-            Instruction.Create(OpCodes.Ldloc,value),Instruction.Create(OpCodes.Call,Hook(module,helper,"ObserveSec4DiagFinal"))});
-        Finally(d,new[] {Instruction.Create(OpCodes.Ldloc,scope),Instruction.Create(OpCodes.Call,Hook(module,helper,"EndSec4DiagOuter"))});
-        ExpandBranches(m);d.VerifyNativeProjection();return d;
-    }
-
-    private static Delta PatchSec4Diag(ModuleDefinition module,TypeDefinition helper,MethodDefinition m)
-    {
-        Delta d=new Delta(m);Instruction[] o=d.Original;
-        Instruction factory=o.Single(i=>Calls(i,"Create") && ((MethodReference)i.Operand).DeclaringType.Name=="Sec4DiagProcessorFactory");
-        Instruction backend=o.Single(i=>Calls(i,"SendDataToBackend"));Instruction nativeStart=factory.Previous,consume=backend.Next.Next;
-        if(backend.Next.OpCode!=OpCodes.Stloc_0 || consume.OpCode!=OpCodes.Ldloc_0) throw new InvalidDataException("Unexpected response local.");
-        Instruction build=o.Single(i=>Calls(i,"BuildRequestModel")),vin=o.Single(i=>Calls(i,"get_VIN"));
-        bool background=m.Name=="RequestCaAndSubCACertificates";
-        List<Instruction> code=new List<Instruction>();
-        if(background) {code.Add(Instruction.Create(OpCodes.Ldarg,m.Parameters.Single(p=>p.Name=="testRun")));code.Add(Instruction.Create(OpCodes.Brtrue,nativeStart));}
-        code.AddRange(new[] {Instruction.Create(OpCodes.Ldarg,m.Parameters[1]),Instruction.Create(OpCodes.Ldarg,m.Parameters[0]),Instruction.Create(OpCodes.Callvirt,(MethodReference)vin.Operand),
-            Instruction.Create(OpCodes.Callvirt,(MethodReference)build.Operand),Instruction.Create(OpCodes.Ldarg,m.Parameters[1]),Instruction.Create(OpCodes.Ldarg,m.Parameters[0]),
-            Instruction.Create(OpCodes.Ldstr,background?"CaSubCa":"S29"),Instruction.Create(OpCodes.Call,Hook(module,helper,"ReceiveSec4Diag")),Instruction.Create(OpCodes.Stloc_0),Instruction.Create(OpCodes.Br,consume)});
-        InsertBefore(m,nativeStart,code);
-        if(!background) {
-            int first=Array.IndexOf(o,nativeStart),last=Array.IndexOf(o,backend.Next);
-            for(int n=first;n<=last;n++) {d.Removed.Add(o[n]);m.Body.Instructions.Remove(o[n]);}
-        } else {
-            Instruction log=o.Single(i=>i.OpCode==OpCodes.Ldstr && ((string)i.Operand).StartsWith("Successfull:",StringComparison.Ordinal));
-            Instruction returnStart=o[o.Length-2];
-            InsertBefore(m,log,new[] {Instruction.Create(OpCodes.Ldarg,m.Parameters.Single(p=>p.Name=="testRun")),Instruction.Create(OpCodes.Brfalse,returnStart)});
+        Dictionary<Instruction, int> heights = new Dictionary<Instruction, int>();
+        Queue<Instruction> queue = new Queue<Instruction>();
+        Action<Instruction, int> add = (i, h) => {
+            if (i == null || !m.Body.Instructions.Contains(i)) throw new InvalidDataException("Invalid IL target.");
+            int old;
+            if (heights.TryGetValue(i, out old)) {
+                if (old != h) throw new InvalidDataException("IL stack join differs: " + m.Name + " " + i + " " + old + "/" + h);
+            } else {
+                heights.Add(i, h); queue.Enqueue(i);
+            }
+        };
+        add(m.Body.Instructions[0], 0);
+        foreach (ExceptionHandler h in m.Body.ExceptionHandlers) {
+            add(h.HandlerStart, h.HandlerType == ExceptionHandlerType.Catch ? 1 : 0);
+            if (h.FilterStart != null) add(h.FilterStart, 1);
         }
-        ExpandBranches(m);d.VerifyNativeProjection();return d;
-    }
-
-    private static Delta PatchSave(ModuleDefinition module,TypeDefinition helper,MethodDefinition m)
-    {
-        Delta d=new Delta(m);Instruction[] o=d.Original;
-        FieldDefinition session=m.DeclaringType.Fields.Single(f=>f.Name=="session");
-        FieldReference[] destinations=o.Where(i=>i.OpCode==OpCodes.Stfld && ((FieldReference)i.Operand).Name=="requestDestinationFolderPath").Select(i=>(FieldReference)i.Operand).ToArray();
-        if(destinations.Length==0 || destinations.Any(f=>f.FullName!=destinations[0].FullName)) throw new InvalidDataException("Unexpected destination field.");
-        FieldReference destination=destinations[0];
-        Instruction start=d.Handlers.Single().TryStart;
-        Instruction show=o.Single(i=>Calls(i,"ShowWindow")),copy=o.Single(i=>Calls(i,"Copy") && ((MethodReference)i.Operand).DeclaringType.FullName=="System.IO.File");
-        VariableDefinition directory=Local(m,module.TypeSystem.String),owner=Local(m,module.TypeSystem.Object),success=Local(m,module.TypeSystem.Boolean);
-        List<Instruction> code=new List<Instruction> {Instruction.Create(OpCodes.Ldarg_0),Instruction.Create(OpCodes.Ldfld,session),Instruction.Create(OpCodes.Stloc,owner),Instruction.Create(OpCodes.Ldarg,m.Parameters[0])};
-        if(m.Parameters.Count==3) code.Add(Instruction.Create(OpCodes.Ldarg,m.Parameters[1]));
-        else {code.Add(Instruction.Create(OpCodes.Ldarg,m.Parameters[0]));code.Add(Instruction.Create(OpCodes.Call,module.ImportReference(typeof(Path).GetMethod("GetFileName",new[] {typeof(string)}))));}
-        code.Add(Instruction.Create(OpCodes.Ldloc,owner));code.Add(m.Parameters.Count==3?Instruction.Create(OpCodes.Ldarg,m.Parameters[2]):Instruction.Create(OpCodes.Ldc_I4_0));
-        code.Add(Instruction.Create(OpCodes.Call,Hook(module,helper,"CaptureTokenFile")));code.Add(Instruction.Create(OpCodes.Stloc,directory));
-        code.Add(Instruction.Create(OpCodes.Ldloc,directory));code.Add(Instruction.Create(OpCodes.Brfalse,start));
-        code.Add(Instruction.Create(OpCodes.Ldloc_0));code.Add(Instruction.Create(OpCodes.Ldloc,directory));code.Add(Instruction.Create(OpCodes.Stfld,destination));code.Add(Instruction.Create(OpCodes.Br,show.Next));
-        InsertBefore(m,start,code);d.MoveTryStart(start,code[0]);
-        if(copy.Previous.OpCode!=OpCodes.Ldloc_1) throw new InvalidDataException("Unexpected saved file local.");
-        InsertAfter(m,copy,new[] {Instruction.Create(OpCodes.Ldloc,owner),Instruction.Create(OpCodes.Ldloc,directory),Instruction.Create(OpCodes.Ldloc_1),Instruction.Create(OpCodes.Call,Hook(module,helper,"ConfirmTokenRequestExported"))});
-        Instruction successfulReturn=o.First(i=>i.OpCode==OpCodes.Ret);
-        if(successfulReturn.Previous.OpCode!=OpCodes.Newobj || ((MethodReference)successfulReturn.Previous.Operand).DeclaringType.FullName!=m.ReturnType.FullName) throw new InvalidDataException("Unexpected save result.");
-        InsertBefore(m,successfulReturn,new[] {Instruction.Create(OpCodes.Ldc_I4_1),Instruction.Create(OpCodes.Stloc,success)});
-        Finally(d,new[] {Instruction.Create(OpCodes.Ldloc,owner),Instruction.Create(OpCodes.Ldloc,directory),Instruction.Create(OpCodes.Ldloc,success),Instruction.Create(OpCodes.Call,Hook(module,helper,"FinishTokenCapture"))});
-        ExpandBranches(m);d.VerifyNativeProjection();return d;
-    }
-
-    private static Delta PatchImport(ModuleDefinition module,TypeDefinition helper,MethodDefinition m)
-    {
-        Delta d=new Delta(m);Instruction[] o=d.Original;
-        FieldDefinition session=m.DeclaringType.Fields.Single(f=>f.Name=="session");
-        FieldReference selected=(FieldReference)o.Single(i=>i.OpCode==OpCodes.Stfld && ((FieldReference)i.Operand).Name=="selectedPath").Operand;
-        Instruction start=d.Handlers.First(h=>h.HandlerType==ExceptionHandlerType.Catch).TryStart,show=o.Single(i=>Calls(i,"ShowWindow"));
-        VariableDefinition path=Local(m,module.TypeSystem.String),success=Local(m,module.TypeSystem.Boolean);
-        Instruction[] code={Instruction.Create(OpCodes.Ldarg_0),Instruction.Create(OpCodes.Ldfld,session),Instruction.Create(OpCodes.Ldloca,path),Instruction.Create(OpCodes.Call,Hook(module,helper,"TryGetTokenReplyPath")),
-            Instruction.Create(OpCodes.Brfalse,start),Instruction.Create(OpCodes.Ldloc_0),Instruction.Create(OpCodes.Ldloc,path),Instruction.Create(OpCodes.Stfld,selected),Instruction.Create(OpCodes.Br,show.Next)};
-        InsertBefore(m,start,code);d.MoveTryStart(start,code[0]);
-        Instruction extract=o.Single(i=>Calls(i,"ExtractJsonZipFile"));
-        Instruction result=o.Skip(Array.IndexOf(o,extract)).First(i=>i.OpCode==OpCodes.Newobj && ((MethodReference)i.Operand).DeclaringType.FullName==m.ReturnType.FullName);
-        Instruction completed=result.Next.Next;
-        if(completed.Previous.OpCode!=OpCodes.Stloc_3 || completed.Previous.Previous.OpCode!=OpCodes.Newobj) throw new InvalidDataException("Unexpected import result.");
-        InsertBefore(m,completed,new[] {Instruction.Create(OpCodes.Ldc_I4_1),Instruction.Create(OpCodes.Stloc,success)});
-        Instruction retry=o.Single(i=>Calls(i,"ImportTokenResponseJson"));
-        if(retry.Previous.OpCode!=OpCodes.Ldarg_0) throw new InvalidDataException("Unexpected import retry.");
-        InsertBefore(m,retry.Previous,new[] {Instruction.Create(OpCodes.Ldloc,path),Instruction.Create(OpCodes.Ldc_I4_0),Instruction.Create(OpCodes.Call,Hook(module,helper,"TokenSelectionFinished")),Instruction.Create(OpCodes.Ldnull),Instruction.Create(OpCodes.Stloc,path)});
-        Finally(d,new[] {Instruction.Create(OpCodes.Ldloc,path),Instruction.Create(OpCodes.Ldloc,success),Instruction.Create(OpCodes.Call,Hook(module,helper,"TokenSelectionFinished"))});
-        ExpandBranches(m);d.VerifyNativeProjection();return d;
-    }
-
-    private static Delta PatchFetch(ModuleDefinition module,TypeDefinition helper,MethodDefinition m)
-    {
-        Delta d=new Delta(m);
-        FieldDefinition session=m.DeclaringType.Fields.Single(f=>f.Name=="session");
-        Instruction start=d.Handlers.Single().TryStart;
-        Instruction[] guard={Instruction.Create(OpCodes.Ldarg_0),Instruction.Create(OpCodes.Ldfld,session),Instruction.Create(OpCodes.Ldarg,m.Parameters[0]),Instruction.Create(OpCodes.Call,Hook(module,helper,"BeginTokenReplyProcessing"))};
-        InsertBefore(m,start,guard);d.MoveTryStart(start,guard[0]);
-        Instruction service=d.Original.Single(i=>Calls(i,"FetchCalculationOfSecureTokensOffline"));
-        InsertAfter(m,service,new[] {Instruction.Create(OpCodes.Ldarg_0),Instruction.Create(OpCodes.Ldfld,session),Instruction.Create(OpCodes.Ldarg,m.Parameters[0]),Instruction.Create(OpCodes.Call,Hook(module,helper,"CheckTokenReplyProcessing"))});
-        Finally(d,new[] {Instruction.Create(OpCodes.Ldarg,m.Parameters[0]),Instruction.Create(OpCodes.Call,Hook(module,helper,"ReleaseOwnedTokenReplyFile"))});
-        ExpandBranches(m);d.VerifyNativeProjection();return d;
-    }
-
-    private static Delta PatchSfaTransport(ModuleDefinition module,TypeDefinition helper,MethodDefinition m)
-    {
-        Delta d=new Delta(m);Instruction[] o=d.Original;
-        FieldDefinition session=m.DeclaringType.Fields.Single(f=>f.Name=="session");
-        Instruction read=o.Single(i=>Calls(i,"ReadAllText")),save=o.Single(i=>Calls(i,"TrySaveValidationJson"));
-        Instruction resume=o.Single(i=>Calls(i,"get_SavingDefaultPath"));
-        Instruction body=o.Single(i=>i.OpCode==OpCodes.Ldfld && ((FieldReference)i.Operand).Name=="Item1");
-        if(m.Parameters.Count!=1 || m.Parameters[0].ParameterType.FullName!="System.String" ||
-            read.Next.OpCode!=OpCodes.Stloc_1 || body.Previous.OpCode!=OpCodes.Ldloc_3 ||
-            save.Next.OpCode!=OpCodes.Ldloc_0 || save.Next.Next.OpCode!=OpCodes.Newobj ||
-            !o.Any(i=>Calls(i,"GetBackendServiceUrl")) || !o.Any(i=>Calls(i,"PostJsonRequestToServer")))
-            throw new InvalidDataException("Unexpected SFA transport boundary.");
-        VariableDefinition reply=Local(m,module.TypeSystem.String);
-        Instruction start=read.Next.Next;
-        InsertBefore(m,start,new[] {Instruction.Create(OpCodes.Ldarg,m.Parameters[0]),Instruction.Create(OpCodes.Ldloc_1),
-            Instruction.Create(OpCodes.Ldarg_0),Instruction.Create(OpCodes.Ldfld,session),
-            Instruction.Create(OpCodes.Call,Hook(module,helper,"ReceiveSfaReply")),Instruction.Create(OpCodes.Stloc,reply)});
-        int first=Array.IndexOf(o,start),last=Array.IndexOf(o,resume);
-        foreach(Instruction i in o.Skip(first).Take(last-first)) d.Removed.Add(i);
-        d.Removed.Add(body.Previous);d.Removed.Add(body);
-        InsertBefore(m,body.Previous,new[] {Instruction.Create(OpCodes.Ldloc,reply)});
-        foreach(Instruction i in o.Where(i=>!d.Removed.Contains(i))) {
-            if(i.Operand is Instruction && d.Removed.Contains((Instruction)i.Operand) ||
-                i.Operand is Instruction[] && ((Instruction[])i.Operand).Any(d.Removed.Contains))
-                throw new InvalidDataException("SFA transport has an external branch entry.");
+        maxStack = 0;
+        while (queue.Count > 0) {
+            Instruction i = queue.Dequeue();
+            int input = heights[i], pop = FixedCount(i.OpCode.StackBehaviourPop.ToString()), push = FixedCount(i.OpCode.StackBehaviourPush.ToString());
+            if (i.OpCode.StackBehaviourPop == StackBehaviour.Varpop) {
+                MethodReference called = i.Operand as MethodReference;
+                if (i.OpCode == OpCodes.Ret) pop = m.ReturnType.MetadataType == MetadataType.Void ? 0 : 1;
+                else if (called != null) pop = called.Parameters.Count + (called.HasThis && i.OpCode != OpCodes.Newobj ? 1 : 0);
+                else throw new InvalidDataException("Unsupported variable pop.");
+            }
+            if (i.OpCode.StackBehaviourPush == StackBehaviour.Varpush) {
+                MethodReference called = (MethodReference)i.Operand;
+                push = i.OpCode == OpCodes.Newobj || called.ReturnType.MetadataType != MetadataType.Void ? 1 : 0;
+            }
+            if (pop < 0) pop = input;
+            if (input < pop) throw new InvalidDataException("IL stack underflow: " + m.Name + " " + i);
+            int output = input - pop + push;
+            maxStack = Math.Max(maxStack, Math.Max(input, output));
+            if (i.OpCode == OpCodes.Ret || i.OpCode == OpCodes.Endfinally || i.OpCode == OpCodes.Throw || i.OpCode == OpCodes.Rethrow) {
+                if (output != 0) throw new InvalidDataException("IL terminal stack not empty.");
+                continue;
+            }
+            if (i.OpCode == OpCodes.Leave || i.OpCode == OpCodes.Leave_S) { add((Instruction)i.Operand, 0); continue; }
+            if (i.Operand is Instruction) add((Instruction)i.Operand, output);
+            if (i.Operand is Instruction[]) foreach (Instruction target in (Instruction[])i.Operand) add(target, output);
+            if (i.OpCode.FlowControl != FlowControl.Branch) add(i.Next, output);
         }
-        foreach(Instruction i in d.Removed) m.Body.Instructions.Remove(i);
-        ExpandBranches(m);d.VerifyNativeProjection();return d;
+        return heights;
     }
 
-    private static Delta PatchProtectionScope(ModuleDefinition module,TypeDefinition helper,MethodDefinition m,bool capture)
+    private static Dictionary<Instruction, int> ComputeStackMap(MethodDefinition m)
     {
-        if(m.Name!=(capture?"GenerateProgrammingProtectionTokenRequestFile":"ImportProgrammingProtectionTokens") ||
-            m.Parameters.Count!=(capture?2:1)) throw new InvalidDataException("Unexpected protection scope signature.");
-        Delta d=new Delta(m);FieldDefinition session=m.DeclaringType.Fields.Single(f=>f.Name=="_session");
-        VariableDefinition scope=Local(m,module.TypeSystem.Object);
-        InsertBefore(m,d.Original[0],new[] {Instruction.Create(OpCodes.Ldarg_0),Instruction.Create(OpCodes.Ldfld,session),
-            Instruction.Create(OpCodes.Call,Hook(module,helper,capture?"BeginProtectionCapture":"BeginProtectionImport")),Instruction.Create(OpCodes.Stloc,scope)});
-        List<Instruction> cleanup=new List<Instruction>();
-        if(!capture) {cleanup.Add(Instruction.Create(OpCodes.Ldarg_0));cleanup.Add(Instruction.Create(OpCodes.Ldfld,session));}
-        cleanup.Add(Instruction.Create(OpCodes.Ldloc,scope));
-        cleanup.Add(Instruction.Create(OpCodes.Call,Hook(module,helper,capture?"EndProtectionCapture":"EndProtectionImport")));
-        Finally(d,cleanup);ExpandBranches(m);d.VerifyNativeProjection();return d;
-    }
-
-    private static Delta PatchProtectionTransport(ModuleDefinition module,TypeDefinition helper,MethodDefinition m)
-    {
-        Delta d=new Delta(m);Instruction[] o=d.Original;
-        Instruction network=o.Single(i=>Calls(i,"RetrieveSfaResponseFromServer"));
-        Instruction save=o.Single(i=>Calls(i,"SaveResponseJson"));
-        Instruction body=save.Previous.Previous;
-        Instruction resume=body.Previous.Previous.Previous;
-        if(m.Parameters.Count!=1 || m.Parameters[0].ParameterType.MetadataType!=MetadataType.String ||
-            !Calls(body,"get_ResultObject") || body.Previous.OpCode!=OpCodes.Ldloc_0 ||
-            resume.OpCode!=OpCodes.Ldarg_0 || resume.Next.OpCode!=OpCodes.Ldfld ||
-            !Calls(save.Previous,"get_SavingProgrammingProtectionDefaultPath") || Array.IndexOf(o,network)!=5)
-            throw new InvalidDataException("Unexpected protection transport boundary.");
-        VariableDefinition reply=Local(m,module.TypeSystem.String);
-        FieldDefinition session=m.DeclaringType.Fields.Single(f=>f.Name=="_session");
-        InsertBefore(m,o[0],new[] {Instruction.Create(OpCodes.Ldarg,m.Parameters[0]),Instruction.Create(OpCodes.Ldarg_0),
-            Instruction.Create(OpCodes.Ldfld,session),Instruction.Create(OpCodes.Call,Hook(module,helper,"ReceiveProtectionReply")),
-            Instruction.Create(OpCodes.Stloc,reply)});
-        foreach(Instruction i in o.Take(Array.IndexOf(o,resume))) d.Removed.Add(i);
-        d.Removed.Add(body.Previous);d.Removed.Add(body);
-        InsertBefore(m,body.Previous,new[] {Instruction.Create(OpCodes.Ldloc,reply)});
-        foreach(Instruction i in o.Where(i=>!d.Removed.Contains(i))) {
-            if(i.Operand is Instruction && d.Removed.Contains((Instruction)i.Operand) ||
-                i.Operand is Instruction[] && ((Instruction[])i.Operand).Any(d.Removed.Contains))
-                throw new InvalidDataException("Protection transport has an external branch entry.");
-        }
-        foreach(Instruction i in d.Removed) m.Body.Instructions.Remove(i);
-        ExpandBranches(m);d.VerifyNativeProjection();return d;
-    }
-
-    private static Delta PatchSfaPlanning(ModuleDefinition module,TypeDefinition helper,MethodDefinition m)
-    {
-        if(m.Name!="Handle" || m.Parameters.Count!=1 || m.Parameters[0].Name!="session")
-            throw new InvalidDataException("Unexpected SFA planning signature.");
-        Delta d=new Delta(m);Instruction[] o=d.Original;
-        Instruction retriever=o.Single(i=>i.OpCode==OpCodes.Newobj && ((MethodReference)i.Operand).DeclaringType.FullName==
-            "BMW.Rheingold.Programming.Controller.Sfa.SecureTokenRetriever");
-        Instruction load=o.Single(i=>Calls(i,"LoadSecureTokensFromServer"));
-        Instruction generate=o.Single(i=>Calls(i,"TryGenerateTargetState"));
-        Instruction persist=o.Single(i=>Calls(i,"set_TargetFeatures"));
-        if(retriever.Next.OpCode!=OpCodes.Ldarg_1 || load.Next.OpCode!=OpCodes.Callvirt || !Calls(load.Next,"get_ResultObject") ||
-            !Calls(generate.Next,"get_ResultObject") || generate.Next.Next!=persist)
-            throw new InvalidDataException("Unexpected SFA planning consumers.");
-        VariableDefinition scope=Local(m,module.TypeSystem.Object);
-        InsertAfter(m,retriever,new[] {Instruction.Create(OpCodes.Ldarg,m.Parameters[0]),
-            Instruction.Create(OpCodes.Call,Hook(module,helper,"BeginSfaPlanning")),Instruction.Create(OpCodes.Stloc,scope)});
-        foreach(Instruction producer in new[] {load,generate}) InsertAfter(m,producer,new[] {Instruction.Create(OpCodes.Dup),
-            Instruction.Create(OpCodes.Ldloc,scope),Instruction.Create(OpCodes.Call,Hook(module,helper,"CheckSfaPlanningResult"))});
-        InsertAfter(m,persist,new[] {Instruction.Create(OpCodes.Ldloc,scope),Instruction.Create(OpCodes.Call,Hook(module,helper,"CompleteSfaPlanning"))});
-        Finally(d,new[] {Instruction.Create(OpCodes.Ldloc,scope),Instruction.Create(OpCodes.Call,Hook(module,helper,"EndSfaPlanning"))});
-        ExpandBranches(m);d.VerifyNativeProjection();return d;
-    }
-
-    private static Delta PatchTokenResult(ModuleDefinition module,TypeDefinition helper,MethodDefinition m)
-    {
-        Delta d=new Delta(m);Instruction[] o=d.Original;
-        FieldDefinition session=m.DeclaringType.Fields.Single(f=>f.Name=="session");
-        Instruction popup=o.Single(i=>Calls(i,"ShowUserTokenImportFinishedPopup"));
-        Instruction service=o.Single(i=>Calls(i,"ImportTokenResponse") && ((MethodReference)i.Operand).DeclaringType.FullName=="BMW.Rheingold.Programming.Common.SecureEcuModeService");
-        Instruction returned=o.Single(i=>i.OpCode==OpCodes.Ret);
-        if(service.Next.OpCode!=OpCodes.Stloc_1 || returned.Previous.OpCode!=OpCodes.Ldloc_3 ||
-            popup.Previous.OpCode!=OpCodes.Callvirt || !Calls(popup.Previous,"get_Result")) throw new InvalidDataException("Unexpected token result presentation.");
-        VariableDefinition attempted=Local(m,module.TypeSystem.Boolean),handled=Local(m,module.TypeSystem.Boolean),scope=Local(m,module.TypeSystem.Object);
-        InsertBefore(m,o[0],new[] {Instruction.Create(OpCodes.Ldarg_0),Instruction.Create(OpCodes.Ldfld,session),
-            Instruction.Create(OpCodes.Call,Hook(module,helper,"BeginNativeTokenImport")),Instruction.Create(OpCodes.Stloc,scope)});
-        InsertBefore(m,popup,new[] {Instruction.Create(OpCodes.Ldc_I4_1),Instruction.Create(OpCodes.Stloc,attempted),
-            Instruction.Create(OpCodes.Ldloc,scope),Instruction.Create(OpCodes.Ldloc_1),
-            Instruction.Create(OpCodes.Call,Hook(module,helper,"PresentTokenNativeResult")),Instruction.Create(OpCodes.Stloc,handled),
-            Instruction.Create(OpCodes.Ldloc,handled),Instruction.Create(OpCodes.Brfalse,popup),Instruction.Create(OpCodes.Pop),Instruction.Create(OpCodes.Pop),Instruction.Create(OpCodes.Br,popup.Next)});
-        InsertBefore(m,returned,new[] {Instruction.Create(OpCodes.Ldloc,attempted),Instruction.Create(OpCodes.Brtrue,returned),
-            Instruction.Create(OpCodes.Ldloc,scope),Instruction.Create(OpCodes.Ldloc_3),
-            Instruction.Create(OpCodes.Call,Hook(module,helper,"PresentTokenNativeResult")),Instruction.Create(OpCodes.Pop)});
-        Finally(d,new[] {Instruction.Create(OpCodes.Ldloc,scope),Instruction.Create(OpCodes.Call,Hook(module,helper,"EndNativeTokenImport"))});
-        ExpandBranches(m);d.VerifyNativeProjection();return d;
-    }
-
-    private static Delta PatchManualSaveFailure(MethodDefinition m)
-    {
-        Delta d=new Delta(m);Instruction[] o=d.Original;
-        Instruction saved=o.Single(i=>Calls(i,"SaveRequestToFile")),discard=saved.Next;
-        MethodReference result=(MethodReference)o.Single(i=>Calls(i,"get_Result")).Operand;
-        if(discard.OpCode!=OpCodes.Pop || m.Body.Variables[0].VariableType.FullName!=m.ReturnType.FullName ||
-            result.ReturnType.MetadataType!=MetadataType.Boolean) throw new InvalidDataException("Unexpected manual request save result.");
-        InsertBefore(m,discard,new[] {Instruction.Create(OpCodes.Dup),Instruction.Create(OpCodes.Callvirt,result),Instruction.Create(OpCodes.Brtrue,discard),
-            Instruction.Create(OpCodes.Pop),Instruction.Create(OpCodes.Ldloc_0),Instruction.Create(OpCodes.Ret)});
-        ExpandBranches(m);d.VerifyNativeProjection();return d;
-    }
-
-    internal static string Fingerprint(MethodDefinition m)
-    {
-        if(!m.HasBody) return "no-body:"+m.Attributes+":"+m.ImplAttributes;
-        Instruction[] body=m.Body.Instructions.ToArray();Dictionary<Instruction,int> indices=body.Select((i,n)=>new {i,n}).ToDictionary(x=>x.i,x=>x.n);
-        Func<Instruction,string> target=i=>i==null?"end":indices[i].ToString(CultureInfo.InvariantCulture);
-        StringBuilder text=new StringBuilder(m.Attributes+":"+m.ImplAttributes+":"+m.Body.InitLocals);
-        foreach(VariableDefinition v in m.Body.Variables) text.Append("\nlocal:").Append(v.VariableType.FullName);
-        foreach(Instruction i in body) {
-            string operand=i.Operand is Instruction?target((Instruction)i.Operand):i.Operand is Instruction[]?String.Join(",",((Instruction[])i.Operand).Select(target)):
-                i.Operand is VariableDefinition?"local:"+((VariableDefinition)i.Operand).Index:i.Operand is ParameterDefinition?"arg:"+((ParameterDefinition)i.Operand).Index:
-                i.Operand is MemberReference?((MemberReference)i.Operand).FullName:Convert.ToString(i.Operand,CultureInfo.InvariantCulture);
-            text.Append('\n').Append(Code(i.OpCode)).Append(':').Append(operand);
-        }
-        foreach(ExceptionHandler h in m.Body.ExceptionHandlers) text.Append("\nEH:").Append(h.HandlerType).Append(':').Append(target(h.TryStart)).Append(':').Append(target(h.TryEnd)).Append(':').Append(target(h.HandlerStart)).Append(':').Append(target(h.HandlerEnd)).Append(':').Append(target(h.FilterStart)).Append(':').Append(h.CatchType==null?"":h.CatchType.FullName);
-        return Hash(Encoding.UTF8.GetBytes(text.ToString()));
-    }
-
-    private static int FixedCount(string behaviour)
-    {
-        if(behaviour=="Pop0" || behaviour=="Push0") return 0;
-        if(behaviour=="PopAll") return -1;
-        return behaviour.Split('_').Length;
+        int unusedMax;
+        return AnalyzeStack(m, out unusedMax);
     }
 
     private static int VerifyStack(MethodDefinition m)
     {
-        Dictionary<Instruction,int> heights=new Dictionary<Instruction,int>();Queue<Instruction> queue=new Queue<Instruction>();
-        Action<Instruction,int> add=(i,h)=> {
-            if(i==null || !m.Body.Instructions.Contains(i)) throw new InvalidDataException("Invalid IL target.");
-            int old;if(heights.TryGetValue(i,out old)) {if(old!=h) throw new InvalidDataException("IL stack join differs: "+m.Name+" "+i+" "+old+"/"+h);} else {heights.Add(i,h);queue.Enqueue(i);}
-        };
-        add(m.Body.Instructions[0],0);
-        foreach(ExceptionHandler h in m.Body.ExceptionHandlers) {add(h.HandlerStart,h.HandlerType==ExceptionHandlerType.Catch?1:0);if(h.FilterStart!=null) add(h.FilterStart,1);}
-        int maximum=0;
-        while(queue.Count>0) {
-            Instruction i=queue.Dequeue();int input=heights[i],pop=FixedCount(i.OpCode.StackBehaviourPop.ToString()),push=FixedCount(i.OpCode.StackBehaviourPush.ToString());
-            if(i.OpCode.StackBehaviourPop==StackBehaviour.Varpop) {
-                MethodReference called=i.Operand as MethodReference;
-                if(i.OpCode==OpCodes.Ret) pop=m.ReturnType.MetadataType==MetadataType.Void?0:1;
-                else if(called!=null) pop=called.Parameters.Count+(called.HasThis && i.OpCode!=OpCodes.Newobj?1:0);
-                else throw new InvalidDataException("Unsupported variable pop.");
-            }
-            if(i.OpCode.StackBehaviourPush==StackBehaviour.Varpush) {
-                MethodReference called=(MethodReference)i.Operand;push=i.OpCode==OpCodes.Newobj || called.ReturnType.MetadataType!=MetadataType.Void?1:0;
-            }
-            if(pop<0) pop=input;
-            if(input<pop) throw new InvalidDataException("IL stack underflow: "+m.Name+" "+i);
-            int output=input-pop+push;maximum=Math.Max(maximum,Math.Max(input,output));
-            if(i.OpCode==OpCodes.Ret || i.OpCode==OpCodes.Endfinally || i.OpCode==OpCodes.Throw || i.OpCode==OpCodes.Rethrow) {if(output!=0) throw new InvalidDataException("IL terminal stack not empty.");continue;}
-            if(i.OpCode==OpCodes.Leave || i.OpCode==OpCodes.Leave_S) {add((Instruction)i.Operand,0);continue;}
-            if(i.Operand is Instruction) add((Instruction)i.Operand,output);
-            if(i.Operand is Instruction[]) foreach(Instruction target in (Instruction[])i.Operand) add(target,output);
-            if(i.OpCode.FlowControl!=FlowControl.Branch) add(i.Next,output);
+        int maxStack;
+        AnalyzeStack(m, out maxStack);
+        return maxStack;
+    }
+
+    private static int FindStatementStart(Instruction[] o, Dictionary<Instruction, int> stacks, int idx, ExceptionHandler[] handlers)
+    {
+        for (int n = idx; n >= 0; n--) {
+            int h;
+            if (stacks.TryGetValue(o[n], out h) && h == 0) return n;
+            if (n > 0 && handlers.Any(eh => eh.TryStart == o[n] || eh.HandlerStart == o[n])) return n;
         }
-        return maximum;
+        return 0;
+    }
+
+    private static MethodReference MakeGenericMethod(ModuleDefinition module, MethodReference genericMethod, GenericInstanceType ownerType)
+    {
+        MethodReference mr = new MethodReference(genericMethod.Name, module.ImportReference(genericMethod.ReturnType), ownerType) {
+            HasThis = genericMethod.HasThis,
+            ExplicitThis = genericMethod.ExplicitThis,
+            CallingConvention = genericMethod.CallingConvention
+        };
+        foreach (ParameterDefinition p in genericMethod.Parameters) {
+            TypeReference pt = p.ParameterType;
+            if (pt.IsGenericParameter) {
+                GenericParameter gp = (GenericParameter)pt;
+                if (ownerType.ElementType.GenericParameters.Count > gp.Position)
+                    pt = ownerType.ElementType.GenericParameters[gp.Position];
+                else
+                    pt = new GenericParameter("!" + gp.Position, ownerType.ElementType);
+            } else {
+                pt = module.ImportReference(pt);
+            }
+            mr.Parameters.Add(new ParameterDefinition(pt));
+        }
+        return module.ImportReference(mr);
+    }
+
+    private static TypeDefinition ResolveTypeRef(ModuleDefinition module, string fullName)
+    {
+        TypeDefinition local = FindType(module, fullName);
+        if (local != null) return local;
+        TypeReference tr = module.GetTypeReferences().FirstOrDefault(r => r.FullName == fullName);
+        if (tr != null) return tr.Resolve();
+        foreach (AssemblyNameReference ar in module.AssemblyReferences) {
+            ModuleDefinition resolved = module.AssemblyResolver.Resolve(ar).MainModule;
+            TypeDefinition found = FindType(resolved, fullName);
+            if (found != null) return found;
+        }
+        throw new InvalidDataException("Cannot resolve type: " + fullName);
+    }
+
+
+    private static Delta PatchDirectSfaTransport(ModuleDefinition module, TypeDefinition helper, MethodDefinition m)
+    {
+        if (m.Parameters.Count != 3 || m.Parameters[0].ParameterType.FullName != "System.String" ||
+            m.Parameters[1].ParameterType.MetadataType != MetadataType.Boolean)
+            throw new InvalidDataException("Unexpected RetrieveSfaResponseFromServer signature.");
+        Delta d = new Delta(m); Instruction[] o = d.Original;
+        Dictionary<Instruction, int> stacks = ComputeStackMap(m);
+        FieldDefinition session = FindField(m.DeclaringType, new[] { "session", "_session" }, "ProgrammingSession");
+        Instruction read = o.Single(i => Calls(i, "ReadAllText"));
+        VariableDefinition requestText = GetStoredLocal(m, read.Next);
+        if (requestText == null) throw new InvalidDataException("Unexpected ReadAllText local in RetrieveSfaResponseFromServer.");
+        Instruction post = o.Single(i => Calls(i, "PostJsonRequestToServer"));
+        VariableDefinition tupleLocal = GetStoredLocal(m, post.Next);
+        if (tupleLocal == null || !tupleLocal.VariableType.IsGenericInstance || !tupleLocal.VariableType.FullName.Contains("ValueTuple`2"))
+            throw new InvalidDataException("Unexpected tuple local in RetrieveSfaResponseFromServer.");
+
+        int startIdx = Array.IndexOf(o, read.Next) + 1;
+        int resumeIdx = -1;
+        for (int n = Array.IndexOf(o, post) + 1; n < o.Length; n++) {
+            if (IsLdarg(o[n], m, 1) && (o[n].Next.OpCode == OpCodes.Brfalse || o[n].Next.OpCode == OpCodes.Brfalse_S) &&
+                stacks.ContainsKey(o[n]) && stacks[o[n]] == 0) {
+                resumeIdx = n; break;
+            }
+        }
+        if (resumeIdx < 0) {
+            for (int n = o.Length - 1; n > Array.IndexOf(o, post); n--) {
+                if (o[n].OpCode == OpCodes.Newobj && ((MethodReference)o[n].Operand).DeclaringType.FullName == m.ReturnType.FullName) {
+                    int stmt = FindStatementStart(o, stacks, n, d.Handlers);
+                    if (stmt > Array.IndexOf(o, post)) { resumeIdx = stmt; break; }
+                }
+            }
+        }
+        if (resumeIdx <= startIdx) throw new InvalidDataException("Cannot locate resume point in RetrieveSfaResponseFromServer.");
+
+        TypeDefinition tupleDef = tupleLocal.VariableType.Resolve();
+        MethodReference tupleCtor = MakeGenericMethod(module, tupleDef.Methods.Single(x => x.IsConstructor && x.Parameters.Count == 2), (GenericInstanceType)tupleLocal.VariableType);
+        TypeDefinition broDef = ResolveTypeRef(module, "BMW.Rheingold.CoreFramework.Contracts.BoolResultObject");
+        MethodReference broCtor = module.ImportReference(broDef.Methods.Single(x => x.IsConstructor && x.Parameters.Count == 0));
+        MethodReference broSuccess = module.ImportReference(broDef.Methods.Single(x => x.Name == "get_SuccessResult"));
+        MethodReference broSetResult = module.ImportReference(broDef.Methods.Single(x => x.Name == "set_Result"));
+        MethodReference broSetErrCode = module.ImportReference(broDef.Methods.Single(x => x.Name == "set_ErrorCode"));
+        MethodReference broSetErrMsg = module.ImportReference(broDef.Methods.Single(x => x.Name == "set_ErrorMessage"));
+        MethodReference retCtor = module.ImportReference(m.ReturnType.Resolve().Methods.Single(x => x.IsConstructor && x.Parameters.Count == 2));
+        GenericInstanceType retGen = (GenericInstanceType)m.ReturnType;
+        MethodReference retTypedCtor = MakeGenericMethod(module, retCtor, retGen);
+
+        VariableDefinition succeeded = Local(m, module.TypeSystem.Boolean);
+        VariableDefinition errCode = Local(m, module.TypeSystem.String);
+        VariableDefinition errMsg = Local(m, module.TypeSystem.String);
+        VariableDefinition reply = Local(m, module.TypeSystem.String);
+        VariableDefinition failBro = Local(m, module.ImportReference(broDef));
+
+        Instruction resumeIns = o[resumeIdx];
+        Instruction failLabel = Instruction.Create(OpCodes.Newobj, broCtor);
+        List<Instruction> code = new List<Instruction> {
+            Instruction.Create(OpCodes.Ldarg, m.Parameters[0]),
+            Instruction.Create(OpCodes.Ldloc, requestText),
+            Instruction.Create(OpCodes.Ldarg_0),
+            Instruction.Create(OpCodes.Ldfld, session),
+            Instruction.Create(OpCodes.Ldarg, m.Parameters[1]),
+            Instruction.Create(OpCodes.Ldarg, m.Parameters[2]),
+            Instruction.Create(OpCodes.Ldloca, succeeded),
+            Instruction.Create(OpCodes.Ldloca, errCode),
+            Instruction.Create(OpCodes.Ldloca, errMsg),
+            Instruction.Create(OpCodes.Call, Hook(module, helper, "ReceiveDirectSfaReply")),
+            Instruction.Create(OpCodes.Stloc, reply),
+            Instruction.Create(OpCodes.Ldloc, succeeded),
+            Instruction.Create(OpCodes.Brfalse, failLabel),
+            Instruction.Create(OpCodes.Ldloca, tupleLocal),
+            Instruction.Create(OpCodes.Ldloc, reply),
+            Instruction.Create(OpCodes.Call, broSuccess),
+            Instruction.Create(OpCodes.Call, tupleCtor),
+            Instruction.Create(OpCodes.Br, resumeIns),
+            failLabel,
+            Instruction.Create(OpCodes.Stloc, failBro),
+            Instruction.Create(OpCodes.Ldloc, failBro),
+            Instruction.Create(OpCodes.Ldc_I4_0),
+            Instruction.Create(OpCodes.Callvirt, broSetResult),
+            Instruction.Create(OpCodes.Ldloc, failBro),
+            Instruction.Create(OpCodes.Ldloc, errCode),
+            Instruction.Create(OpCodes.Callvirt, broSetErrCode),
+            Instruction.Create(OpCodes.Ldloc, failBro),
+            Instruction.Create(OpCodes.Ldloc, errMsg),
+            Instruction.Create(OpCodes.Callvirt, broSetErrMsg),
+            Instruction.Create(OpCodes.Ldloc, failBro),
+            Instruction.Create(OpCodes.Ldstr, ""),
+            Instruction.Create(OpCodes.Newobj, retTypedCtor),
+            Instruction.Create(OpCodes.Ret)
+        };
+        InsertBefore(m, o[startIdx], code);
+        RemoveRange(d, startIdx, resumeIdx);
+        ExpandBranches(m);
+        d.VerifyNativeProjection();
+        return d;
+    }
+
+    private static Delta PatchGetSecureTokensForEcu(ModuleDefinition module, TypeDefinition helper, MethodDefinition m)
+    {
+        Delta d = new Delta(m); Instruction[] o = d.Original;
+        Dictionary<Instruction, int> stacks = ComputeStackMap(m);
+        FieldDefinition session = FindField(m.DeclaringType, new[] { "session", "_session" }, "ProgrammingSession");
+        Instruction saveCall = o.Single(i => Calls(i, "SaveResponseJson"));
+        Instruction addCall = o.Skip(Array.IndexOf(o, saveCall)).First(i => Calls(i, "Add") && ((MethodReference)i.Operand).Parameters.Count == 1);
+        int addStmtIdx = FindStatementStart(o, stacks, Array.IndexOf(o, addCall), d.Handlers);
+        VariableDefinition listLocal = GetLoadedLocal(m, o[addStmtIdx]);
+        if (listLocal == null || !listLocal.VariableType.FullName.Contains("IList`1<System.String>"))
+            throw new InvalidDataException("Unexpected response path list local in GetSecureTokensForEcu.");
+        MethodReference listStringCtor = module.ImportReference(typeof(List<string>).GetConstructor(Type.EmptyTypes));
+
+        Instruction manualCall = o.Single(i => Calls(i, "StartFullManualProcedure"));
+        int manualStmtIdx = FindStatementStart(o, stacks, Array.IndexOf(o, manualCall), d.Handlers);
+
+        VariableDefinition broLocal = null;
+        Instruction retrieveCall = o.Single(i => Calls(i, "RetrieveSfaResponseFromServer"));
+        int retrieveIdx = Array.IndexOf(o, retrieveCall);
+        for (int n = retrieveIdx + 1; n < Math.Min(retrieveIdx + 6, o.Length); n++) {
+            VariableDefinition cand = GetStoredLocal(m, o[n]);
+            if (cand != null && cand.VariableType.Name == "BoolResultObject") { broLocal = cand; break; }
+        }
+        if (broLocal == null) throw new InvalidDataException("Cannot find BoolResultObject status local in GetSecureTokensForEcu.");
+
+        GenericInstanceType retGen = (GenericInstanceType)m.ReturnType;
+        MethodReference retTypedCtor = MakeGenericMethod(module, module.ImportReference(m.ReturnType.Resolve().Methods.Single(x => x.IsConstructor && x.Parameters.Count == 2)), retGen);
+
+        Instruction addStart = o[addStmtIdx];
+        InsertBefore(m, addStart, new[] {
+            Instruction.Create(OpCodes.Ldloc, listLocal),
+            Instruction.Create(OpCodes.Brtrue, addStart),
+            Instruction.Create(OpCodes.Newobj, listStringCtor),
+            Instruction.Create(OpCodes.Stloc, listLocal)
+        });
+
+        Instruction manualStart = o[manualStmtIdx];
+        Instruction abortBranch = Instruction.Create(OpCodes.Ldloc, broLocal);
+        InsertBefore(m, manualStart, new[] {
+            Instruction.Create(OpCodes.Ldarg_0),
+            Instruction.Create(OpCodes.Ldfld, session),
+            Instruction.Create(OpCodes.Call, Hook(module, helper, "ConsumeDirectReplyAborted")),
+            Instruction.Create(OpCodes.Brfalse, manualStart),
+            abortBranch,
+            Instruction.Create(OpCodes.Ldnull),
+            Instruction.Create(OpCodes.Newobj, retTypedCtor),
+            Instruction.Create(OpCodes.Ret)
+        });
+        ExpandBranches(m);
+        d.VerifyNativeProjection();
+        return d;
+    }
+
+    private static Delta PatchFetch(ModuleDefinition module, TypeDefinition helper, MethodDefinition m)
+    {
+        if (m.Parameters.Count != 3 || !m.Parameters[1].ParameterType.IsByReference)
+            throw new InvalidDataException("Unexpected FetchCalculationOfSecureTokensOffline signature.");
+        Delta d = new Delta(m); Instruction[] o = d.Original;
+        FieldDefinition session = FindField(m.DeclaringType, new[] { "session", "_session" }, "ProgrammingSession");
+        Instruction service = o.Single(i => Calls(i, "FetchCalculationOfSecureTokensOffline"));
+        ExceptionHandler eh = d.Handlers.FirstOrDefault(h => h.HandlerType == ExceptionHandlerType.Catch &&
+            Array.IndexOf(o, h.TryStart) <= Array.IndexOf(o, service) && Array.IndexOf(o, service) < Array.IndexOf(o, h.TryEnd));
+        if (eh == null) throw new InvalidDataException("Missing expected exception handler in FetchCalculationOfSecureTokensOffline.");
+        Instruction start = eh.TryStart;
+        Instruction[] guard = {
+            Instruction.Create(OpCodes.Ldarg_0), Instruction.Create(OpCodes.Ldfld, session),
+            Instruction.Create(OpCodes.Ldarg, m.Parameters[0]), Instruction.Create(OpCodes.Call, Hook(module, helper, "BeginTokenReplyProcessing"))
+        };
+        InsertBefore(m, start, guard); d.MoveTryStart(start, guard[0]);
+        InsertAfter(m, service, new[] {
+            Instruction.Create(OpCodes.Ldarg_0), Instruction.Create(OpCodes.Ldfld, session),
+            Instruction.Create(OpCodes.Ldarg, m.Parameters[0]), Instruction.Create(OpCodes.Call, Hook(module, helper, "CheckTokenReplyProcessing"))
+        });
+        Finally(d, new[] { Instruction.Create(OpCodes.Ldarg, m.Parameters[0]), Instruction.Create(OpCodes.Call, Hook(module, helper, "ReleaseOwnedTokenReplyFile")) });
+        ExpandBranches(m); d.VerifyNativeProjection(); return d;
+    }
+
+
+    private static Delta PatchSave(ModuleDefinition module, TypeDefinition helper, MethodDefinition m)
+    {
+        Delta d = new Delta(m); Instruction[] o = d.Original;
+        FieldDefinition session = FindField(m.DeclaringType, new[] { "session", "_session" }, "ProgrammingSession");
+        FieldReference destination = (FieldReference)o.First(i => i.OpCode == OpCodes.Stfld && ((FieldReference)i.Operand).Name == "requestDestinationFolderPath").Operand;
+        TypeReference closureType = destination.DeclaringType;
+        VariableDefinition closureLocal = m.Body.Variables.Single(v => v.VariableType.FullName == closureType.FullName);
+
+        Instruction show = o.Single(i => Calls(i, "ShowWindow"));
+        Instruction copy = o.Single(i => Calls(i, "Copy") && ((MethodReference)i.Operand).DeclaringType.FullName == "System.IO.File");
+        ExceptionHandler eh = d.Handlers.FirstOrDefault(h => h.HandlerType == ExceptionHandlerType.Catch &&
+            Array.IndexOf(o, h.TryStart) <= Array.IndexOf(o, show) && Array.IndexOf(o, show) < Array.IndexOf(o, h.TryEnd));
+        if (eh == null) throw new InvalidDataException("Missing try/catch around ShowWindow in SaveRequestToFile.");
+        Instruction start = eh.TryStart;
+        VariableDefinition savedPathLocal = GetLoadedLocal(m, copy.Previous);
+        if (savedPathLocal == null) throw new InvalidDataException("Unexpected saved file local in SaveRequestToFile.");
+
+        VariableDefinition directory = Local(m, module.TypeSystem.String), owner = Local(m, module.TypeSystem.Object), success = Local(m, module.TypeSystem.Boolean);
+        List<Instruction> code = new List<Instruction> {
+            Instruction.Create(OpCodes.Ldarg_0), Instruction.Create(OpCodes.Ldfld, session), Instruction.Create(OpCodes.Stloc, owner),
+            Instruction.Create(OpCodes.Ldarg, m.Parameters[0])
+        };
+        if (m.Parameters.Count == 3) code.Add(Instruction.Create(OpCodes.Ldarg, m.Parameters[1]));
+        else { code.Add(Instruction.Create(OpCodes.Ldarg, m.Parameters[0])); code.Add(Instruction.Create(OpCodes.Call, module.ImportReference(typeof(Path).GetMethod("GetFileName", new[] { typeof(string) })))); }
+        code.Add(Instruction.Create(OpCodes.Ldloc, owner));
+        code.Add(m.Parameters.Count == 3 ? Instruction.Create(OpCodes.Ldarg, m.Parameters[2]) : Instruction.Create(OpCodes.Ldc_I4_0));
+        code.Add(Instruction.Create(OpCodes.Call, Hook(module, helper, "CaptureTokenFile")));
+        code.Add(Instruction.Create(OpCodes.Stloc, directory));
+        code.Add(Instruction.Create(OpCodes.Ldloc, directory)); code.Add(Instruction.Create(OpCodes.Brfalse, start));
+        code.Add(Instruction.Create(OpCodes.Ldloc, closureLocal)); code.Add(Instruction.Create(OpCodes.Ldloc, directory)); code.Add(Instruction.Create(OpCodes.Stfld, destination));
+        code.Add(Instruction.Create(OpCodes.Br, show.Next));
+        InsertBefore(m, start, code); d.MoveTryStart(start, code[0]);
+        InsertAfter(m, copy, new[] {
+            Instruction.Create(OpCodes.Ldloc, owner), Instruction.Create(OpCodes.Ldloc, directory),
+            Instruction.Create(OpCodes.Ldloc, savedPathLocal), Instruction.Create(OpCodes.Call, Hook(module, helper, "ConfirmTokenRequestExported"))
+        });
+
+        Instruction successfulReturn = o.First(i => i.OpCode == OpCodes.Ret);
+        if (successfulReturn.Previous.OpCode != OpCodes.Newobj || ((MethodReference)successfulReturn.Previous.Operand).DeclaringType.FullName != m.ReturnType.FullName)
+            throw new InvalidDataException("Unexpected save result.");
+        InsertBefore(m, successfulReturn, new[] { Instruction.Create(OpCodes.Ldc_I4_1), Instruction.Create(OpCodes.Stloc, success) });
+        Finally(d, new[] { Instruction.Create(OpCodes.Ldloc, owner), Instruction.Create(OpCodes.Ldloc, directory), Instruction.Create(OpCodes.Ldloc, success), Instruction.Create(OpCodes.Call, Hook(module, helper, "FinishTokenCapture")) });
+        ExpandBranches(m); d.VerifyNativeProjection(); return d;
+    }
+
+    private static Delta PatchManualProcedure(ModuleDefinition module, TypeDefinition helper, MethodDefinition m)
+    {
+        Delta d = new Delta(m); Instruction[] o = d.Original;
+        Dictionary<Instruction, int> stacks = ComputeStackMap(m);
+        FieldDefinition session = FindField(m.DeclaringType, new[] { "session", "_session" }, "ProgrammingSession");
+        VariableDefinition answerLocal = m.Body.Variables.First(v => v.VariableType.FullName == m.ReturnType.FullName);
+
+        Instruction saved = o.Single(i => Calls(i, "SaveRequestToFile")), discard = saved.Next;
+        MethodReference result = (MethodReference)o.Single(i => Calls(i, "get_Result")).Operand;
+        if (discard.OpCode != OpCodes.Pop || result.ReturnType.MetadataType != MetadataType.Boolean)
+            throw new InvalidDataException("Unexpected manual request save result.");
+
+        Instruction showQuestion = o.Single(i => Calls(i, "ShowQuestionWindow"));
+        int questionStmtIdx = FindStatementStart(o, stacks, Array.IndexOf(o, showQuestion), d.Handlers);
+        Instruction importCall = o.Single(i => Calls(i, "ImportTokenResponseJson"));
+        int importStmtIdx = FindStatementStart(o, stacks, Array.IndexOf(o, importCall), d.Handlers);
+
+        InsertBefore(m, discard, new[] {
+            Instruction.Create(OpCodes.Dup), Instruction.Create(OpCodes.Callvirt, result), Instruction.Create(OpCodes.Brtrue, discard),
+            Instruction.Create(OpCodes.Pop), Instruction.Create(OpCodes.Ldloc, answerLocal), Instruction.Create(OpCodes.Ret)
+        });
+
+        Instruction questionStart = o[questionStmtIdx];
+        Instruction importStart = o[importStmtIdx];
+        Instruction readyCheck = Instruction.Create(OpCodes.Ldarg_0);
+        InsertBefore(m, questionStart, new[] {
+            readyCheck,
+            Instruction.Create(OpCodes.Ldfld, session),
+            Instruction.Create(OpCodes.Call, Hook(module, helper, "HasReadyTokenReply")),
+            Instruction.Create(OpCodes.Brtrue, importStart)
+        });
+        RedirectBranches(d, questionStart, readyCheck);
+
+        ExpandBranches(m); d.VerifyNativeProjection(); return d;
+    }
+
+    private static Delta PatchImport(ModuleDefinition module, TypeDefinition helper, MethodDefinition m)
+    {
+        Delta d = new Delta(m); Instruction[] o = d.Original;
+        FieldDefinition session = FindField(m.DeclaringType, new[] { "session", "_session" }, "ProgrammingSession");
+        FieldReference selected = (FieldReference)o.Single(i => i.OpCode == OpCodes.Stfld && ((FieldReference)i.Operand).Name == "selectedPath").Operand;
+        VariableDefinition closureLocal = m.Body.Variables.Single(v => v.VariableType.FullName == selected.DeclaringType.FullName);
+
+        Instruction show = o.Single(i => Calls(i, "ShowWindow"));
+        ExceptionHandler eh = d.Handlers.FirstOrDefault(h => h.HandlerType == ExceptionHandlerType.Catch &&
+            Array.IndexOf(o, h.TryStart) <= Array.IndexOf(o, show) && Array.IndexOf(o, show) < Array.IndexOf(o, h.TryEnd));
+        if (eh == null) throw new InvalidDataException("Missing catch handler in ImportTokenResponseJson.");
+        Instruction start = eh.TryStart;
+
+        VariableDefinition path = Local(m, module.TypeSystem.String), success = Local(m, module.TypeSystem.Boolean);
+        Instruction[] code = {
+            Instruction.Create(OpCodes.Ldarg_0), Instruction.Create(OpCodes.Ldfld, session), Instruction.Create(OpCodes.Ldloca, path),
+            Instruction.Create(OpCodes.Call, Hook(module, helper, "TryGetTokenReplyPath")),
+            Instruction.Create(OpCodes.Brfalse, start),
+            Instruction.Create(OpCodes.Ldloc, closureLocal), Instruction.Create(OpCodes.Ldloc, path), Instruction.Create(OpCodes.Stfld, selected),
+            Instruction.Create(OpCodes.Br, show.Next)
+        };
+        InsertBefore(m, start, code); d.MoveTryStart(start, code[0]);
+
+        Instruction extract = o.Single(i => Calls(i, "ExtractJsonZipFile"));
+        Instruction result = o.Skip(Array.IndexOf(o, extract)).First(i => i.OpCode == OpCodes.Newobj && ((MethodReference)i.Operand).DeclaringType.FullName == m.ReturnType.FullName);
+        Instruction completed = result.Next.Next;
+        if (GetStoredLocal(m, result.Next) == null || completed.OpCode != OpCodes.Leave && completed.OpCode != OpCodes.Leave_S)
+            throw new InvalidDataException("Unexpected import result in ImportTokenResponseJson.");
+        InsertBefore(m, completed, new[] { Instruction.Create(OpCodes.Ldc_I4_1), Instruction.Create(OpCodes.Stloc, success) });
+
+        Instruction retry = o.Single(i => Calls(i, "ImportTokenResponseJson"));
+        if (retry.Previous.OpCode != OpCodes.Ldarg_0) throw new InvalidDataException("Unexpected import retry in ImportTokenResponseJson.");
+        InsertBefore(m, retry.Previous, new[] {
+            Instruction.Create(OpCodes.Ldloc, path), Instruction.Create(OpCodes.Ldc_I4_0), Instruction.Create(OpCodes.Call, Hook(module, helper, "TokenSelectionFinished")),
+            Instruction.Create(OpCodes.Ldnull), Instruction.Create(OpCodes.Stloc, path)
+        });
+        Finally(d, new[] { Instruction.Create(OpCodes.Ldloc, path), Instruction.Create(OpCodes.Ldloc, success), Instruction.Create(OpCodes.Call, Hook(module, helper, "TokenSelectionFinished")) });
+        ExpandBranches(m); d.VerifyNativeProjection(); return d;
+    }
+
+    private static Delta PatchTokenResult(ModuleDefinition module, TypeDefinition helper, MethodDefinition m)
+    {
+        Delta d = new Delta(m); Instruction[] o = d.Original;
+        FieldDefinition session = FindField(m.DeclaringType, new[] { "session", "_session" }, "ProgrammingSession");
+        Instruction popup = o.Single(i => Calls(i, "ShowUserTokenImportFinishedPopup"));
+        Instruction service = o.Single(i => Calls(i, "ImportTokenResponse") && ((MethodReference)i.Operand).DeclaringType.FullName == "BMW.Rheingold.Programming.Common.SecureEcuModeService");
+        VariableDefinition serviceResultLocal = GetStoredLocal(m, service.Next);
+        Instruction returned = o.Single(i => i.OpCode == OpCodes.Ret);
+        VariableDefinition finalResultLocal = GetLoadedLocal(m, returned.Previous);
+        if (serviceResultLocal == null || finalResultLocal == null || popup.Previous.OpCode != OpCodes.Callvirt || !Calls(popup.Previous, "get_Result"))
+            throw new InvalidDataException("Unexpected token result presentation.");
+
+        VariableDefinition attempted = Local(m, module.TypeSystem.Boolean), handled = Local(m, module.TypeSystem.Boolean), scope = Local(m, module.TypeSystem.Object);
+        InsertBefore(m, o[0], new[] {
+            Instruction.Create(OpCodes.Ldarg_0), Instruction.Create(OpCodes.Ldfld, session),
+            Instruction.Create(OpCodes.Call, Hook(module, helper, "BeginNativeTokenImport")), Instruction.Create(OpCodes.Stloc, scope)
+        });
+        InsertBefore(m, popup, new[] {
+            Instruction.Create(OpCodes.Ldc_I4_1), Instruction.Create(OpCodes.Stloc, attempted),
+            Instruction.Create(OpCodes.Ldloc, scope), Instruction.Create(OpCodes.Ldloc, serviceResultLocal),
+            Instruction.Create(OpCodes.Call, Hook(module, helper, "PresentTokenNativeResult")), Instruction.Create(OpCodes.Stloc, handled),
+            Instruction.Create(OpCodes.Ldloc, handled), Instruction.Create(OpCodes.Brfalse, popup),
+            Instruction.Create(OpCodes.Pop), Instruction.Create(OpCodes.Pop), Instruction.Create(OpCodes.Br, popup.Next)
+        });
+        InsertBefore(m, returned, new[] {
+            Instruction.Create(OpCodes.Ldloc, attempted), Instruction.Create(OpCodes.Brtrue, returned),
+            Instruction.Create(OpCodes.Ldloc, scope), Instruction.Create(OpCodes.Ldloc, finalResultLocal),
+            Instruction.Create(OpCodes.Call, Hook(module, helper, "PresentTokenNativeResult")), Instruction.Create(OpCodes.Pop)
+        });
+        Finally(d, new[] { Instruction.Create(OpCodes.Ldloc, scope), Instruction.Create(OpCodes.Call, Hook(module, helper, "EndNativeTokenImport")) });
+        ExpandBranches(m); d.VerifyNativeProjection(); return d;
+    }
+
+
+    private static Delta PatchSfaTransport(ModuleDefinition module, TypeDefinition helper, MethodDefinition m)
+    {
+        Delta d = new Delta(m); Instruction[] o = d.Original;
+        FieldDefinition session = FindField(m.DeclaringType, new[] { "session", "_session" }, "ProgrammingSession");
+        Instruction read = o.Single(i => Calls(i, "ReadAllText")), save = o.Single(i => Calls(i, "TrySaveValidationJson"));
+        Instruction resume = o.Single(i => Calls(i, "get_SavingDefaultPath"));
+        Instruction body = o.Single(i => i.OpCode == OpCodes.Ldfld && ((FieldReference)i.Operand).Name == "Item1");
+        VariableDefinition requestTextLocal = GetStoredLocal(m, read.Next);
+        if (m.Parameters.Count != 1 || m.Parameters[0].ParameterType.FullName != "System.String" ||
+            requestTextLocal == null || body.Previous.OpCode == OpCodes.Nop ||
+            !o.Any(i => Calls(i, "GetBackendServiceUrl")) || !o.Any(i => Calls(i, "PostJsonRequestToServer")))
+            throw new InvalidDataException("Unexpected SFA transport boundary.");
+
+        VariableDefinition reply = Local(m, module.TypeSystem.String);
+        Instruction start = read.Next.Next;
+        InsertBefore(m, start, new[] {
+            Instruction.Create(OpCodes.Ldarg, m.Parameters[0]), Instruction.Create(OpCodes.Ldloc, requestTextLocal),
+            Instruction.Create(OpCodes.Ldarg_0), Instruction.Create(OpCodes.Ldfld, session),
+            Instruction.Create(OpCodes.Call, Hook(module, helper, "ReceiveSfaReply")), Instruction.Create(OpCodes.Stloc, reply)
+        });
+        int first = Array.IndexOf(o, start), last = Array.IndexOf(o, resume);
+        foreach (Instruction i in o.Skip(first).Take(last - first)) d.Removed.Add(i);
+        d.Removed.Add(body.Previous); d.Removed.Add(body);
+        InsertBefore(m, body.Previous, new[] { Instruction.Create(OpCodes.Ldloc, reply) });
+        CheckNoExternalBranchesInto(d, d.Removed);
+        foreach (Instruction i in d.Removed) m.Body.Instructions.Remove(i);
+        ExpandBranches(m); d.VerifyNativeProjection(); return d;
+    }
+
+    private static Delta PatchSfaOnlineCheck(ModuleDefinition module, MethodDefinition m)
+    {
+        if (m.Parameters.Count != 0 || !m.Body.Instructions.Any(i => Calls(i, "IsBackendServerOnline")))
+            throw new InvalidDataException("Unexpected IsSecureFeatureActivationServerOnline shape.");
+        Delta d = new Delta(m) { FullReplacement = true };
+        TypeDefinition broDef = ResolveTypeRef(module, "BMW.Rheingold.CoreFramework.Contracts.BoolResultObject");
+        MethodReference broSuccess = module.ImportReference(broDef.Methods.Single(x => x.Name == "get_SuccessResult"));
+        m.Body.Instructions.Clear();
+        m.Body.ExceptionHandlers.Clear();
+        m.Body.Variables.Clear();
+        ILProcessor il = m.Body.GetILProcessor();
+        il.Append(Instruction.Create(OpCodes.Call, broSuccess));
+        il.Append(Instruction.Create(OpCodes.Ret));
+        d.VerifyNativeProjection();
+        return d;
+    }
+
+    private static Delta PatchSfaPlanning(ModuleDefinition module, TypeDefinition helper, MethodDefinition m)
+    {
+        if (m.Parameters.Count != 1) throw new InvalidDataException("Unexpected SFA planning signature.");
+        Delta d = new Delta(m); Instruction[] o = d.Original;
+        Instruction retriever = o.Single(i => i.OpCode == OpCodes.Newobj && ((MethodReference)i.Operand).DeclaringType.FullName ==
+            "BMW.Rheingold.Programming.Controller.Sfa.SecureTokenRetriever");
+        Instruction load = o.Single(i => Calls(i, "LoadSecureTokensFromServer"));
+        Instruction generate = o.Single(i => Calls(i, "TryGenerateTargetState"));
+        Instruction persist = o.Single(i => Calls(i, "set_TargetFeatures"));
+        if (!Calls(load.Next, "get_ResultObject") || !Calls(generate.Next, "get_ResultObject"))
+            throw new InvalidDataException("Unexpected SFA planning consumers.");
+        VariableDefinition scope = Local(m, module.TypeSystem.Object);
+        InsertAfter(m, retriever, new[] {
+            Instruction.Create(OpCodes.Ldarg, m.Parameters[0]),
+            Instruction.Create(OpCodes.Call, Hook(module, helper, "BeginSfaPlanning")), Instruction.Create(OpCodes.Stloc, scope)
+        });
+        foreach (Instruction producer in new[] { load, generate }) InsertAfter(m, producer, new[] {
+            Instruction.Create(OpCodes.Dup), Instruction.Create(OpCodes.Ldloc, scope),
+            Instruction.Create(OpCodes.Call, Hook(module, helper, "CheckSfaPlanningResult"))
+        });
+        InsertAfter(m, persist, new[] { Instruction.Create(OpCodes.Ldloc, scope), Instruction.Create(OpCodes.Call, Hook(module, helper, "CompleteSfaPlanning")) });
+        Finally(d, new[] { Instruction.Create(OpCodes.Ldloc, scope), Instruction.Create(OpCodes.Call, Hook(module, helper, "EndSfaPlanning")) });
+        ExpandBranches(m); d.VerifyNativeProjection(); return d;
+    }
+
+
+    private static Delta PatchProtectionScope(ModuleDefinition module, TypeDefinition helper, MethodDefinition m, bool capture)
+    {
+        if (m.Parameters.Count != (capture ? 2 : 1)) throw new InvalidDataException("Unexpected protection scope signature.");
+        Delta d = new Delta(m);
+        FieldDefinition session = FindField(m.DeclaringType, new[] { "_session", "session" }, "ProgrammingSession");
+        VariableDefinition scope = Local(m, module.TypeSystem.Object);
+        InsertBefore(m, d.Original[0], new[] {
+            Instruction.Create(OpCodes.Ldarg_0), Instruction.Create(OpCodes.Ldfld, session),
+            Instruction.Create(OpCodes.Call, Hook(module, helper, capture ? "BeginProtectionCapture" : "BeginProtectionImport")),
+            Instruction.Create(OpCodes.Stloc, scope)
+        });
+        List<Instruction> cleanup = new List<Instruction>();
+        if (!capture) { cleanup.Add(Instruction.Create(OpCodes.Ldarg_0)); cleanup.Add(Instruction.Create(OpCodes.Ldfld, session)); }
+        cleanup.Add(Instruction.Create(OpCodes.Ldloc, scope));
+        cleanup.Add(Instruction.Create(OpCodes.Call, Hook(module, helper, capture ? "EndProtectionCapture" : "EndProtectionImport")));
+        Finally(d, cleanup); ExpandBranches(m); d.VerifyNativeProjection(); return d;
+    }
+
+    private static Delta PatchProtectionTransport(ModuleDefinition module, TypeDefinition helper, MethodDefinition m)
+    {
+        Delta d = new Delta(m); Instruction[] o = d.Original;
+        Dictionary<Instruction, int> stacks = ComputeStackMap(m);
+        FieldDefinition session = FindField(m.DeclaringType, new[] { "_session", "session" }, "ProgrammingSession");
+        Instruction network = o.Single(i => Calls(i, "RetrieveSfaResponseFromServer"));
+        Instruction save = o.Single(i => Calls(i, "SaveResponseJson"));
+        int saveStmtIdx = FindStatementStart(o, stacks, Array.IndexOf(o, save), d.Handlers);
+        Instruction body = save.Previous.Previous;
+        if (m.Parameters.Count != 1 || m.Parameters[0].ParameterType.MetadataType != MetadataType.String ||
+            !Calls(body, "get_ResultObject") || saveStmtIdx <= Array.IndexOf(o, network) ||
+            !Calls(save.Previous, "get_SavingProgrammingProtectionDefaultPath"))
+            throw new InvalidDataException("Unexpected protection transport boundary.");
+
+        VariableDefinition reply = Local(m, module.TypeSystem.String);
+        InsertBefore(m, o[0], new[] {
+            Instruction.Create(OpCodes.Ldarg, m.Parameters[0]), Instruction.Create(OpCodes.Ldarg_0),
+            Instruction.Create(OpCodes.Ldfld, session), Instruction.Create(OpCodes.Call, Hook(module, helper, "ReceiveProtectionReply")),
+            Instruction.Create(OpCodes.Stloc, reply)
+        });
+        foreach (Instruction i in o.Take(saveStmtIdx)) d.Removed.Add(i);
+        d.Removed.Add(body.Previous); d.Removed.Add(body);
+        InsertBefore(m, body.Previous, new[] { Instruction.Create(OpCodes.Ldloc, reply) });
+        CheckNoExternalBranchesInto(d, d.Removed);
+        foreach (Instruction i in d.Removed) m.Body.Instructions.Remove(i);
+        ExpandBranches(m); d.VerifyNativeProjection(); return d;
+    }
+
+
+    private static Delta PatchHandleS29OfflineGuard(MethodDefinition m)
+    {
+        Delta d = new Delta(m); Instruction[] o = d.Original;
+        Instruction err004 = o.FirstOrDefault(i => i.OpCode == OpCodes.Ldstr && ((string)i.Operand).Contains("SEC4DIAG_Error_004"));
+        if (err004 == null) throw new InvalidDataException("Cannot locate SEC4DIAG_Error_004 guard in HandleS29Authentication.");
+        int errIdx = Array.IndexOf(o, err004);
+        Instruction internet = null;
+        for (int n = errIdx - 1; n >= Math.Max(0, errIdx - 15); n--) {
+            if (Calls(o[n], "CheckForInternetConnection")) { internet = o[n]; break; }
+        }
+        if (internet == null || internet.Next == null || !(internet.Next.Operand is Instruction) ||
+            (internet.Next.OpCode != OpCodes.Brtrue && internet.Next.OpCode != OpCodes.Brtrue_S))
+            throw new InvalidDataException("Cannot locate offline check branches in HandleS29Authentication.");
+        Instruction proceedTarget = (Instruction)internet.Next.Operand;
+        if (Array.IndexOf(o, proceedTarget) <= errIdx)
+            throw new InvalidDataException("Unexpected HandleS29Authentication branch direction.");
+        Instruction bypass = Instruction.Create(OpCodes.Br, proceedTarget);
+        InsertBefore(m, internet, new[] { bypass });
+        RedirectBranches(d, internet, bypass);
+        ExpandBranches(m); d.VerifyNativeProjection(); return d;
+    }
+
+    private static Delta PatchSec4Diag(ModuleDefinition module, TypeDefinition helper, MethodDefinition m)
+    {
+        Delta d = new Delta(m); Instruction[] o = d.Original;
+        bool background = m.Name == "RequestCaAndSubCACertificates";
+        Instruction send = o.Single(i => Calls(i, "SendDataToBackend"));
+        Instruction respStore = send.Next;
+        VariableDefinition respLocal = GetStoredLocal(m, respStore);
+        Instruction build = o.Single(i => Calls(i, "BuildRequestModel"));
+        Instruction vin = o.Single(i => Calls(i, "get_VIN"));
+        if (respLocal == null) throw new InvalidDataException("Unexpected Sec4Diag response local.");
+
+        TypeReference wrapperType = respLocal.VariableType;
+        MethodReference getTypeFromHandle = module.ImportReference(typeof(Type).GetMethod("GetTypeFromHandle", new[] { typeof(RuntimeTypeHandle) }));
+        ParameterDefinition deviceParam = m.Parameters.Single(p => p.ParameterType.Name.EndsWith("IVciDevice", StringComparison.Ordinal));
+        ParameterDefinition handlerParam = m.Parameters.Single(p => p.ParameterType.Name.EndsWith("ISec4DiagHandler", StringComparison.Ordinal));
+
+        if (!background) {
+            Instruction firstAfterInit = o.First(i => Calls(i, "TryGetService") || Calls(i, "Sec4DiagProcessorFactory"));
+            Dictionary<Instruction, int> stacks = ComputeStackMap(m);
+            int removeStart = FindStatementStart(o, stacks, Array.IndexOf(o, firstAfterInit), d.Handlers);
+            Instruction consume = respStore.Next;
+            int removeEnd = Array.IndexOf(o, consume);
+
+            List<Instruction> code = new List<Instruction> {
+                Instruction.Create(OpCodes.Ldarg, handlerParam),
+                Instruction.Create(OpCodes.Ldarg, deviceParam),
+                Instruction.Create(OpCodes.Callvirt, (MethodReference)vin.Operand),
+                Instruction.Create(OpCodes.Callvirt, (MethodReference)build.Operand),
+                Instruction.Create(OpCodes.Ldarg, handlerParam),
+                Instruction.Create(OpCodes.Ldarg, deviceParam),
+                Instruction.Create(OpCodes.Ldstr, "S29"),
+                Instruction.Create(OpCodes.Ldtoken, wrapperType),
+                Instruction.Create(OpCodes.Call, getTypeFromHandle),
+                Instruction.Create(OpCodes.Call, Hook(module, helper, "ReceiveSec4Diag")),
+                Instruction.Create(OpCodes.Castclass, wrapperType),
+                Instruction.Create(OpCodes.Stloc, respLocal),
+                Instruction.Create(OpCodes.Br, consume)
+            };
+            InsertBefore(m, o[removeStart], code);
+            RemoveRange(d, removeStart, removeEnd);
+        } else {
+            Instruction firstAfterInit = o.First(i => Calls(i, "TryGetService") || Calls(i, "Sec4DiagProcessorFactory"));
+            Dictionary<Instruction, int> stacks = ComputeStackMap(m);
+            int nativeStartIdx = FindStatementStart(o, stacks, Array.IndexOf(o, firstAfterInit), d.Handlers);
+            Instruction nativeStart = o[nativeStartIdx];
+            Instruction consume = respStore.Next;
+            ParameterDefinition testRunParam = m.Parameters.Single(p => p.Name == "testRun");
+
+            List<Instruction> code = new List<Instruction> {
+                Instruction.Create(OpCodes.Ldarg, testRunParam),
+                Instruction.Create(OpCodes.Brtrue, nativeStart),
+                Instruction.Create(OpCodes.Ldarg, handlerParam),
+                Instruction.Create(OpCodes.Ldarg, deviceParam),
+                Instruction.Create(OpCodes.Callvirt, (MethodReference)vin.Operand),
+                Instruction.Create(OpCodes.Callvirt, (MethodReference)build.Operand),
+                Instruction.Create(OpCodes.Ldarg, handlerParam),
+                Instruction.Create(OpCodes.Ldarg, deviceParam),
+                Instruction.Create(OpCodes.Ldstr, "CaSubCa"),
+                Instruction.Create(OpCodes.Ldtoken, wrapperType),
+                Instruction.Create(OpCodes.Call, getTypeFromHandle),
+                Instruction.Create(OpCodes.Call, Hook(module, helper, "ReceiveSec4Diag")),
+                Instruction.Create(OpCodes.Castclass, wrapperType),
+                Instruction.Create(OpCodes.Stloc, respLocal),
+                Instruction.Create(OpCodes.Br, consume)
+            };
+            InsertBefore(m, nativeStart, code);
+            Instruction log = o.Single(i => i.OpCode == OpCodes.Ldstr && ((string)i.Operand).StartsWith("Successfull:", StringComparison.Ordinal));
+            Instruction returnStart = o.Last(i => i.OpCode == OpCodes.Ret).Previous;
+            InsertBefore(m, log, new[] { Instruction.Create(OpCodes.Ldarg, testRunParam), Instruction.Create(OpCodes.Brfalse, returnStart) });
+        }
+        ExpandBranches(m); d.VerifyNativeProjection(); return d;
+    }
+
+    private static Delta PatchSec4DiagAttempt(ModuleDefinition module, TypeDefinition helper, MethodDefinition m)
+    {
+        if (m.Parameters.Count != 3 || !m.Parameters[0].ParameterType.Name.EndsWith("IVciDevice", StringComparison.Ordinal) ||
+            !m.ReturnType.FullName.EndsWith("BoolResultObject", StringComparison.Ordinal))
+            throw new InvalidDataException("Unexpected native VCI initialization signature.");
+        Delta d = new Delta(m); VariableDefinition scope = Local(m, module.TypeSystem.Object);
+        InsertBefore(m, d.Original[0], new[] {
+            Instruction.Create(OpCodes.Ldarg_0), Instruction.Create(OpCodes.Ldarg, m.Parameters[0]),
+            Instruction.Create(OpCodes.Call, Hook(module, helper, "BeginSec4DiagAttempt")), Instruction.Create(OpCodes.Stloc, scope)
+        });
+        ObserveReturns(d, value => new[] {
+            Instruction.Create(OpCodes.Ldloc, scope), Instruction.Create(OpCodes.Ldloc, value),
+            Instruction.Create(OpCodes.Call, Hook(module, helper, "CompleteSec4DiagAttempt"))
+        });
+        Finally(d, new[] { Instruction.Create(OpCodes.Ldloc, scope), Instruction.Create(OpCodes.Call, Hook(module, helper, "EndSec4DiagAttempt")) });
+        ExpandBranches(m); d.VerifyNativeProjection(); return d;
+    }
+
+    private static Delta PatchSec4DiagProof(ModuleDefinition module, TypeDefinition helper, MethodDefinition m)
+    {
+        VariableDefinition handler = m.Body.Variables.FirstOrDefault(v => v.VariableType.FullName.EndsWith("ISec4DiagHandler", StringComparison.Ordinal));
+        if (m.ReturnType.MetadataType != MetadataType.Boolean || m.Parameters.Count != 1 || handler == null)
+            throw new InvalidDataException("Unexpected native authentication proof context.");
+        Delta d = new Delta(m);
+        ObserveReturns(d, value => new[] {
+            Instruction.Create(OpCodes.Ldarg_0), Instruction.Create(OpCodes.Ldarg, m.Parameters[0]),
+            Instruction.Create(OpCodes.Ldloc, handler), Instruction.Create(OpCodes.Ldloc, value),
+            Instruction.Create(OpCodes.Call, Hook(module, helper, "ObserveSec4DiagProof"))
+        });
+        ExpandBranches(m); d.VerifyNativeProjection(); return d;
+    }
+
+    private static Delta PatchSec4DiagOuter(ModuleDefinition module, TypeDefinition helper, MethodDefinition m)
+    {
+        if (m.Parameters.Count != 3 || !m.Parameters[0].ParameterType.IsByReference ||
+            !m.ReturnType.FullName.EndsWith("BoolResultObject", StringComparison.Ordinal))
+            throw new InvalidDataException("Unexpected native outer authentication signature.");
+        Delta d = new Delta(m);
+        MethodDefinition getEcu = m.DeclaringType.Methods.Single(x => x.Name == "get_EcuKom");
+        if (getEcu.Body.Instructions.Count != 3 || getEcu.Body.Instructions[0].OpCode != OpCodes.Ldarg_0 ||
+            getEcu.Body.Instructions[1].OpCode != OpCodes.Ldfld || getEcu.Body.Instructions[2].OpCode != OpCodes.Ret)
+            throw new InvalidDataException("Native current VCI context getter changed.");
+        Instruction[] retries = d.Original.Where(i => Calls(i, "HandleVCI") && ((MethodReference)i.Operand).FullName == m.FullName).ToArray();
+        if (retries.Length < 1) throw new InvalidDataException("Unexpected native authentication retry sites.");
+        VariableDefinition scope = Local(m, module.TypeSystem.Object);
+        InsertBefore(m, d.Original[0], new[] {
+            Instruction.Create(OpCodes.Ldarg_0), Instruction.Create(OpCodes.Ldarg, m.Parameters[0]), Instruction.Create(OpCodes.Ldind_Ref),
+            Instruction.Create(OpCodes.Call, Hook(module, helper, "BeginSec4DiagOuter")), Instruction.Create(OpCodes.Stloc, scope)
+        });
+        foreach (Instruction retry in retries)
+            InsertBefore(m, retry, new[] { Instruction.Create(OpCodes.Ldloc, scope), Instruction.Create(OpCodes.Call, Hook(module, helper, "AllowSec4DiagRetry")) });
+        ObserveReturns(d, value => new[] {
+            Instruction.Create(OpCodes.Ldloc, scope), Instruction.Create(OpCodes.Ldarg_0), Instruction.Create(OpCodes.Call, getEcu),
+            Instruction.Create(OpCodes.Ldloc, value), Instruction.Create(OpCodes.Call, Hook(module, helper, "ObserveSec4DiagFinal"))
+        });
+        Finally(d, new[] { Instruction.Create(OpCodes.Ldloc, scope), Instruction.Create(OpCodes.Call, Hook(module, helper, "EndSec4DiagOuter")) });
+        ExpandBranches(m); d.VerifyNativeProjection(); return d;
+    }
+
+
+    private static Delta PatchPsdzAosSec4Diag(ModuleDefinition module, TypeDefinition helper, MethodDefinition m)
+    {
+        Delta d = new Delta(m); Instruction[] o = d.Original;
+        Dictionary<Instruction, int> stacks = ComputeStackMap(m);
+        Instruction oss = o.First(i => Calls(i, "get_IsOssModeActive"));
+        Instruction send = o.Single(i => Calls(i, "SendDataToBackend"));
+        Instruction build = o.Single(i => Calls(i, "BuildRequestModelForPSdZInAos"));
+        Instruction create = o.Single(i => Calls(i, "CreateS29CertificateInstallCertificatesAndWriteToFileForAos"));
+        VariableDefinition respLocal = GetStoredLocal(m, send.Next);
+        if (respLocal == null) throw new InvalidDataException("Unexpected AOS PSdZ Sec4Diag response local.");
+
+        int buildIdx = Array.IndexOf(o, build);
+        VariableDefinition handlerLocal = null, vinLocal = null;
+        for (int n = buildIdx - 1; n >= Math.Max(0, buildIdx - 4); n--) {
+            VariableDefinition v = GetLoadedLocal(m, o[n]);
+            if (v != null && v.VariableType.Name.EndsWith("ISec4DiagHandler", StringComparison.Ordinal)) { handlerLocal = v; break; }
+            if (v != null && v.VariableType.FullName == "System.String" && vinLocal == null) vinLocal = v;
+        }
+        if (handlerLocal == null || vinLocal == null)
+            throw new InvalidDataException("Cannot identify handler/VIN locals in RegisterCallbackAndPassCertificatesToPsdz.");
+
+        int ossBranchIdx = Array.IndexOf(o, oss) + 1;
+        if (ossBranchIdx <= 0 || ossBranchIdx >= o.Length || o[ossBranchIdx].OpCode.FlowControl != FlowControl.Cond_Branch)
+            throw new InvalidDataException("Unexpected OSS check branch in RegisterCallbackAndPassCertificatesToPsdz.");
+        int removeStart = ossBranchIdx + 1;
+        int removeEnd = Array.IndexOf(o, send.Next) + 1;
+        Instruction consume = o[removeEnd];
+        if (stacks[consume] != 0) throw new InvalidDataException("Unexpected stack state before AOS Sec4Diag consumer.");
+
+        TypeReference wrapperType = respLocal.VariableType;
+        MethodReference getTypeFromHandle = module.ImportReference(typeof(Type).GetMethod("GetTypeFromHandle", new[] { typeof(RuntimeTypeHandle) }));
+        List<Instruction> code = new List<Instruction> {
+            Instruction.Create(OpCodes.Ldloc, handlerLocal),
+            Instruction.Create(OpCodes.Ldloc, vinLocal),
+            Instruction.Create(OpCodes.Callvirt, (MethodReference)build.Operand),
+            Instruction.Create(OpCodes.Ldloc, handlerLocal),
+            Instruction.Create(OpCodes.Ldloc, vinLocal),
+            Instruction.Create(OpCodes.Ldstr, "S29"),
+            Instruction.Create(OpCodes.Ldtoken, wrapperType),
+            Instruction.Create(OpCodes.Call, getTypeFromHandle),
+            Instruction.Create(OpCodes.Call, Hook(module, helper, "ReceiveSec4Diag")),
+            Instruction.Create(OpCodes.Castclass, wrapperType),
+            Instruction.Create(OpCodes.Stloc, respLocal),
+            Instruction.Create(OpCodes.Br, consume)
+        };
+        InsertBefore(m, o[removeStart], code);
+        RemoveRange(d, removeStart, removeEnd);
+        ExpandBranches(m); d.VerifyNativeProjection(); return d;
+    }
+
+
+    internal static string Fingerprint(MethodDefinition m)
+    {
+        if (!m.HasBody) return "no-body:" + m.Attributes + ":" + m.ImplAttributes;
+        return Hash(Encoding.UTF8.GetBytes(FingerprintText(m)));
+    }
+
+    internal static string FingerprintText(MethodDefinition m)
+    {
+        if (!m.HasBody) return "no-body:" + m.Attributes + ":" + m.ImplAttributes;
+        Instruction[] body = m.Body.Instructions.ToArray();
+        Dictionary<Instruction, int> indices = body.Select((i, n) => new { i, n }).ToDictionary(x => x.i, x => x.n);
+        Func<Instruction, string> target = i => i == null ? "end" : indices[i].ToString(CultureInfo.InvariantCulture);
+        StringBuilder text = new StringBuilder(m.Attributes + ":" + m.ImplAttributes + ":" + m.Body.InitLocals);
+        foreach (VariableDefinition v in m.Body.Variables) text.Append("\nlocal:").Append(v.VariableType.FullName);
+        foreach (Instruction i in body) {
+            string opName = Code(i.OpCode);
+            string operand;
+            VariableDefinition lv = GetLoadedLocal(m, i);
+            VariableDefinition sv = lv == null ? GetStoredLocal(m, i) : null;
+            if (lv != null && (i.OpCode == OpCodes.Ldloc || i.OpCode == OpCodes.Ldloc_S || i.OpCode == OpCodes.Ldloc_0 || i.OpCode == OpCodes.Ldloc_1 || i.OpCode == OpCodes.Ldloc_2 || i.OpCode == OpCodes.Ldloc_3)) {
+                opName = "Ldloc";
+                operand = "local:" + lv.Index;
+            } else if (sv != null) {
+                opName = "Stloc";
+                operand = "local:" + sv.Index;
+            } else {
+                operand = i.Operand is Instruction ? target((Instruction)i.Operand) :
+                    i.Operand is Instruction[] ? String.Join(",", ((Instruction[])i.Operand).Select(target)) :
+                    i.Operand is VariableDefinition ? "local:" + ((VariableDefinition)i.Operand).Index :
+                    i.Operand is ParameterDefinition ? "arg:" + ((ParameterDefinition)i.Operand).Index :
+                    i.Operand is MemberReference ? ((MemberReference)i.Operand).FullName : Convert.ToString(i.Operand, CultureInfo.InvariantCulture);
+            }
+            text.Append('\n').Append(opName).Append(':').Append(operand);
+        }
+        foreach (ExceptionHandler h in m.Body.ExceptionHandlers)
+            text.Append("\nEH:").Append(h.HandlerType).Append(':').Append(target(h.TryStart)).Append(':').Append(target(h.TryEnd)).Append(':')
+                .Append(target(h.HandlerStart)).Append(':').Append(target(h.HandlerEnd)).Append(':').Append(target(h.FilterStart)).Append(':')
+                .Append(h.CatchType == null ? "" : h.CatchType.FullName);
+        return text.ToString();
+    }
+
+    private static int FixedCount(string behaviour)
+    {
+        if (behaviour == "Pop0" || behaviour == "Push0") return 0;
+        if (behaviour == "PopAll") return -1;
+        return behaviour.Split('_').Length;
     }
 
     private static string[] Resources(ModuleDefinition m)
-    {return m.Resources.Select(r=>r.Name+":"+r.Attributes+":"+r.ResourceType+":"+(r is EmbeddedResource?Hash(((EmbeddedResource)r).GetResourceData()):r.ToString())).OrderBy(s=>s,StringComparer.Ordinal).ToArray();}
+    {
+        return m.Resources.Select(r => r.Name + ":" + r.Attributes + ":" + r.ResourceType + ":" + (r is EmbeddedResource ? Hash(((EmbeddedResource)r).GetResourceData()) : r.ToString())).OrderBy(s => s, StringComparer.Ordinal).ToArray();
+    }
 
     private static int Main(string[] args)
     {
         try {
-            if(args.Length!=5) throw new ArgumentException("Expected five staging arguments.");
-            string output=Path.GetFullPath(args[1]).TrimEnd(Path.DirectorySeparatorChar);
-            if(Path.GetFileName(output)!="dist" || !File.Exists(Path.Combine(Path.GetDirectoryName(output),@"src\ManualAuth.cs")))
+            if (args.Length != 5) throw new ArgumentException("Expected five staging arguments.");
+            string output = Path.GetFullPath(args[1]).TrimEnd(Path.DirectorySeparatorChar);
+            if (Path.GetFileName(output) != "dist" || !File.Exists(Path.Combine(Path.GetDirectoryName(output), @"src\ManualAuth.cs")))
                 throw new InvalidOperationException("Output must be the source workspace's independent dist directory.");
-            foreach(KeyValuePair<string,string> source in Sources) {
-                string path=source.Key=="RheingoldSessionController.dll"?args[4]:Path.Combine(args[0],source.Key);
-                if(Hash(File.ReadAllBytes(path))!=source.Value) throw new InvalidDataException("Unexpected original: "+source.Key);
+            PatchExecutionReport report;
+            int rc = PatchInstalledFiles(args, out report);
+            if (rc == 0) {
+                string evidence = Path.Combine(Path.GetDirectoryName(output), "evidence");
+                Directory.CreateDirectory(evidence);
+                File.WriteAllText(Path.Combine(evidence, "patch-verification.json"),
+                    new JavaScriptSerializer().Serialize(report), new UTF8Encoding(false));
             }
-            return PatchInstalledFiles(args);
-        } catch(Exception error) {Console.Error.WriteLine(error);return 1;}
+            return rc;
+        }
+        catch (Exception error) { Console.Error.WriteLine(error); return 1; }
     }
 
     internal static int PatchInstalledFiles(string[] args)
     {
+        PatchExecutionReport report;
+        return PatchInstalledFiles(args, out report);
+    }
+
+    internal static int PatchInstalledFiles(string[] args, out PatchExecutionReport report)
+    {
+        report = new PatchExecutionReport();
         try {
-            if(args.Length!=5) throw new ArgumentException("Usage: PatchTool <original-bin> <stage-directory> <support-dll> <dependency-bin> <session-source>");
-            string input=Path.GetFullPath(args[0]),output=Path.GetFullPath(args[1]);
-            if(String.Equals(input.TrimEnd(Path.DirectorySeparatorChar),output.TrimEnd(Path.DirectorySeparatorChar),StringComparison.OrdinalIgnoreCase))
+            if (args.Length != 5) throw new ArgumentException("Usage: PatchTool <original-bin> <stage-directory> <support-dll> <dependency-bin> <session-source>");
+            string input = Path.GetFullPath(args[0]), output = Path.GetFullPath(args[1]);
+            if (String.Equals(input.TrimEnd(Path.DirectorySeparatorChar), output.TrimEnd(Path.DirectorySeparatorChar), StringComparison.OrdinalIgnoreCase))
                 throw new InvalidOperationException("Patch output must be separate from its original input.");
-            DefaultAssemblyResolver resolver=new DefaultAssemblyResolver();resolver.AddSearchDirectory(input);resolver.AddSearchDirectory(Path.GetFullPath(args[3]));resolver.AddSearchDirectory(Path.GetDirectoryName(args[2]));
-            ReaderParameters reader=new ReaderParameters {AssemblyResolver=resolver,InMemory=true,ReadSymbols=false};List<object> report=new List<object>();
-            using(ModuleDefinition helperModule=ModuleDefinition.ReadModule(args[2],reader)) {
-                TypeDefinition helper=Types(helperModule.Types).Single(t=>t.FullName==EntryType);
-                foreach(KeyValuePair<string,string> source in Sources) {
-                    string path=source.Key=="RheingoldSessionController.dll"?Path.GetFullPath(args[4]):Path.Combine(input,source.Key);
-                    using(ModuleDefinition module=ModuleDefinition.ReadModule(path,reader)) {
-                        if(module.AssemblyReferences.Any(r=>r.Name=="Bridge.IstaManualAuth")) throw new InvalidDataException("An existing SFA adapter must be restored before patching.");
-                        Dictionary<string,string> before=Types(module.Types).SelectMany(t=>t.Methods).ToDictionary(m=>m.FullName,m=>Fingerprint(m));
-                        string[] resources=Resources(module),refs=module.AssemblyReferences.Select(r=>r.FullName).OrderBy(s=>s,StringComparer.Ordinal).ToArray();
-                        List<Delta> changes=new List<Delta>();
-                        if(source.Key=="RheingoldVehicleCommunication.dll") {
-                            TypeDefinition ecu=Types(module.Types).Single(t=>t.FullName=="BMW.Rheingold.VehicleCommunication.ECUKom");
-                            foreach(string name in new[] {"RequestCaAndSubCACertificates","RequestCertificate"}) changes.Add(PatchSec4Diag(module,helper,ecu.Methods.Single(m=>m.Name==name)));
-                            changes.Add(PatchSec4DiagAttempt(module,helper,ecu.Methods.Single(m=>m.Name=="InitVCI" && m.Parameters.Count==3)));
-                            changes.Add(PatchSec4DiagProof(module,helper,ecu.Methods.Single(m=>m.Name=="CheckAuthentificationState" && m.Parameters.Count==1)));
-                        } else if(source.Key=="RheingoldProgramming.dll") {
-                            TypeDefinition manager=Types(module.Types).Single(t=>t.FullName=="BMW.Rheingold.Programming.Controller.SecureECUMode.SecureECUModeManualManager");
-                            foreach(MethodDefinition m in manager.Methods.Where(m=>m.Name=="SaveRequestToFile").ToArray()) changes.Add(PatchSave(module,helper,m));
-                            changes.Add(PatchManualSaveFailure(manager.Methods.Single(m=>m.Name=="StartFullManualProcedure")));
-                            changes.Add(PatchImport(module,helper,manager.Methods.Single(m=>m.Name=="ImportTokenResponseJson" && m.Parameters.Count==2)));
-                            TypeDefinition generator=Types(module.Types).Single(t=>t.FullName=="BMW.Rheingold.Programming.Controller.SecureECUMode.SecureECUModeTokenGenerator");
-                            changes.Add(PatchFetch(module,helper,generator.Methods.Single(m=>m.Name=="FetchCalculationOfSecureTokensOffline")));
-                            TypeDefinition resultManager=Types(module.Types).Single(t=>t.FullName=="BMW.Rheingold.Programming.Controller.SecureECUMode.SecureECUModeManager");
-                            changes.Add(PatchTokenResult(module,helper,resultManager.Methods.Single(m=>m.Name=="ImportTokenResponse" && m.Parameters.Count==0)));
-                            TypeDefinition sfa=Types(module.Types).Single(t=>t.FullName=="BMW.Rheingold.Programming.Common.SfaService");
-                            changes.Add(PatchSfaTransport(module,helper,sfa.Methods.Single(m=>m.Name=="TryRetrieveSecureTokensFromServer")));
-                            TypeDefinition protection=Types(module.Types).Single(t=>t.FullName=="BMW.Rheingold.Programming.Common.SecureEcuModeService");
-                            changes.Add(PatchProtectionScope(module,helper,protection.Methods.Single(m=>m.Name=="GenerateProgrammingProtectionTokenRequestFile" && m.Parameters.Count==2),true));
-                            changes.Add(PatchProtectionScope(module,helper,protection.Methods.Single(m=>m.Name=="ImportProgrammingProtectionTokens" && m.Parameters.Count==1),false));
-                            changes.Add(PatchProtectionTransport(module,helper,protection.Methods.Single(m=>m.Name=="PostEcuProgrammingProtectionTokenRequest")));
-                            TypeDefinition planning=Types(module.Types).Single(t=>t.FullName=="BMW.Rheingold.Programming.ProgrammingEngine.States.RetrieveTargetSFADataState");
-                            changes.Add(PatchSfaPlanning(module,helper,planning.Methods.Single(m=>m.Name=="Handle")));
-                        } else {
-                            TypeDefinition logic=Types(module.Types).Single(t=>t.FullName=="BMW.Rheingold.RheingoldSessionController.Logic");
-                            changes.Add(PatchSec4DiagOuter(module,helper,logic.Methods.Single(m=>m.Name=="HandleVCI" && m.Parameters.Count==3)));
+
+            DefaultAssemblyResolver resolver = new DefaultAssemblyResolver();
+            resolver.AddSearchDirectory(input);
+            resolver.AddSearchDirectory(Path.GetFullPath(args[3]));
+            resolver.AddSearchDirectory(Path.GetDirectoryName(args[2]));
+            ReaderParameters reader = new ReaderParameters { AssemblyResolver = resolver, InMemory = true, ReadSymbols = false };
+
+            string[] assemblyFiles = { "RheingoldVehicleCommunication.dll", "RheingoldProgramming.dll", "RheingoldSessionController.dll" };
+            Dictionary<string, ModuleDefinition> modules = new Dictionary<string, ModuleDefinition>(StringComparer.OrdinalIgnoreCase);
+            Dictionary<string, Dictionary<string, string>> beforeFingerprints = new Dictionary<string, Dictionary<string, string>>(StringComparer.OrdinalIgnoreCase);
+            Dictionary<string, string[]> beforeResources = new Dictionary<string, string[]>(StringComparer.OrdinalIgnoreCase);
+            Dictionary<string, string[]> beforeRefs = new Dictionary<string, string[]>(StringComparer.OrdinalIgnoreCase);
+            Dictionary<string, List<Delta>> moduleDeltas = new Dictionary<string, List<Delta>>(StringComparer.OrdinalIgnoreCase);
+
+            using (ModuleDefinition helperModule = ModuleDefinition.ReadModule(args[2], reader)) {
+                TypeDefinition helper = Types(helperModule.Types).Single(t => t.FullName == EntryType);
+                try {
+                    foreach (string name in assemblyFiles) {
+                        string path = name == "RheingoldSessionController.dll" ? Path.GetFullPath(args[4]) : Path.Combine(input, name);
+                        if (!File.Exists(path)) continue;
+                        ModuleDefinition mod = ModuleDefinition.ReadModule(path, reader);
+                        if (mod.AssemblyReferences.Any(r => r.Name == "Bridge.IstaManualAuth")) {
+                            mod.Dispose();
+                            throw new InvalidDataException("An existing SFA adapter must be restored before patching.");
                         }
-                        string staged=Path.Combine(output,source.Key);module.Write(staged,new WriterParameters {WriteSymbols=false});
-                        using(ModuleDefinition written=ModuleDefinition.ReadModule(staged,reader)) {
-                            Dictionary<string,MethodDefinition> methods=Types(written.Types).SelectMany(t=>t.Methods).ToDictionary(m=>m.FullName);
-                            if(methods.Count!=before.Count) throw new InvalidDataException("Method inventory changed.");
-                            foreach(KeyValuePair<string,string> original in before) {
-                                Delta changed=changes.SingleOrDefault(d=>d.Method.FullName==original.Key);
-                                if(Fingerprint(methods[original.Key])!=(changed==null?original.Value:changed.PatchedHash)) throw new InvalidDataException("Serialized IL differs: "+original.Key);
-                                if(changed!=null) VerifyStack(methods[original.Key]);
-                            }
-                            if(!resources.SequenceEqual(Resources(written)) || written.Assembly.Name.FullName!=module.Assembly.Name.FullName ||
-                                !refs.SequenceEqual(written.AssemblyReferences.Where(r=>r.Name!="Bridge.IstaManualAuth").Select(r=>r.FullName).OrderBy(s=>s,StringComparer.Ordinal))) throw new InvalidDataException("Assembly resources/identity/native references changed.");
-                        }
-                        foreach(Delta d in changes) report.Add(new {assembly=source.Key,method=d.Method.FullName,originalBodyFingerprint=before[d.Method.FullName],originalInstructions=d.Original.Length,retainedNativeInstructions=d.Original.Length-d.Removed.Count,
-                            removedProducerInstructions=d.Removed.Count,originalLocals=d.Locals.Length,originalExceptionHandlers=d.Handlers.Length,finallyAdded=d.ReturnLocal!=null,verifiedStackMaximum=d.MaxStack,patchedBodyFingerprint=d.PatchedHash});
-                        Console.WriteLine(source.Key+": unchanged native methods="+(before.Count-changes.Count)+", verified modified methods="+changes.Count+", original resources/identity/references preserved");
+                        modules[name] = mod;
+                        beforeFingerprints[name] = Types(mod.Types).SelectMany(t => t.Methods).ToDictionary(m => m.FullName, m => Fingerprint(m));
+                        beforeResources[name] = Resources(mod);
+                        beforeRefs[name] = mod.AssemblyReferences.Select(r => r.FullName).OrderBy(s => s, StringComparer.Ordinal).ToArray();
+                        moduleDeltas[name] = new List<Delta>();
                     }
+
+                    ApplyCapability(report, "SecureTokenAuto", modules, moduleDeltas, delegate(List<string> methods) {
+                        ModuleDefinition prog;
+                        if (!modules.TryGetValue("RheingoldProgramming.dll", out prog)) return "NotPresent";
+                        TypeDefinition gen = FindType(prog, "BMW.Rheingold.Programming.Controller.SecureECUMode.SecureECUModeTokenGenerator");
+                        if (gen == null) return "NotPresent";
+                        MethodDefinition retrieve = gen.Methods.FirstOrDefault(m => m.Name == "RetrieveSfaResponseFromServer" && m.Parameters.Count == 3 && m.HasBody);
+                        MethodDefinition getEcu = gen.Methods.FirstOrDefault(m => m.Name == "GetSecureTokensForEcu" && m.Parameters.Count == 3 && m.HasBody);
+                        MethodDefinition fetch = gen.Methods.FirstOrDefault(m => m.Name == "FetchCalculationOfSecureTokensOffline" && m.Parameters.Count == 3 && m.HasBody);
+                        if (retrieve == null && getEcu == null && fetch == null) return "NotPresent";
+                        if (retrieve == null || getEcu == null || fetch == null) throw new InvalidDataException("Incomplete SecureTokenAuto methods.");
+                        var deltas = new[] {
+                            PatchDirectSfaTransport(prog, helper, retrieve),
+                            PatchGetSecureTokensForEcu(prog, helper, getEcu),
+                            PatchFetch(prog, helper, fetch)
+                        };
+                        moduleDeltas["RheingoldProgramming.dll"].AddRange(deltas);
+                        foreach (Delta d in deltas) methods.Add("RheingoldProgramming.dll::" + d.Method.FullName);
+                        return "Applied";
+                    });
+
+                    ApplyCapability(report, "SecureTokenManual", modules, moduleDeltas, delegate(List<string> methods) {
+                        ModuleDefinition prog;
+                        if (!modules.TryGetValue("RheingoldProgramming.dll", out prog)) return "NotPresent";
+                        TypeDefinition mgr = FindType(prog, "BMW.Rheingold.Programming.Controller.SecureECUMode.SecureECUModeManualManager");
+                        TypeDefinition resMgr = FindType(prog, "BMW.Rheingold.Programming.Controller.SecureECUMode.SecureECUModeManager");
+                        if (mgr == null && resMgr == null) return "NotPresent";
+                        if (mgr == null || resMgr == null) {
+                            bool hasMgr = mgr != null && mgr.Methods.Any(m => m.HasBody && (m.Name == "SaveRequestToFile" || m.Name == "StartFullManualProcedure" || m.Name == "ImportTokenResponseJson"));
+                            bool hasRes = resMgr != null && resMgr.Methods.Any(m => m.Name == "ImportTokenResponse" && m.Parameters.Count == 0 && m.HasBody);
+                            if (!hasMgr && !hasRes) return "NotPresent";
+                            throw new InvalidDataException("Incomplete SecureTokenManual types.");
+                        }
+                        MethodDefinition[] saves = mgr.Methods.Where(m => m.Name == "SaveRequestToFile" && m.HasBody &&
+                            m.Body.Instructions.Any(i => Calls(i, "ShowWindow")) &&
+                            m.Body.Instructions.Any(i => Calls(i, "Copy") && ((MethodReference)i.Operand).DeclaringType.FullName == "System.IO.File")).ToArray();
+                        MethodDefinition manualProc = mgr.Methods.FirstOrDefault(m => m.Name == "StartFullManualProcedure" && m.HasBody);
+                        MethodDefinition import = mgr.Methods.FirstOrDefault(m => m.Name == "ImportTokenResponseJson" && m.Parameters.Count == 2 && m.HasBody);
+                        MethodDefinition tokenResult = resMgr.Methods.FirstOrDefault(m => m.Name == "ImportTokenResponse" && m.Parameters.Count == 0 && m.HasBody);
+                        if (saves.Length == 0 && manualProc == null && import == null && tokenResult == null) return "NotPresent";
+                        if (saves.Length == 0 || manualProc == null || import == null || tokenResult == null)
+                            throw new InvalidDataException("Incomplete SecureTokenManual methods.");
+                        List<Delta> deltas = new List<Delta>();
+                        foreach (MethodDefinition s in saves) deltas.Add(PatchSave(prog, helper, s));
+                        deltas.Add(PatchManualProcedure(prog, helper, manualProc));
+                        deltas.Add(PatchImport(prog, helper, import));
+                        deltas.Add(PatchTokenResult(prog, helper, tokenResult));
+                        moduleDeltas["RheingoldProgramming.dll"].AddRange(deltas);
+                        foreach (Delta d in deltas) methods.Add("RheingoldProgramming.dll::" + d.Method.FullName);
+                        return "Applied";
+                    });
+
+                    ApplyCapability(report, "SfaPackage", modules, moduleDeltas, delegate(List<string> methods) {
+                        ModuleDefinition prog;
+                        if (!modules.TryGetValue("RheingoldProgramming.dll", out prog)) return "NotPresent";
+                        TypeDefinition sfa = FindType(prog, "BMW.Rheingold.Programming.Common.SfaService");
+                        TypeDefinition plan = FindType(prog, "BMW.Rheingold.Programming.ProgrammingEngine.States.RetrieveTargetSFADataState");
+                        if (sfa == null && plan == null) return "NotPresent";
+                        if (sfa == null || plan == null) {
+                            bool hasSfa = sfa != null && sfa.Methods.Any(m => m.Name == "TryRetrieveSecureTokensFromServer" && m.HasBody);
+                            bool hasPlan = plan != null && plan.Methods.Any(m => m.Name == "Handle" && m.Parameters.Count == 1 && m.HasBody);
+                            if (!hasSfa && !hasPlan) return "NotPresent";
+                            throw new InvalidDataException("Incomplete SfaPackage types.");
+                        }
+                        MethodDefinition retrieve = sfa.Methods.FirstOrDefault(m => m.Name == "TryRetrieveSecureTokensFromServer" && m.HasBody);
+                        MethodDefinition handle = plan.Methods.FirstOrDefault(m => m.Name == "Handle" && m.Parameters.Count == 1 && m.HasBody);
+                        if (retrieve == null && handle == null) return "NotPresent";
+                        if (retrieve == null || handle == null) throw new InvalidDataException("Incomplete SfaPackage methods.");
+                        List<Delta> deltas = new List<Delta> {
+                            PatchSfaTransport(prog, helper, retrieve),
+                            PatchSfaPlanning(prog, helper, handle)
+                        };
+                        MethodDefinition online = sfa.Methods.FirstOrDefault(m => m.Name == "IsSecureFeatureActivationServerOnline" && m.HasBody);
+                        if (online != null) deltas.Add(PatchSfaOnlineCheck(prog, online));
+                        moduleDeltas["RheingoldProgramming.dll"].AddRange(deltas);
+                        foreach (Delta d in deltas) methods.Add("RheingoldProgramming.dll::" + d.Method.FullName);
+                        return "Applied";
+                    });
+
+                    ApplyCapability(report, "ProgrammingProtection", modules, moduleDeltas, delegate(List<string> methods) {
+                        ModuleDefinition prog;
+                        if (!modules.TryGetValue("RheingoldProgramming.dll", out prog)) return "NotPresent";
+                        TypeDefinition svc = FindType(prog, "BMW.Rheingold.Programming.Common.SecureEcuModeService");
+                        if (svc == null) return "NotPresent";
+                        MethodDefinition gen = svc.Methods.FirstOrDefault(m => m.Name == "GenerateProgrammingProtectionTokenRequestFile" && m.Parameters.Count == 2 && m.HasBody);
+                        MethodDefinition imp = svc.Methods.FirstOrDefault(m => m.Name == "ImportProgrammingProtectionTokens" && m.Parameters.Count == 1 && m.HasBody);
+                        MethodDefinition post = svc.Methods.FirstOrDefault(m => m.Name == "PostEcuProgrammingProtectionTokenRequest" && m.HasBody);
+                        if (gen == null && imp == null && post == null) return "NotPresent";
+                        if (gen == null || imp == null || post == null) throw new InvalidDataException("Incomplete ProgrammingProtection methods.");
+                        var deltas = new[] {
+                            PatchProtectionScope(prog, helper, gen, true),
+                            PatchProtectionScope(prog, helper, imp, false),
+                            PatchProtectionTransport(prog, helper, post)
+                        };
+                        moduleDeltas["RheingoldProgramming.dll"].AddRange(deltas);
+                        foreach (Delta d in deltas) methods.Add("RheingoldProgramming.dll::" + d.Method.FullName);
+                        return "Applied";
+                    });
+
+                    ApplyCapability(report, "Sec4DiagDiagnostic", modules, moduleDeltas, delegate(List<string> methods) {
+                        ModuleDefinition vc, sc;
+                        modules.TryGetValue("RheingoldVehicleCommunication.dll", out vc);
+                        modules.TryGetValue("RheingoldSessionController.dll", out sc);
+                        TypeDefinition ecu = vc != null ? FindType(vc, "BMW.Rheingold.VehicleCommunication.ECUKom") : null;
+                        TypeDefinition logic = sc != null ? FindType(sc, "BMW.Rheingold.RheingoldSessionController.Logic") : null;
+                        if (ecu == null && logic == null) return "NotPresent";
+                        if (ecu == null || logic == null) {
+                            bool hasEcuSec4 = ecu != null && ecu.Methods.Any(m => m.HasBody &&
+                                (m.Name == "RequestCaAndSubCACertificates" || m.Name == "RequestCertificate" || m.Name == "HandleS29Authentication" ||
+                                 (m.Name == "CheckAuthentificationState" && m.Parameters.Count == 1 &&
+                                  m.Body.Instructions.Any(i => Calls(i, "get_Sec4DiagHandler") ||
+                                      (i.Operand is string && ((string)i.Operand).IndexOf("SEC4DIAG", StringComparison.OrdinalIgnoreCase) >= 0)))));
+                            bool hasLogicSec4 = logic != null &&
+                                logic.Methods.Any(m => m.Name == "HandleVCI" && m.Parameters.Count == 3 && m.HasBody) &&
+                                logic.Methods.Any(m => m.Name == "HandleVCIDevice" && m.HasBody && m.Body.Instructions.Any(i => Calls(i, "InitVCI")));
+                            if (!hasEcuSec4 && !hasLogicSec4) return "NotPresent";
+                            throw new InvalidDataException("Incomplete Sec4DiagDiagnostic types.");
+                        }
+                        MethodDefinition ca = ecu.Methods.FirstOrDefault(m => m.Name == "RequestCaAndSubCACertificates" && m.HasBody);
+                        MethodDefinition s29 = ecu.Methods.FirstOrDefault(m => m.Name == "RequestCertificate" && m.HasBody);
+                        MethodDefinition handleS29 = ecu.Methods.FirstOrDefault(m => m.Name == "HandleS29Authentication" && m.HasBody);
+                        MethodDefinition initVci = ecu.Methods.FirstOrDefault(m => m.Name == "InitVCI" && m.Parameters.Count == 3 && m.HasBody);
+                        MethodDefinition checkAuth = ecu.Methods.FirstOrDefault(m => m.Name == "CheckAuthentificationState" && m.Parameters.Count == 1 && m.HasBody);
+                        MethodDefinition handleVci = logic.Methods.FirstOrDefault(m => m.Name == "HandleVCI" && m.Parameters.Count == 3 && m.HasBody);
+                        if (ca == null && s29 == null && handleS29 == null) {
+                            bool hasSec4Proof = checkAuth != null && checkAuth.Body.Instructions.Any(i =>
+                                Calls(i, "get_Sec4DiagHandler") ||
+                                (i.Operand is string && ((string)i.Operand).IndexOf("SEC4DIAG", StringComparison.OrdinalIgnoreCase) >= 0));
+                            if (hasSec4Proof)
+                                throw new InvalidDataException("Incomplete Sec4DiagDiagnostic methods: CheckAuthentificationState references Sec4Diag without certificate request methods.");
+                            return "NotPresent";
+                        }
+                        if (ca == null || s29 == null || handleS29 == null || initVci == null || checkAuth == null || handleVci == null)
+                            throw new InvalidDataException("Incomplete Sec4DiagDiagnostic methods.");
+                        var vcDeltas = new[] {
+                            PatchSec4Diag(vc, helper, ca),
+                            PatchSec4Diag(vc, helper, s29),
+                            PatchHandleS29OfflineGuard(handleS29),
+                            PatchSec4DiagAttempt(vc, helper, initVci),
+                            PatchSec4DiagProof(vc, helper, checkAuth)
+                        };
+                        var scDelta = PatchSec4DiagOuter(sc, helper, handleVci);
+                        moduleDeltas["RheingoldVehicleCommunication.dll"].AddRange(vcDeltas);
+                        moduleDeltas["RheingoldSessionController.dll"].Add(scDelta);
+                        foreach (Delta d in vcDeltas) methods.Add("RheingoldVehicleCommunication.dll::" + d.Method.FullName);
+                        methods.Add("RheingoldSessionController.dll::" + scDelta.Method.FullName);
+                        return "Applied";
+                    });
+
+                    ApplyCapability(report, "Sec4DiagPsdzAos", modules, moduleDeltas, delegate(List<string> methods) {
+                        ModuleDefinition prog;
+                        if (!modules.TryGetValue("RheingoldProgramming.dll", out prog)) return "NotPresent";
+                        TypeDefinition conn = FindType(prog, "BMW.Rheingold.Programming.ConnectionManager");
+                        if (conn == null) return "NotPresent";
+                        MethodDefinition reg = conn.Methods.FirstOrDefault(m => m.Name == "RegisterCallbackAndPassCertificatesToPsdz" && m.HasBody);
+                        if (reg == null) return "NotPresent";
+                        if (!reg.Body.Instructions.Any(i => Calls(i, "BuildRequestModelForPSdZInAos"))) {
+                            if (reg.Body.Instructions.Any(i => Calls(i, "SendDataToBackend")))
+                                throw new InvalidDataException("Missing BuildRequestModelForPSdZInAos anchor while SendDataToBackend is present.");
+                            return "NotPresent";
+                        }
+                        Delta d = PatchPsdzAosSec4Diag(prog, helper, reg);
+                        moduleDeltas["RheingoldProgramming.dll"].Add(d);
+                        methods.Add("RheingoldProgramming.dll::" + d.Method.FullName);
+                        return "Applied";
+                    });
+
+                    if (report.modules.Any(m => m.status == "Unsupported")) {
+                        string failed = String.Join("; ", report.modules.Where(m => m.status == "Unsupported").Select(m => m.id + ": " + m.reason).ToArray());
+                        report.ok = false; report.error = "Unsupported ISTA integration structure: " + failed;
+                        Console.Error.WriteLine(report.error);
+                        return 1;
+                    }
+                    if (!report.modules.Any(m => m.status == "Applied")) {
+                        report.ok = false; report.error = "No compatible SFA integration modules were found.";
+                        Console.Error.WriteLine(report.error);
+                        return 1;
+                    }
+
+                    Directory.CreateDirectory(output);
+                    foreach (KeyValuePair<string, ModuleDefinition> entry in modules) {
+                        string name = entry.Key;
+                        ModuleDefinition mod = entry.Value;
+                        List<Delta> changes = moduleDeltas[name];
+                        if (changes.Count == 0) continue;
+
+                        string staged = Path.Combine(output, name);
+                        mod.Write(staged, new WriterParameters { WriteSymbols = false });
+                        using (ModuleDefinition written = ModuleDefinition.ReadModule(staged, reader)) {
+                            Dictionary<string, MethodDefinition> methods = Types(written.Types).SelectMany(t => t.Methods).ToDictionary(m => m.FullName);
+                            Dictionary<string, string> before = beforeFingerprints[name];
+                            if (methods.Count != before.Count) throw new InvalidDataException("Method inventory changed in " + name);
+                            foreach (KeyValuePair<string, string> original in before) {
+                                Delta changed = changes.SingleOrDefault(d => d.Method.FullName == original.Key);
+                                string actualFp = Fingerprint(methods[original.Key]);
+                                string expectedFp = changed == null ? original.Value : changed.PatchedHash;
+                                if (actualFp != expectedFp) {
+                                    string actualText = FingerprintText(methods[original.Key]);
+                                    string expText = changed == null ? "" : changed.PatchedText;
+                                    string[] al = actualText.Split('\n'), el = expText.Split('\n');
+                                    string diff = "";
+                                    for (int li = 0; li < Math.Max(al.Length, el.Length); li++) {
+                                        string a1 = li < al.Length ? al[li] : "<EOF>";
+                                        string e1 = li < el.Length ? el[li] : "<EOF>";
+                                        if (a1 != e1) { diff = "line " + li + " exp=[" + e1 + "] act=[" + a1 + "]"; break; }
+                                    }
+                                    throw new InvalidDataException("Serialized IL differs: " + original.Key + " " + diff);
+                                }
+                                if (changed != null) VerifyStack(methods[original.Key]);
+                            }
+                            if (!beforeResources[name].SequenceEqual(Resources(written)) || written.Assembly.Name.FullName != mod.Assembly.Name.FullName ||
+                                !beforeRefs[name].SequenceEqual(written.AssemblyReferences.Where(r => r.Name != "Bridge.IstaManualAuth").Select(r => r.FullName).OrderBy(s => s, StringComparer.Ordinal)))
+                                throw new InvalidDataException("Assembly resources/identity/native references changed in " + name);
+                        }
+                        report.patchedAssemblies.Add(name);
+                        foreach (Delta d in changes) {
+                            report.modifiedMethods.Add(new {
+                                assembly = name,
+                                method = d.Method.FullName,
+                                originalBodyFingerprint = beforeFingerprints[name][d.Method.FullName],
+                                originalInstructions = d.Original.Length,
+                                retainedNativeInstructions = d.FullReplacement ? 0 : d.Original.Length - d.Removed.Count,
+                                removedProducerInstructions = d.FullReplacement ? d.Original.Length : d.Removed.Count,
+                                originalLocals = d.Locals.Length,
+                                originalExceptionHandlers = d.Handlers.Length,
+                                finallyAdded = d.ReturnLocal != null,
+                                verifiedStackMaximum = d.MaxStack,
+                                patchedBodyFingerprint = d.PatchedHash
+                            });
+                        }
+                        Console.WriteLine(name + ": unchanged native methods=" + (beforeFingerprints[name].Count - changes.Count) +
+                            ", verified modified methods=" + changes.Count + ", original resources/identity/references preserved");
+                    }
+                    report.ok = true;
+                    return 0;
+                }
+                finally {
+                    foreach (ModuleDefinition m in modules.Values) m.Dispose();
                 }
             }
-            string evidence=Path.Combine(Path.GetDirectoryName(output),"evidence");Directory.CreateDirectory(evidence);
-            File.WriteAllText(Path.Combine(evidence,"patch-verification.json"),new JavaScriptSerializer().Serialize(new {modifiedMethods=report,scope="Static CIL preservation, serialization readback and stack heights; no native services executed."}),new UTF8Encoding(false));
-            return 0;
         }
-        catch(Exception error) {Console.Error.WriteLine(error);return 1;}
+        catch (Exception error) {
+            report.ok = false;
+            report.error = error.Message;
+            Console.Error.WriteLine(error);
+            return 1;
+        }
+    }
+
+    private static void ApplyCapability(PatchExecutionReport report, string id,
+        Dictionary<string, ModuleDefinition> modules, Dictionary<string, List<Delta>> moduleDeltas,
+        Func<List<string>, string> apply)
+    {
+        ModulePatchSummary summary = new ModulePatchSummary { id = id };
+        try {
+            summary.status = apply(summary.methods);
+        }
+        catch (Exception ex) {
+            summary.status = "Unsupported";
+            summary.reason = ex.Message;
+        }
+        report.modules.Add(summary);
     }
 }

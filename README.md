@@ -1,41 +1,45 @@
 # Tokenizier
 
-ISTA 原生人工导入设置工具。检测并启用 SFA 管理界面和人工导入选项，自动处理配置文件与注册表优先级，提供备份和恢复。
+SFA安全认证补丁的源代码。为 ISTA 提供跨版本结构化 IL 适配、纯离线认证请求/回复交付界面（原生 WPF 二维码、复制/导出、粘贴/`.json`/`.zip` 导入与拖拽、本地监听文件夹自动导入）、运行期三语切换（中文 / English / 日本語），以及将完整回复交回原生认证与令牌消费链的集成能力。
 
-## 使用
+认证有效性继续由 ISTA 原生流程判断。请求、VIN、会话、公钥及有效期检查保持有效；格式验证和加密保存成功不代表认证通过，完整回复交回对应 ISTA 原生流程继续处理。
 
-关闭 ISTA，将 `SFA安全认证补丁.exe` 放在包含 `TesterGUI` 文件夹的 ISTA 根目录，运行后点击「启用人工导入」。完成后重启 ISTA，并建立新的车辆作业。需要撤销时点击「恢复设置」。
+## 架构与核心改进
 
-软件启用两个原生显示选项，由 ISTA 校验令牌和执行 ECU 操作。显示选项不保证对应车辆的作业数据库包含该功能。
+- **零外部程序集强绑定**：`Bridge.IstaManualAuth.dll` 移除对 ISTA 程序集（`RheingoldCoreFramework`、`RheingoldCoreContracts`、`BMW.ISPI.TRIC.ISTA.Contracts`、`RheingoldInfoProvider`）、`WebView2`、`BouncyCastle.Cryptography` 与 `Newtonsoft.Json` 的编译期引用；`Mono.Cecil` 验证唯一的非框架依赖仅为 `QRCoder.dll`。内部内置严格 JSON 解析/序列化（`src/StrictJson.cs`，拒绝重复键与尾随内容）与原生 WPF 二维码渲染（`src/AuthWindow.cs`）。
+- **结构化能力模块适配（6 模块 / 21 方法）**：`PatchTool` 与安装器内嵌的 `NativePatchTool.exe` 不再依赖原版函数体 SHA-256 精确指纹，改用基于调用锚点与栈深语句边界的结构化 CIL 匹配，独立处理 6 个能力模块：
+  1. `SecureTokenAuto`（自动 ECU 安全令牌请求、`GetSecureTokensForEcu` 空集合修复与取消传播、`FetchCalculationOfSecureTokensOffline` 文件租约守卫）
+  2. `SecureTokenManual`（手动导入/导出文件对话框接管、`StartFullManualProcedure` 跳过冗余询问框、`ImportTokenResponse` 原生结果展示）
+  3. `SfaPackage`（`TryRetrieveSecureTokensFromServer` 离线回复交付、`RetrieveTargetSFADataState` 计划守卫、`IsSecureFeatureActivationServerOnline` 离线返回在线）
+  4. `ProgrammingProtection`（编程保护车级令牌范围隔离与回复交付）
+  5. `Sec4DiagDiagnostic`（`HandleS29Authentication` 离线分支跳转旁路含 `RedirectBranches` 修复、`RequestCertificate` / `RequestCaAndSubCACertificates` 无登录客户端依赖交付、`InitVCI` / `CheckAuthentificationState` / `HandleVCI` 结果观察）
+  6. `Sec4DiagPsdzAos`（`ConnectionManager.RegisterCallbackAndPassCertificatesToPsdz` AOS 模式离线证书链交付）
+- **版本自适应降级与 Fail-Closed**：目标环境中缺少较新模块时将该模块标记为 `NotPresent` 并跳过（如早期 4.4x 仅修补 `RheingoldProgramming.dll`）；存在模块但无法识别结构时整批 `Unsupported` 并拒绝写入任何文件。
+- **任意位置启动安装器**：`release/SFA安全认证补丁.exe` 支持自动检测本机 ISTA（设置记忆、注册表与常见目录）或通过「选择目录…」手动指定根目录，界面实时显示目标版本、6 项模块兼容性与三语切换。
 
-备份保存在配置文件旁的 `.Bridge-SfaSettings-*` 目录。重复操作不会覆盖首次备份。若配置或相关注册表值发生其他变化，恢复会停止并保留备份。请保留该目录，不要手动编辑。
+## 构建环境与命令
 
-已有本工具修改记录的安装，会先校验并恢复备份中的原始文件和设置，再启用人工导入。原有备份及更新前快照都会保留；备份不完整或文件存在其他修改时停止操作。更新失败会恢复到更新前的状态；启用成功后点击「恢复设置」，返回原始安装的设置。
-
-支持常规 `ISTAGUI.exe.config` 的 appSettings。使用加密配置或外部 file/configSource 的安装会显示明确提示并停止。无需修改全局 IGNORE.REGKEYS 设置。
-
-启用前自动检测安装中的原生设置规则，无需按版本号登记。规则检测覆盖已验证的普通及受保护程序集结构，检测未通过时停止写入，已有备份仍可恢复。
-
-## 构建与定向验证
-
-使用 Windows x64、Windows PowerShell 和 .NET Framework C# 编译器构建。构建从仓库内固定哈希的 NuGet 包恢复构建组件，将解析器代码链接到应用程序，并保留许可证文本，运行时使用单个 EXE。
+- Windows x64、Windows PowerShell 5.1、.NET Framework 4.x（C# 5.0 编译器）。
+- 需自行在本地提供合法持有的 ISTA 程序集作为构建输入（不入库 Git）：
+  - `inputs/originals/RheingoldVehicleCommunication.dll`
+  - `inputs/originals/RheingoldProgramming.dll`
+  - `inputs/RheingoldSessionController.dll`
+- 公开构建依赖位于 `tools/`（构建时校验 SHA-256，不联网下载）。
 
 ```powershell
-.\installer\tests\LocalCi.ps1
+.\build.ps1 -OriginalBin 'inputs\originals' -DependencyBin 'E:\ISTA\TesterGUI\bin\Release' -SessionSource 'inputs\RheingoldSessionController.dll'
+.\tests\run.ps1 -Ui
 .\installer\build.ps1
-.\installer\tests\NativeSettingsRulesTests.ps1
-.\installer\tests\ProtectedSettingsRulesTests.ps1
-.\installer\tests\ProtectedCilEvaluatorTests.ps1
-.\installer\tests\PreviousInstallationRecoveryTests.ps1
-.\installer\tests\InstallationUpdateTests.ps1
-.\installer\tests\InstallationUpdateCombinationTests.ps1
-.\installer\tests\SettingsFileStoreTests.ps1
-.\installer\tests\PackagedSettingsTests.ps1
+.\installer\tests\run.ps1
 .\installer\tests\StartupTests.ps1
 ```
 
-构建脚本先运行设置逻辑定向测试，然后生成 `release/SFA安全认证补丁.exe`。文件存储测试使用独立临时目录，注册表操作使用模拟存储。规则识别测试需要离线原始样本，可通过 `SFA_TEST_GUI`、`SFA_TEST_CORE`、`SFA_TEST_PROGRAMMING` 指定三个输入文件；测试不会执行输入程序集。
+## 安装与恢复
 
-`LocalCi.ps1` 统一执行构建、设置、旧包恢复、更新事务和 CIL 对照测试，不需要 ISTA 样本。结果与日志保存在 `installer/obj/local-ci/`。
+交付文件为 [SFA安全认证补丁.exe](release/SFA%E5%AE%89%E5%85%A8%E8%AE%A4%E8%AF%81%E8%A1%A5%E4%B8%81.exe) 与 [使用说明.txt](release/%E4%BD%BF%E7%94%A8%E8%AF%B4%E6%98%8E.txt)。关闭 ISTA，可在任意目录运行补丁程序选择 ISTA 根目录，检查通过后点击「安装」；恢复原版时关闭 ISTA 后点击「恢复」（保留 `_manual-auth-backup`）。
 
-真实车辆会话、作业入口显示、合法令牌导入和 ECU 最终结果仍需现场验收。配置文件和真实请求、回复、许可证、密钥及安装备份不得提交到仓库。
+## 验证状态（2026-11-27）
+
+- 主套件 `.\tests\run.ps1 -Ui` 全量通过（704 项独立检查）：21 个接入方法 CLR 强名称验签与 JIT 准备、44 项核心检查、393 项适配器检查、145 项静态 IL 路由检查、10 组回滚安全检查、14 项真实修补 DLL 全离线原生执行检查（覆盖 9 条真实原生调用链及 `.zip` 监听自动导入）、WPF UI/剪切板/监听文件夹/三语切换/600 秒倒计时冒烟检查。
+- 安装器套件 `.\installer\tests\run.ps1` + `StartupTests.ps1` 全量通过（223 + 5 项）：权限/联接与重解析点安全、事务原子回滚、旧版 `.Bridge-SfaSettings-*` 拦截、依赖版本解耦及多版本兼容矩阵（26 项，含 V1 基线、V2 未来移位/升版、V3 4.5x 缺失模块跳过、V4 4.4x 无 Sec4Diag/BouncyCastle 仅修补单 DLL、V5/V5b/V5c/V6/V6b 负向 Fail-Closed）检查，以及 5 项任意目录启动与路径检测检查。
+- 本机 `E:\ISTA`（4.60.30.33676）已由旧补丁干净还原原版并核对 SHA-256 后安装最新 `SFA安全认证补丁.exe`，安装目录 21/21 方法 CLR/JIT 通过，`ISTAGUI.exe` 离线冷启动成功创建主窗口并稳定运行，应用事件日志 0 崩溃。详见 [验证记录](docs/VERIFICATION.md) 与 [人工验收](docs/MANUAL-ACCEPTANCE.md)。

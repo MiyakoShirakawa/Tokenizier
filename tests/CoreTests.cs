@@ -1,5 +1,6 @@
 using System;
 using System.IO;
+using System.IO.Compression;
 using System.Security.Cryptography;
 using System.Text;
 using Bridge.IstaManualAuth;
@@ -65,7 +66,7 @@ internal static class CoreTests
             request.PayloadBytes[0]^=1;
             Throws<InvalidOperationException>(delegate { AuthRequest.FromSec4Diag(new object()); },"unexpected request model rejected");
             File.WriteAllText(nativeFile,"not-json");
-            Throws<Newtonsoft.Json.JsonReaderException>(delegate { AuthRequest.FromTokenFile(nativeFile); },"malformed token request rejected");
+            Throws<FormatException>(delegate { AuthRequest.FromTokenFile(nativeFile); },"malformed token request rejected");
             Check(EntryPoints.CaptureTokenFile("nonexistent","nonexistent",null,true)==null,"background token export skips popup and payload access");
             Throws<TimeoutException>(delegate { EntryPoints.Collect(request,store,delegate(string text) {return null;},
                 delegate(AuthRequest input,CaptureStore target,Func<string,PreparedReply> prepare) {return new CaptureOutcome {Action=CaptureAction.TimedOut};}); },
@@ -84,6 +85,64 @@ internal static class CoreTests
                 else Throws<TimeoutException>(save,"save preserves timeout at commit");
                 Check(!Directory.Exists(abortedDirectory),"aborted commit removes its complete reply session; cancelled="+cancelled);
             }
+
+            Throws<JsonFormatException>(delegate { StrictJson.ParseObject("{\"a\":\"\\u 041\"}"); }, "StrictJson rejects whitespace in unicode escape");
+
+            string badZip = Path.Combine(root, "corrupt.zip");
+            File.WriteAllBytes(badZip, new byte[] { 0x50, 0x4B, 0x03, 0x04, 0xFF, 0x00 });
+            Throws<InvalidDataException>(delegate { ReplyFileLoader.LoadCandidateTexts(badZip); }, "corrupt ZIP throws InvalidDataException directly");
+
+            string overEntriesZip = Path.Combine(root, "many-entries.zip");
+            using (FileStream zfs = File.Create(overEntriesZip))
+            using (ZipArchive za = new ZipArchive(zfs, ZipArchiveMode.Create)) {
+                for (int i = 0; i < 33; i++) {
+                    ZipArchiveEntry e = za.CreateEntry("item_" + i + ".json");
+                    using (Stream es = e.Open()) { byte[] d = Encoding.UTF8.GetBytes("{}"); es.Write(d, 0, d.Length); }
+                }
+            }
+            bool tooManyOk = false;
+            try { ReplyFileLoader.LoadCandidateTexts(overEntriesZip); }
+            catch (InvalidOperationException ex) { tooManyOk = ex.Message == Strings.Get("ErrZipTooManyFiles"); }
+            Check(tooManyOk, "ZIP exceeding 32 JSON candidates throws ErrZipTooManyFiles");
+
+            string emptyJsonPlusValidZip = Path.Combine(root, "empty-json-plus-valid.zip");
+            using (FileStream zfs = File.Create(emptyJsonPlusValidZip))
+            using (ZipArchive za = new ZipArchive(zfs, ZipArchiveMode.Create)) {
+                za.CreateEntry("empty.json");
+                ZipArchiveEntry good = za.CreateEntry("valid.json");
+                using (Stream es = good.Open()) { byte[] d = Encoding.UTF8.GetBytes("{\"ok\":true}"); es.Write(d, 0, d.Length); }
+            }
+            string[] zipTexts = ReplyFileLoader.LoadCandidateTexts(emptyJsonPlusValidZip);
+            Check(zipTexts.Length == 1 && zipTexts[0] == "{\"ok\":true}", "ZIP skips empty .json entries and returns valid JSON candidates");
+
+            string watchDir = Path.Combine(root, "watch-safe");
+            Directory.CreateDirectory(watchDir);
+            File.WriteAllBytes(Path.Combine(watchDir, "bad-before-start.zip"), new byte[] { 0x50, 0x4B, 0x03, 0x04, 0x14 });
+            using (WatchFolderMonitor mon = new WatchFolderMonitor(watchDir, request, false, delegate { })) {
+                File.WriteAllBytes(Path.Combine(watchDir, "corrupt-live.zip"), new byte[] { 0x50, 0x4B, 0x03, 0x04, 0xFF });
+                File.WriteAllBytes(Path.Combine(watchDir, "bad-utf8.json"), new byte[] { 0xFF, 0xFE, 0x00 });
+                mon.ScanNow();
+            }
+            Check(true, "WatchFolderMonitor absorbs corrupt zip and invalid UTF-8 without escaping thread exceptions");
+
+            string stressWatchDir = Path.Combine(root, "watch-stress");
+            Directory.CreateDirectory(stressWatchDir);
+            for (int s = 0; s < 25; s++) {
+                using (WatchFolderMonitor mon = new WatchFolderMonitor(stressWatchDir, request, false, delegate { })) {
+                    File.WriteAllBytes(Path.Combine(stressWatchDir, "item_" + s + ".zip"), new byte[] { 0x50, 0x4B, 0x03, 0x04, 0xFF });
+                    mon.ScanNow();
+                }
+            }
+            Check(true, "WatchFolderMonitor.Dispose does not deadlock under concurrent FileSystemWatcher events");
+
+            string junctionTarget = Path.Combine(root, "junc-target");
+            string junctionPath = Path.Combine(root, "junc-link");
+            Directory.CreateDirectory(junctionTarget);
+            System.Diagnostics.ProcessStartInfo jpsi = new System.Diagnostics.ProcessStartInfo("cmd.exe", "/c mklink /J \"" + junctionPath + "\" \"" + junctionTarget + "\"") { CreateNoWindow = true, UseShellExecute = false };
+            using (System.Diagnostics.Process jp = System.Diagnostics.Process.Start(jpsi)) { jp.WaitForExit(); }
+            Throws<IOException>(delegate { using (new WatchFolderMonitor(junctionPath, request, false, delegate { })) { } }, "WatchFolderMonitor rejects directory reparse points");
+            Throws<IOException>(delegate { CaptureStore.ExportRequest(request, Path.Combine(junctionPath, "exported.json")); }, "CaptureStore.ExportRequest rejects reparse point ancestor directories");
+
             Console.WriteLine("Passed " + count + " core checks. Synthetic sessions: " + root);
             return 0;
         } catch(Exception error) { Console.Error.WriteLine(error); return 1; }

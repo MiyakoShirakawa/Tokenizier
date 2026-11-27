@@ -2,7 +2,6 @@ using System;
 using System.Collections;
 using System.Reflection;
 using System.Runtime.CompilerServices;
-using BMW.Rheingold.CoreFramework.Contracts;
 
 namespace Bridge.IstaManualAuth
 {
@@ -23,14 +22,14 @@ namespace Bridge.IstaManualAuth
 
         internal static object Begin(object session)
         {
-            if (session == null) throw new InvalidOperationException("无法匹配编程会话。");
+            if (session == null) throw new InvalidOperationException(Strings.Get("ErrPlanningSession"));
             Slot slot = Slots.GetValue(session, delegate(object owner) { return new Slot(); });
             lock (slot) {
-                if (slot.Active != null) throw new InvalidOperationException("令牌数据正在处理中。");
+                if (slot.Active != null) throw new InvalidOperationException(Strings.Get("ErrPlanningBusy"));
                 object context = Read(session, "PsdzContext");
                 object data = Read(context, "SFASessionData");
                 string vin = CurrentVin(session);
-                if (data == null || String.IsNullOrWhiteSpace(vin)) throw new InvalidOperationException("无法匹配编程会话。");
+                if (data == null || String.IsNullOrWhiteSpace(vin)) throw new InvalidOperationException(Strings.Get("ErrPlanningSession"));
                 Scope scope = new Scope { Session = session, Context = context, Data = data, Vin = vin, Slot = slot };
                 Clear(scope);
                 slot.Active = scope;
@@ -43,22 +42,23 @@ namespace Bridge.IstaManualAuth
             Scope scope = Required(value);
             lock (scope.Slot) {
                 Verify(scope);
-                IBoolResultObject native = result as IBoolResultObject;
-                if (native == null || !native.Result) {
+                bool ok;
+                if (!NativeResultReader.TryReadBool(result, "Result", out ok) || !ok) {
                     Clear(scope);
-                    string message = native == null ? null : native.ErrorMessage;
-                    throw new InvalidOperationException(String.IsNullOrWhiteSpace(message) ? "未能取得令牌数据。" : message);
+                    string message;
+                    NativeResultReader.TryReadString(result, "ErrorMessage", out message);
+                    throw new InvalidOperationException(String.IsNullOrWhiteSpace(message) ? Strings.Get("ErrPlanningFailed") : message);
                 }
                 object items = Read(result, "ResultObject");
                 bool collection = items is IEnumerable && !(items is string);
                 if (scope.CheckedResults == 0 ? !collection :
                     scope.CheckedResults == 1 && (HasItems(scope.Tokens) ? !HasItems(items) : items != null && !collection)) {
                     Clear(scope);
-                    throw new InvalidOperationException("未取得可用的令牌数据。");
+                    throw new InvalidOperationException(Strings.Get("ErrPlanningInvalid"));
                 }
                 if (scope.CheckedResults == 0) scope.Tokens = items;
                 else if (scope.CheckedResults == 1) scope.Targets = items;
-                else throw new InvalidOperationException("令牌目标数据已处理。");
+                else throw new InvalidOperationException(Strings.Get("ErrPlanningAlready"));
                 scope.CheckedResults++;
             }
         }
@@ -72,7 +72,7 @@ namespace Bridge.IstaManualAuth
                     !Object.ReferenceEquals(Read(scope.Data, "SecureTokens"), scope.Tokens) ||
                     !Object.ReferenceEquals(Read(scope.Data, "TargetFeatures"), scope.Targets) ||
                     HasItems(scope.Tokens) && !HasItems(scope.Targets))
-                    throw new InvalidOperationException("未取得完整的令牌目标数据。");
+                    throw new InvalidOperationException(Strings.Get("ErrPlanningIncomplete"));
                 scope.Complete = true;
             }
         }
@@ -94,7 +94,7 @@ namespace Bridge.IstaManualAuth
         private static Scope Required(object value)
         {
             Scope scope = value as Scope;
-            if (scope == null) throw new InvalidOperationException("无法匹配编程会话。");
+            if (scope == null) throw new InvalidOperationException(Strings.Get("ErrPlanningSession"));
             return scope;
         }
 
@@ -104,7 +104,7 @@ namespace Bridge.IstaManualAuth
                 !Object.ReferenceEquals(Read(scope.Session, "PsdzContext"), scope.Context) ||
                 !Object.ReferenceEquals(Read(scope.Context, "SFASessionData"), scope.Data) ||
                 !String.Equals(CurrentVin(scope.Session), scope.Vin, StringComparison.OrdinalIgnoreCase))
-                throw new InvalidOperationException("编程会话已改变，请重新取得令牌。");
+                throw new InvalidOperationException(Strings.Get("ErrPlanningChanged"));
         }
 
         private static void Clear(Scope scope)
@@ -118,10 +118,10 @@ namespace Bridge.IstaManualAuth
         private static object Read(object owner, string name) { return Property(owner, name).GetValue(owner, null); }
         private static PropertyInfo Property(object owner, string name)
         {
-            if (owner == null) throw new InvalidOperationException("无法匹配编程会话。");
+            if (owner == null) throw new InvalidOperationException(Strings.Get("ErrPlanningSession"));
             PropertyInfo property = owner.GetType().GetProperty(name, BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
             if (property == null || property.GetIndexParameters().Length != 0)
-                throw new InvalidOperationException("无法读取编程会话。");
+                throw new InvalidOperationException(Strings.Get("ErrPlanningRead"));
             return property;
         }
 
