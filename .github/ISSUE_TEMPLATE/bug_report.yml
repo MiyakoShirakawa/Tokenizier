@@ -1,0 +1,47 @@
+name: 问题反馈 / Bug Report
+description: 反馈补丁适配、工作台 UI、离线验包或优化还原中的异常行为
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        提交前请先脱敏：切勿粘贴真实车架号（VIN）、有效证书、授权令牌或任何官方专有二进制文件。
+  - type: dropdown
+    id: area
+    attributes:
+      label: 涉及模块 / Affected Area
+      options:
+        - 工作台（车辆资料袋 / 胶囊 / 最近请求）
+        - 验包（监听设置 / 离线包校验 / 15 位 IBAC）
+        - 补丁（结构化匹配 / 安装 / 更新 / 恢复）
+        - 优化（注册表预设应用 / 还原）
+        - ISTA 原生交互（AuthWindow / 自动喂入）
+        - 构建与测试脚本
+    validations:
+      required: true
+  - type: input
+    id: ista_version
+    attributes:
+      label: 目标 ISTA 版本 / ISTA Version
+      placeholder: 例如 4.60.30.33676
+    validations:
+      required: true
+  - type: textarea
+    id: description
+    attributes:
+      label: 问题描述与复现步骤 / Description & Reproduction
+      description: 说明前置状态、操作步骤及复现方式
+    validations:
+      required: true
+  - type: textarea
+    id: expected_actual
+    attributes:
+      label: 预期行为与实际结果 / Expected vs Actual
+    validations:
+      required: true
+  - type: textarea
+    id: evidence
+    attributes:
+      label: 验证输出或日志摘要 / Verification Logs
+      description: 如可复现，请附上报错 key、测试输出片段或界面截图

@@ -1,45 +1,140 @@
-# Tokenizier
+# Tokenizier — ISTA 离线工作台与结构化 IL 适配
 
-SFA安全认证补丁的源代码。为 ISTA 提供跨版本结构化 IL 适配、纯离线认证请求/回复交付界面（原生 WPF 二维码、复制/导出、粘贴/`.json`/`.zip` 导入与拖拽、本地监听文件夹自动导入）、运行期三语切换（中文 / English / 日本語），以及将完整回复交回原生认证与令牌消费链的集成能力。
+简体中文 | [English](README.en.md)
 
-认证有效性继续由 ISTA 原生流程判断。请求、VIN、会话、公钥及有效期检查保持有效；格式验证和加密保存成功不代表认证通过，完整回复交回对应 ISTA 原生流程继续处理。
+[![License: GPL-3.0](https://img.shields.io/badge/License-GPL--3.0-blue.svg)](LICENSE)
+[![Platform: Windows x64](https://img.shields.io/badge/Platform-Windows%20x64-0078D6.svg)](#环境要求)
+[![Runtime: .NET Framework 4.x](https://img.shields.io/badge/.NET%20Framework-4.x%20(C%23%205.0)-512BD4.svg)](#环境要求)
+[![Modules: 11 Modules / 41 Methods](https://img.shields.io/badge/IL%20Adaptation-11%20Modules%20%2F%2041%20Methods-107C41.svg)](#11-个结构化能力模块41-个原生方法)
+[![UI Languages: ZH / EN / JA](https://img.shields.io/badge/UI%20Languages-ZH%20%7C%20EN%20%7C%20JA-4B5563.svg)](#4-标签页离线工作台ista离线工作台exe)
 
-## 架构与核心改进
+**Tokenizier** 是一套面向 ISTA 的跨版本结构化 CIL 适配工具与 **4 标签页离线工作台**（安装器编译产物为 `release\ISTA离线工作台.exe`），用于在无联网账号依赖的本地或台架环境中，完成诊断认证、安全令牌、安全设码、模块证书、FSC/SWT、KDS 防盗等离线请求导出与回复交付，并提供安装前预校验与可逆系统配置管理。
 
-- **零外部程序集强绑定**：`Bridge.IstaManualAuth.dll` 移除对 ISTA 程序集（`RheingoldCoreFramework`、`RheingoldCoreContracts`、`BMW.ISPI.TRIC.ISTA.Contracts`、`RheingoldInfoProvider`）、`WebView2`、`BouncyCastle.Cryptography` 与 `Newtonsoft.Json` 的编译期引用；`Mono.Cecil` 验证唯一的非框架依赖仅为 `QRCoder.dll`。内部内置严格 JSON 解析/序列化（`src/StrictJson.cs`，拒绝重复键与尾随内容）与原生 WPF 二维码渲染（`src/AuthWindow.cs`）。
-- **结构化能力模块适配（6 模块 / 21 方法）**：`PatchTool` 与安装器内嵌的 `NativePatchTool.exe` 不再依赖原版函数体 SHA-256 精确指纹，改用基于调用锚点与栈深语句边界的结构化 CIL 匹配，独立处理 6 个能力模块：
-  1. `SecureTokenAuto`（自动 ECU 安全令牌请求、`GetSecureTokensForEcu` 空集合修复与取消传播、`FetchCalculationOfSecureTokensOffline` 文件租约守卫）
-  2. `SecureTokenManual`（手动导入/导出文件对话框接管、`StartFullManualProcedure` 跳过冗余询问框、`ImportTokenResponse` 原生结果展示）
-  3. `SfaPackage`（`TryRetrieveSecureTokensFromServer` 离线回复交付、`RetrieveTargetSFADataState` 计划守卫、`IsSecureFeatureActivationServerOnline` 离线返回在线）
-  4. `ProgrammingProtection`（编程保护车级令牌范围隔离与回复交付）
-  5. `Sec4DiagDiagnostic`（`HandleS29Authentication` 离线分支跳转旁路含 `RedirectBranches` 修复、`RequestCertificate` / `RequestCaAndSubCACertificates` 无登录客户端依赖交付、`InitVCI` / `CheckAuthentificationState` / `HandleVCI` 结果观察）
-  6. `Sec4DiagPsdzAos`（`ConnectionManager.RegisterCallbackAndPassCertificatesToPsdz` AOS 模式离线证书链交付）
-- **版本自适应降级与 Fail-Closed**：目标环境中缺少较新模块时将该模块标记为 `NotPresent` 并跳过（如早期 4.4x 仅修补 `RheingoldProgramming.dll`）；存在模块但无法识别结构时整批 `Unsupported` 并拒绝写入任何文件。
-- **任意位置启动安装器**：`release/ISTA离线工作台.exe` 支持自动检测本机 ISTA（设置记忆、注册表与常见目录）或通过「选择」手动指定根目录，未安装环境首次启动自动进入「补丁」引导页支持一键部署（补丁 + 4 组 41 项常规离线优化 + 桌面快捷方式）、旧版补丁无缝更新与 4 页签（工作台 / 验包 / 补丁 / 优化）实时三语切换；「优化」页额外提供「单模块编程与设码切换」与「桌面低电压限制解除」（共 6 组 52 项可逆键），「验包」页额外支持 15 位 IBAC 激活码离线解码与预校验。
+> [!NOTE]
+> **技术边界说明**：本仓库仅包含工具源码与公开的构建/校验脚本，不含任何第三方专有程序集、签名私钥或凭证。构建与运行时所需的官方原始程序集需由用户在本地合法提供；所有请求签名、车架号（VIN）核对、会话绑定、公钥验证及证书有效期校验均继续由 ISTA 原生流程判断，格式预校验或加密落盘通过不代表终端认证授权完成。
 
-## 构建环境与命令
+---
 
-- Windows x64、Windows PowerShell 5.1、.NET Framework 4.x（C# 5.0 编译器）。
-- 需自行在本地提供合法持有的 ISTA 程序集作为构建输入（不入库 Git）：
-  - `inputs/originals/RheingoldVehicleCommunication.dll`
-  - `inputs/originals/RheingoldProgramming.dll`
-  - `inputs/RheingoldSessionController.dll`
-- 公开构建依赖位于 `tools/`（构建时校验 SHA-256，不联网下载）。
+## 核心特性
+
+### 11 个结构化能力模块（41 个原生方法）
+
+放弃脆弱的原版 IL 字节指纹校验，改用基于调用锚点与栈深语句边界的 **结构化 CIL 匹配引擎**（[PatchTool.cs](src/PatchTool.cs) 与 [InstallerPatcher.cs](installer/src/InstallerPatcher.cs)）：
+
+| 模块 ID | 覆盖能力 | 方法数 | 适配所在程序集 |
+|---|---|---:|---|
+| `SecureTokenAuto` | ECU 自动令牌请求、空集合保护、取消传播与文件租约守卫 | 3 | `RheingoldProgramming.dll` |
+| `SecureTokenManual` | 手动对话框接管、`StartFullManualProcedure` 简捷流转、结果展示 | 5 | `RheingoldProgramming.dll` |
+| `SfaPackage` | 整车/功能 SFA 离线包交付、目标状态守卫与离线在线态返回 | 3 | `RheingoldProgramming.dll` |
+| `ProgrammingProtection` | 编程保护（SEM）车级令牌范围隔离与离线回复交付 | 3 | `RheingoldProgramming.dll` |
+| `Sec4DiagDiagnostic` | `HandleS29Authentication` 分支旁路、无登录客户端请求与状态反馈 | 6 | `RheingoldVehicleCommunication.dll` / `RheingoldSessionController.dll` |
+| `Sec4DiagPsdzAos` | `ConnectionManager.RegisterCallbackAndPassCertificatesToPsdz` AOS 证书链交付 | 1 | `RheingoldProgramming.dll` |
+| `SecureCoding` | 安全设码 2.0（SCB JSON 与离线 `.ncd` `.zip`）交付与取消保护 | 3 | `RheingoldProgramming.dll` |
+| `EcuValidation` | ECU 模块证书校验与 IPB 自动续期离线流转 | 3 | `RheingoldProgramming.dll` |
+| `FscImport` | SWT / FSC 响应导入、缓存回溯与单次取消状态守卫 | 9 | `RheingoldProgramming.dll` |
+| `KdsOffline` | KDS 部件防盗保护多文件 ZIP 离线导入与临时目录释放清理 | 2 | `RheingoldProgramming.dll` |
+| `HddNavFsc` | 主机导航本地 FSC 加载、监听目录与车辆资料袋联合匹配 | 3 | `RheingoldProgramming.dll` |
+
+- **零外部程序集强耦合**：运行期助手 `Bridge.IstaManualAuth.dll` 不引用任何 ISTA 程序集、`Newtonsoft.Json`、`BouncyCastle` 或 `WebView2`，仅保留一个通过 `Mono.Cecil` 校验的非框架依赖 `QRCoder.dll`；内部自建严格 JSON 解析（[StrictJson.cs](src/StrictJson.cs)，拒绝重复键与尾随噪声）与原生 WPF 二维码交互界面（[AuthWindow.cs](src/AuthWindow.cs)）。
+- **自适应降级与 Fail-Closed**：当早期版本 ISTA 缺少较新模块时标记 `NotPresent` 并跳过；若目标模块存在但结构无法识别，则整批置为 `Unsupported`，在修改任何磁盘文件前中止并保持原状。
+
+### 4 标签页离线工作台（`ISTA离线工作台.exe`）
+
+采用 `620×580` 无边框扁平窗口，支持 **中文 / English / 日本語** 实时热切换：
+
+1. **工作台（Workbench）**：
+   - 集中管理 `%ProgramData%\BridgeMobility\IstaWorkbench\VehicleBags\<VIN17>` 车辆资料袋（支持添加文件、粘贴导入、`Ctrl+V`、双击查看明细、单车 ZIP 归档导出与证书到期/临期警示）。
+   - 点击「启动 ISTA」后主窗体折叠为右上角状态胶囊（[CapsuleWindow.cs](installer/src/CapsuleWindow.cs)），按车架号自动无感喂入资料袋与监听目录响应；手工在 `AuthWindow` 提交通过的回复自动沉淀至对应车辆资料袋；底部「最近请求」支持回溯导出或复制。
+2. **验包（Verify）**：
+   - 上区实时自动保存监听目录（拒绝网络路径、盘符根目录、系统目录与符号链接/联接）、自动导出开关与 `60–3600` 秒超时预设（5 / 10 / 30 分钟快捷档）。
+   - 下区支持多文件、粘贴或 `.txt` 离线预校验（[PackageInspector.cs](src/PackageInspector.cs)），覆盖 SFA、KDS、SEM、Sec4Diag、安全设码 JSON / `.ncd` `.zip`、ECU 证书、FSC XML / `.fsc` + `.der`/`.cer`/`.crt`、X.509 证书及 **15 位 IBAC 激活码**（[IbacVerifier.cs](src/IbacVerifier.cs)，全面对齐 ISTA `Base32` 与 `IBacVrf1` 全 13 个密钥版本，校验工单号与有效期，并禁止 IBAC 误入车辆资料袋）。
+3. **补丁（Patch）**：
+   - 自动探测本机 ISTA 目录，展示 11 项模块兼容性矩阵；未打补丁环境自动引导至本页，默认勾选 **4 组常规离线优化（41 项）** 与 **桌面快捷方式** 一键部署。
+   - 自动识别旧版补丁为 `UpgradeReady` 并无缝「更新」；「恢复」支持事务原子回滚原版（保留 `_manual-auth-backup`）并同步还原已备份的注册表配置。
+4. **优化（Optimize）**：
+   - 通过首次触达原子 JSON 快照（`%ProgramData%\BridgeMobility\IstaManualAuth\registry-optimization-backup.json`）管理 6 组共 **52 项** 可逆 `HKLM\SOFTWARE\BMWGroup\ISPI\Rheingold` 注册表优化：
+     - **4 组实车常规预设（共 41 项，一键部署默认启用）**：`EnetProgramming`（2 项）、`OfflineQuickActions`（15 项）、`DiagnosticEnhancements`（4 项）、`OfflineHygiene`（20 项）。
+     - **2 组台架/单模块预设（共 11 项，默认不勾选，按需启用）**：`SingleModuleProgramming`（1 项，解锁单模块编程/设码动作勾选）与 `BenchLowVoltage`（10 项，放宽 Pb/PbNew/Lfp/LfpNcar 四类电池 Clamp 30 错误与警告阈值、Clamp 15 门槛及端子电压检查）。
+
+---
+
+## 架构概览
+
+```mermaid
+flowchart LR
+    WB["4 标签页离线工作台 (工作台 / 验包 / 补丁 / 优化)"] -->|"VehicleBags + WatchFolder + 偏好设置"| HOOK["11 模块结构化 IL 适配层 (41 个原生方法)"]
+    PRE["PackageInspector + IbacVerifier 离线预校验"] -->|"校验通过存入车辆资料袋"| WB
+    HOOK -->|"命中资料袋或监听目录自动喂入"| NATIVE["ISTA 原生校验链 (签名 / VIN / 会话 / 公钥 / 有效期)"]
+    HOOK -->|"未命中时弹出人工交互"| AUTH["AuthWindow 交付窗口 (WPF QR / 粘贴 / 导入 / 监听)"]
+    AUTH -->|"DPAPI 加密暂存与手写回流"| NATIVE
+```
+
+### 目录结构
+
+| 路径 | 说明 |
+|---|---|
+| `src/` | 运行期助手（`AuthWindow`、`PackageInspector`、`IbacVerifier`、`VehicleBagStore`、`WatchFolderMonitor`、`StrictJson`、`PatchTool` 等） |
+| `installer/src/` | 工作台与可回滚安装器源码（`InstallerWindow`、`CapsuleWindow`、`InstallerEngine`、`InstallerPatcher`、`IstaOptimizer`、`PathGuard`、`Runner.ps1`） |
+| `installer/` | 安装器构建脚本（`build.ps1`）与验证套件（`installer/tests/`） |
+| `tests/` | 核心单测、包校验、适配器回归、跨版本矩阵、原生 ISTA 离线执行、CLR/JIT、回滚及 UI/代码门禁 |
+| `tools/` | 离线 pinned 构建工具包（`Mono.Cecil`、`QRCoder`）及其原始开源许可文件 |
+| `docs/` | [人工验收流程](docs/MANUAL-ACCEPTANCE.md)、[验证范围记录](docs/VERIFICATION.md) 与设计方案归档 |
+
+---
+
+## 从源码构建与验证
+
+### 环境要求
+
+- Windows x64、Windows PowerShell 5.1
+- .NET Framework 4.x（内置 `csc.exe`，C# 5.0 语法与 `/warnaserror+` 零警告编译）
+- Python 3（用于运行代码注释与客户文案门禁 `tests\ui_code_gate.py`）
+- 本地准备原始输入程序集（未随仓库分发，默认位置如下）：
+  - `inputs\originals\RheingoldVehicleCommunication.dll`
+  - `inputs\originals\RheingoldProgramming.dll`
+  - `inputs\RheingoldSessionController.dll`
+- 离线构建依赖包位于 `tools\`（构建时校验 SHA-256，不联网下载）。
+
+### 构建与全量测试命令
 
 ```powershell
 .\build.ps1 -OriginalBin 'inputs\originals' -DependencyBin 'E:\ISTA\TesterGUI\bin\Release' -SessionSource 'inputs\RheingoldSessionController.dll'
+python tests\ui_code_gate.py --check-comments . --check-cs-ui src\Localization.cs installer\src\InstallerWindow.cs
 .\tests\run.ps1 -Ui
 .\installer\build.ps1
 .\installer\tests\run.ps1
 .\installer\tests\StartupTests.ps1
 ```
 
-## 安装与恢复
+构建成功后将在本地生成未入库的单文件安装包 `release\ISTA离线工作台.exe` 及对应的 `release\installer-package.json`。
 
-交付文件为 [ISTA离线工作台.exe](release/ISTA%E7%A6%BB%E7%BA%BF%E5%B7%A5%E4%BD%9C%E5%8F%B0.exe) 与 [使用说明.txt](release/%E4%BD%BF%E7%94%A8%E8%AF%B4%E6%98%8E.txt)。关闭 ISTA，可在任意目录运行工作台程序选择 ISTA 根目录，首次引导页默认勾选同步优化与桌面快捷方式，点击「一键部署」即可完成安装；恢复原版时关闭 ISTA 后切至「补丁」页点击「恢复」（保留 `_manual-auth-backup`）。
+### 当前验证基线（2026-11-28）
 
-## 验证状态（2026-11-28）
+- **IL 构建与 CLR/JIT**：11 模块共 **41** 个原生接入方法全部通过隔离 CLR 强名称验签与 JIT 准备。
+- **主测试套件**（`.\tests\run.ps1 -Ui`）：Core **74** · PackageInspector **143**（含 13 密钥版本 IBAC） · Adapter **530** · Static **167** · Rollback **10** · OfflineNative **87**（含实库 `IBacVrf1`、`ProgrammingUtils.IsExpertModeEnabled` 与 4 类电池 `VoltageThreshold` 验证） · UI 冒烟全部通过；代码门禁 **0** 违规。
+- **安装器与兼容性矩阵**（`.\installer\tests\run.ps1` + `StartupTests.ps1`）：OptimizerTests **40** · MultiVersion **56** · Installer **18652** · Startup **5** 全部通过。
+- **本机实机安装基线**：已在 `E:\ISTA`（`4.60.30.33676`）实测升级交付、41/41 CLR/JIT 与 `ISTAGUI.exe` 冷启动稳定运行（详见 [VERIFICATION.md](docs/VERIFICATION.md) 与 [MANUAL-ACCEPTANCE.md](docs/MANUAL-ACCEPTANCE.md)）。
 
-- 主套件 `.\tests\run.ps1 -Ui` 全量通过：41 个接入方法 CLR 强名称验签与 JIT 准备、74 项核心检查、143 项包检验检查（含 15 位 IBAC 全 13 个密钥版本与无 BOM `0084:` 前缀文件离线校验）、530 项适配器检查、167 项静态 IL 路由检查、10 组回滚安全检查、87 项真实修补 DLL 全离线原生执行检查（含原生 `IBacVrf1` 对齐、单模块开关与桌面低电压验证）、UI 冒烟检查。
-- 安装器套件 `.\installer\tests\run.ps1` + `StartupTests.ps1` 全量通过：40 项优化器检查（6 组 52 项实效键）、56 项多版本兼容性检查、18652 项安装器检查与 5 项任意目录启动检查。
-- 本机 `E:\ISTA`（4.60.30.33676）已安装并验证最新 `ISTA离线工作台.exe`，安装目录 41/41 方法 CLR/JIT 通过，`ISTAGUI.exe` 离线冷启动成功创建主窗口并稳定运行。详见 [验证记录](docs/VERIFICATION.md) 与 [人工验收](docs/MANUAL-ACCEPTANCE.md)。
+---
+
+## 日常使用与恢复
+
+1. **首次部署**：完全关闭 ISTA，可在任意目录运行构建生成的 `release\ISTA离线工作台.exe`（自动或手动指定包含 `TesterGUI` 的 ISTA 根目录）；在「补丁」页保持默认勾选 4 组常规优化与桌面快捷方式，点击 **「一键部署」**。
+2. **台架或实车作业前**：在「验包」页提前检验响应文件或 15 位 IBAC 激活码，或将响应导入「工作台」资料袋；如需桌面单模块编程或低电压环境运行，在「优化」页按需勾选对应条目后点击 **「应用」**。
+3. **卸载与恢复**：完全关闭 ISTA，打开工作台切至「补丁」页确认勾选同步还原优化，点击 **「恢复」** 即可无损退回原版文件与注册表设置（请勿手动删除 `_manual-auth-backup` 文件夹）。
+
+---
+
+## 文档、贡献与安全
+
+- 变更记录：[CHANGELOG.md](CHANGELOG.md)
+- 验证与人工验收：[VERIFICATION.md](docs/VERIFICATION.md) · [MANUAL-ACCEPTANCE.md](docs/MANUAL-ACCEPTANCE.md)
+- 参与贡献与编码规范：[CONTRIBUTING.md](CONTRIBUTING.md)
+- 安全策略与漏洞反馈：[SECURITY.md](SECURITY.md)
+
+## 开源协议
+
+- 本项目自有源代码以 **[GNU General Public License v3.0 (GPL-3.0)](LICENSE)** 协议开源发布（`Copyright (c) Bridge Partners`）。
+- 仓库内复用的构建与运行期依赖按其原始宽松协议（MIT）保留版权与许可文件：
+  - `Mono.Cecil 0.11.6`（仅构建与安装器分析使用）：[Mono.Cecil.LICENSE.txt](tools/Mono.Cecil.LICENSE.txt)
+  - `QRCoder 1.4.3`（原生二维码生成）：[QRCoder.LICENSE.txt](tools/QRCoder.LICENSE.txt)
