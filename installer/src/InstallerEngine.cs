@@ -117,11 +117,6 @@ namespace Bridge.SfaPatch
         public bool AutoExportToWatch { get; set; }
         public int TimeoutSeconds { get; set; }
 
-        internal static string ResolvedSettingsPath
-        {
-            get { return SettingsPath; }
-        }
-
         private static string SettingsPath
         {
             get { return WorkbenchStorage.SettingsPath; }

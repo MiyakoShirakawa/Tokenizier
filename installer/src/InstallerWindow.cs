@@ -131,6 +131,9 @@ namespace Bridge.SfaPatch
                 case "OptRestore": zh = "还原"; en = "Restore"; ja = "復元"; break;
                 case "OptKeyCount": zh = "{0} 项"; en = "{0} keys"; ja = "{0} 項目"; break;
                 case "OptReadyStatus": zh = ""; en = ""; ja = ""; break;
+                case "OptNoneSelected": zh = "请先勾选需要应用的优化项。"; en = "Select at least one optimization group."; ja = "適用する最適化項目を選択してください。"; break;
+                case "ErrOptBackupCorrupt": zh = "优化备份已损坏，请点击还原清除损坏记录。"; en = "Optimization backup is damaged; click Restore to clear."; ja = "最適化のバックアップが破損しています。復元で初期化できます。"; break;
+                case "OptCorruptResetConfirm": zh = "优化备份已损坏，无法读取原始设置。\n是否重置全部优化项并清除损坏的备份？"; en = "The optimization backup is damaged and original values cannot be read.\nReset all optimization items and remove the damaged backup?"; ja = "最適化のバックアップが破損しているため元の設定を読み取れません。\n最適化項目を初期化して破損したバックアップを削除しますか？"; break;
                 case "OptApplied": zh = "已应用 {0} 项注册表优化。"; en = "Applied {0} registry optimizations."; ja = "{0} 件の最適化を適用しました。"; break;
                 case "OptRestored": zh = "已还原 {0} 项原始注册表设置。"; en = "Restored {0} original registry values."; ja = "{0} 件の元のレジストリ設定を復元しました。"; break;
 
@@ -187,8 +190,8 @@ namespace Bridge.SfaPatch
                 case "PkgKind_SfaToken": zh = "SFA 整车/功能令牌"; en = "SFA Token Package"; ja = "SFA トークンパッケージ"; break;
                 case "PkgKind_ProgrammingProtection": zh = "编程保护令牌"; en = "Programming Protection"; ja = "保護トークン"; break;
                 case "PkgKind_Sec4Diag": zh = "Sec4Diag 诊断证书"; en = "Sec4Diag Certificate"; ja = "Sec4Diag 診断証明書"; break;
-                case "PkgKind_SecureCodingJson": zh = "安全设码 SCB 响应"; en = "Secure Coding SCB JSON"; ja = "セキュアコーディング SCB JSON"; break;
-                case "PkgKind_SecureCodingNcdZip": zh = "安全设码离线 NCD 包"; en = "Precomputed NCD ZIP"; ja = "事前計算 NCD ZIP"; break;
+                case "PkgKind_SecureCodingJson": zh = "安全设码响应"; en = "Secure Coding Response"; ja = "セキュアコーディング応答"; break;
+                case "PkgKind_SecureCodingNcdZip": zh = "安全设码离线包"; en = "Offline Coding Archive"; ja = "オフラインコーディングパッケージ"; break;
                 case "PkgKind_EcuValidation": zh = "ECU 模块证书响应"; en = "ECU Cert Validation"; ja = "ECU 証明書検証応答"; break;
                 case "PkgKind_FscSwt": zh = "FSC / SWT 激活码"; en = "FSC / SWT Activation"; ja = "FSC / SWT 有効化コード"; break;
                 case "PkgKind_KdsOffline": zh = "KDS 离线防盗响应"; en = "KDS Offline"; ja = "KDS オフライン応答"; break;
@@ -219,6 +222,8 @@ namespace Bridge.SfaPatch
                 case "PkgLabelWarnings": zh = "提示"; en = "Warnings"; ja = "注意"; break;
                 case "PkgValidYes": zh = "通过"; en = "Valid"; ja = "合格"; break;
                 case "PkgValidNo": zh = "未通过"; en = "Invalid"; ja = "不合格"; break;
+                case "PkgStatusOk": zh = "正常"; en = "OK"; ja = "正常"; break;
+                case "PkgStatusCode": zh = "异常（{0}）"; en = "Code {0}"; ja = "コード {0}"; break;
                 case "PkgVinMatch": zh = "一致"; en = "Match"; ja = "一致"; break;
                 case "PkgVinMismatch": zh = "不匹配"; en = "Mismatch"; ja = "不一致"; break;
                 case "PkgMoreCount": zh = "（另 {0} 项）"; en = " (+{0} more)"; ja = "（他 {0} 件）"; break;
@@ -235,7 +240,7 @@ namespace Bridge.SfaPatch
                 case "ErrPkgJsonInvalid": zh = "文本格式无效，请确认内容完整无误。"; en = "Invalid syntax; verify full content."; ja = "データ形式が不正です。内容を確認してください。"; break;
                 case "ErrPkgJsonSchema": zh = "该文件不符合支持的离线响应格式。"; en = "Payload does not match any supported offline response format."; ja = "対応するオフライン応答形式ではありません。"; break;
                 case "ErrPkgIsRequest": zh = "这是请求文件，不是服务器下发的响应数据包。"; en = "This is a request file, not a response package."; ja = "これは応答データではなく要求ファイルです。"; break;
-                case "ErrPkgVinConflict": zh = "包内存在不一致的车架号：{0} 与 {1}。"; en = "Conflicting VIN17 values found: {0} vs {1}."; ja = "パッケージ内の車台番号が矛盾しています：{0} / {1}。"; break;
+                case "ErrPkgVinConflict": zh = "包内存在不一致的车架号：{0} 与 {1}。"; en = "Conflicting VIN values found: {0} vs {1}."; ja = "パッケージ内の車台番号が矛盾しています：{0} / {1}。"; break;
                 case "ErrPkgVinMissing": zh = "需要核对车架号 {0}，但数据包内未包含车架号。"; en = "Expected VIN {0}, but the package contains no VIN."; ja = "車台番号 {0} の確認が必要ですが、データ内に含まれていません。"; break;
                 case "ErrPkgVinMismatch": zh = "车架号不匹配：预期 {0}，包内为 {1}。"; en = "VIN mismatch: expected {0}, found {1}."; ja = "車台番号が一致しません（指定：{0}、データ内：{1}）。"; break;
                 case "ErrPkgSec4DiagVinMissing": zh = "诊断认证响应缺少车架号。"; en = "Diagnostic auth response is missing VIN."; ja = "診断認証応答に車台番号がありません。"; break;
@@ -261,7 +266,7 @@ namespace Bridge.SfaPatch
                 case "ErrPkgZipTooMany": zh = "ZIP 压缩包条目数超出上限（最多 {0} 项）。"; en = "ZIP archive exceeds maximum entry count ({0})."; ja = "ZIP 内のファイル数が上限（{0} 件）を超えています。"; break;
                 case "ErrPkgZipEntryPath": zh = "压缩包内存在不安全或无效的路径名（{0}）。"; en = "ZIP archive contains an unsafe or invalid path ({0})."; ja = "ZIP 内に不正なパス（{0}）が含まれています。"; break;
                 case "ErrPkgZipEntryTooLarge": zh = "压缩包内单个文件超出 16 MB 上限（{0}）。"; en = "ZIP entry exceeds the 16 MB limit ({0})."; ja = "ZIP 内のファイル（{0}）が 16 MB 上限を超えています。"; break;
-                case "ErrPkgZipTotalTooLarge": zh = "压缩包解压总大小超出 16 MB 上限。"; en = "ZIP uncompressed total size exceeds the 16 MB limit."; ja = "ZIP 展開後の合計サイズが 16 MB 上限を超えています。"; break;
+                case "ErrPkgZipTotalTooLarge": zh = "压缩包解压总大小超出 {0} MB 上限。"; en = "ZIP uncompressed total size exceeds the {0} MB limit."; ja = "ZIP 展開後の合計サイズが {0} MB 上限を超えています。"; break;
                 case "ErrPkgZipEmptyNcd": zh = "压缩包内的设码文件为空（{0}）。"; en = "Empty coding file inside archive ({0})."; ja = "ZIP 内のコーディングファイルが空です（{0}）。"; break;
                 case "ErrPkgZipNoNcd": zh = "压缩包内没有有效的设码文件。"; en = "Archive contains no valid coding files."; ja = "ZIP 内に有効なコーディングファイルがありません。"; break;
                 case "ErrPkgZipNoFiles": zh = "压缩包内未找到可识别的响应文件。"; en = "ZIP archive contains no recognized response files."; ja = "ZIP 内に認識可能な応答ファイルがありません。"; break;
@@ -276,8 +281,8 @@ namespace Bridge.SfaPatch
                 case "ErrPkgFscNeedCert": zh = "二进制 FSC 需要同包提供配套签名证书（.der/.cer/.crt）。"; en = "Binary FSC requires a companion certificate (.der/.cer/.crt)."; ja = "バイナリ FSC には検証用証明書（.der/.cer/.crt）の同梱が必要です。"; break;
                 case "ErrPkgFscBadSig": zh = "FSC 签名未能通过证书校验。"; en = "FSC signature failed verification against the certificate."; ja = "FSC の署名が証明書で検証できませんでした。"; break;
                 case "ErrPkgCertInvalid": zh = "证书内容无效（{0}）。"; en = "Certificate data is invalid ({0})."; ja = "証明書データ（{0}）が不正です。"; break;
-                case "ErrPkgCertNotYetValid": zh = "证书“{0}”尚未生效（生效日 {1}）。"; en = "Certificate '{0}' is not yet valid (NotBefore {1})."; ja = "証明書「{0}」は有効期間前です（開始 {1}）。"; break;
-                case "ErrPkgCertExpired": zh = "证书“{0}”已过期（到期日 {1}）。"; en = "Certificate '{0}' has expired (NotAfter {1})."; ja = "証明書「{0}」は期限切れです（期限 {1}）。"; break;
+                case "ErrPkgCertNotYetValid": zh = "证书“{0}”尚未生效（生效日 {1}）。"; en = "Certificate '{0}' is not yet valid (starts {1})."; ja = "証明書「{0}」は有効期間前です（開始 {1}）。"; break;
+                case "ErrPkgCertExpired": zh = "证书“{0}”已过期（到期日 {1}）。"; en = "Certificate '{0}' has expired (expired {1})."; ja = "証明書「{0}」は期限切れです（期限 {1}）。"; break;
 
                 case "WarnPkgNonZeroOverall": zh = "返回状态代码 {0}，部分项目可能未就绪。"; en = "Result code is {0}; some items may not apply."; ja = "結果コード {0} のため一部適用されない場合があります。"; break;
                 case "WarnPkgNoFpXml": zh = "设码压缩包未包含车辆配置档案。"; en = "Precomputed coding archive has no vehicle order file."; ja = "コーディングアーカイブに車両構成ファイルが含まれていません。"; break;
@@ -390,6 +395,7 @@ namespace Bridge.SfaPatch
         internal int ActiveTabIndex { get { return activeTabIndex; } }
         internal int ActiveDeploySubTabIndex { get { return activeDeploySubTabIndex; } }
         internal CapsuleWindow ActiveCapsule { get { return activeCapsule; } }
+        internal bool AutoConfirmCorruptBackupResetForTest { get; set; }
 
         private Font MakeFont(string familyName, float size, FontStyle style)
         {
@@ -525,7 +531,7 @@ namespace Bridge.SfaPatch
             Panel tabHost = new Panel { Dock = DockStyle.Fill, BackColor = CanvasGray, Margin = Padding.Empty, Padding = Padding.Empty };
             rootLayout.Controls.Add(tabHost, 0, 2);
 
-            Panel wbRoot = new Panel { Dock = DockStyle.Fill, BackColor = CanvasGray, Margin = Padding.Empty, AllowDrop = true };
+            Panel wbRoot = new Panel { Dock = DockStyle.Fill, BackColor = CanvasGray, Margin = Padding.Empty };
             TableLayoutPanel wbOuter = new TableLayoutPanel { Dock = DockStyle.Fill, Padding = new Padding(20, 14, 20, 12), Margin = Padding.Empty, ColumnCount = 1, RowCount = 4 };
             wbOuter.RowStyles.Add(new RowStyle(SizeType.Absolute, 68));
             wbOuter.RowStyles.Add(new RowStyle(SizeType.Absolute, 10));
@@ -555,7 +561,7 @@ namespace Bridge.SfaPatch
             wbOuter.Controls.Add(wbLaunchCard, 0, 0);
             wbOuter.Controls.Add(new Panel { Dock = DockStyle.Fill, BackColor = CanvasGray }, 0, 1);
 
-            Panel bagCard = new Panel { Dock = DockStyle.Fill, BackColor = Color.White, Padding = new Padding(16, 12, 14, 12), Margin = Padding.Empty, AllowDrop = true };
+            Panel bagCard = new Panel { Dock = DockStyle.Fill, BackColor = Color.White, Padding = new Padding(16, 12, 14, 12), Margin = Padding.Empty };
             TableLayoutPanel bagGrid = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 3, Margin = Padding.Empty };
             bagGrid.RowStyles.Add(new RowStyle(SizeType.Absolute, 32));
             bagGrid.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
@@ -586,15 +592,14 @@ namespace Bridge.SfaPatch
             bagHeader.Controls.Add(bagAddBtn, 4, 0);
             bagGrid.Controls.Add(bagHeader, 0, 0);
 
-            Panel bagListWrap = new Panel { Dock = DockStyle.Fill, BackColor = CanvasGray, Margin = new Padding(0, 8, 0, 8), Padding = new Padding(6), AllowDrop = true };
+            Panel bagListWrap = new Panel { Dock = DockStyle.Fill, BackColor = CanvasGray, Margin = new Padding(0, 8, 0, 8), Padding = new Padding(6) };
             bagListBox = new ListBox {
                 Dock = DockStyle.Fill,
                 BorderStyle = BorderStyle.None,
                 BackColor = CanvasGray,
                 ForeColor = TextPrimary,
                 Font = MakeFont("Consolas", 9.5f, FontStyle.Regular),
-                IntegralHeight = false,
-                AllowDrop = true
+                IntegralHeight = false
             };
             bagListBox.SelectedIndexChanged += delegate {
                 int idx = bagListBox.SelectedIndex;
@@ -606,8 +611,7 @@ namespace Bridge.SfaPatch
                 Dock = DockStyle.Fill,
                 ForeColor = TextMuted,
                 Font = MakeFont(Font, FontStyle.Bold),
-                TextAlign = ContentAlignment.MiddleCenter,
-                AllowDrop = true
+                TextAlign = ContentAlignment.MiddleCenter
             };
             bagListWrap.Controls.Add(bagEmptyLabel);
             bagListWrap.Controls.Add(bagListBox);
@@ -619,10 +623,10 @@ namespace Bridge.SfaPatch
             bagFooter.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 84));
             bagFooter.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 106));
             bagStatusLabel = new Label { Dock = DockStyle.Fill, Font = MakeFont(Font, FontStyle.Bold), TextAlign = ContentAlignment.MiddleLeft, AutoEllipsis = true };
-            bagClearBtn = FlatButton("", false);
+            bagClearBtn = FlatButton("", false, true);
             bagClearBtn.Margin = new Padding(6, 1, 6, 1);
             bagClearBtn.Click += delegate { ClearSelectedOrAllBags(); };
-            bagOpenDirBtn = FlatButton("", false);
+            bagOpenDirBtn = FlatButton("", false, true);
             bagOpenDirBtn.Margin = new Padding(0, 1, 0, 1);
             bagOpenDirBtn.Click += delegate { OpenBagsFolder(); };
             bagFooter.Controls.Add(bagStatusLabel, 0, 0);
@@ -648,13 +652,7 @@ namespace Bridge.SfaPatch
             tabPanels[0] = wbRoot;
             tabHost.Controls.Add(wbRoot);
 
-            WireBagDragDrop(wbRoot);
-            WireBagDragDrop(bagCard);
-            WireBagDragDrop(bagListWrap);
-            WireBagDragDrop(bagListBox);
-            WireBagDragDrop(bagEmptyLabel);
-
-            Panel verifyTabRoot = new Panel { Dock = DockStyle.Fill, BackColor = CanvasGray, Visible = false, Margin = Padding.Empty, AllowDrop = true };
+            Panel verifyTabRoot = new Panel { Dock = DockStyle.Fill, BackColor = CanvasGray, Visible = false, Margin = Padding.Empty };
             TableLayoutPanel toolsOuter = new TableLayoutPanel { Dock = DockStyle.Fill, Padding = new Padding(20, 12, 20, 14), Margin = Padding.Empty, ColumnCount = 1, RowCount = 3 };
             toolsOuter.RowStyles.Add(new RowStyle(SizeType.Absolute, 168));
             toolsOuter.RowStyles.Add(new RowStyle(SizeType.Absolute, 10));
@@ -679,10 +677,10 @@ namespace Bridge.SfaPatch
             Panel watchBoxWrap = new Panel { Dock = DockStyle.Fill, BackColor = CanvasGray, Margin = new Padding(0, 2, 6, 2), Padding = new Padding(8, 6, 8, 4) };
             watchDirBox = new TextBox { Dock = DockStyle.Fill, BorderStyle = BorderStyle.None, BackColor = CanvasGray, ForeColor = TextPrimary, Font = MakeFont("Consolas", 9f, FontStyle.Regular) };
             watchBoxWrap.Controls.Add(watchDirBox);
-            watchBrowseBtn = FlatButton("", false);
+            watchBrowseBtn = FlatButton("", false, true);
             watchBrowseBtn.Margin = new Padding(0, 2, 6, 2);
             watchBrowseBtn.Click += delegate { BrowseWatchFolder(); };
-            watchOpenBtn = FlatButton("", false);
+            watchOpenBtn = FlatButton("", false, true);
             watchOpenBtn.Margin = new Padding(0, 2, 0, 2);
             watchOpenBtn.Click += delegate { OpenWatchFolder(); };
             watchRow.Controls.Add(watchBoxWrap, 0, 0);
@@ -716,7 +714,7 @@ namespace Bridge.SfaPatch
             toolsOuter.Controls.Add(settingsCard, 0, 0);
             toolsOuter.Controls.Add(new Panel { Dock = DockStyle.Fill, BackColor = CanvasGray }, 0, 1);
 
-            Panel verifyCard = new Panel { Dock = DockStyle.Fill, BackColor = Color.White, Padding = new Padding(14, 10, 14, 10), Margin = Padding.Empty, AllowDrop = true };
+            Panel verifyCard = new Panel { Dock = DockStyle.Fill, BackColor = Color.White, Padding = new Padding(14, 10, 14, 10), Margin = Padding.Empty };
             TableLayoutPanel verifyGrid = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 4, Margin = Padding.Empty };
             verifyGrid.RowStyles.Add(new RowStyle(SizeType.Absolute, 24));
             verifyGrid.RowStyles.Add(new RowStyle(SizeType.Absolute, 34));
@@ -745,13 +743,13 @@ namespace Bridge.SfaPatch
             Panel vinBoxWrap = new Panel { Dock = DockStyle.Fill, BackColor = CanvasGray, Margin = new Padding(0, 2, 0, 2), Padding = new Padding(6, 6, 6, 4) };
             verifyVinBox = new TextBox { Dock = DockStyle.Fill, BorderStyle = BorderStyle.None, BackColor = CanvasGray, ForeColor = TextPrimary, MaxLength = 17, CharacterCasing = CharacterCasing.Upper, Font = MakeFont("Consolas", 8.5f, FontStyle.Regular) };
             vinBoxWrap.Controls.Add(verifyVinBox);
-            verifyOpenBtn = FlatButton("", false);
+            verifyOpenBtn = FlatButton("", false, true);
             verifyOpenBtn.Margin = new Padding(0, 2, 6, 2);
             verifyOpenBtn.Click += delegate { OpenPackageFileDialog(); };
             verifyInspectBtn = FlatButton("", true);
             verifyInspectBtn.Margin = new Padding(0, 2, 6, 2);
             verifyInspectBtn.Click += delegate { RunTextInspection(); };
-            verifySaveBagBtn = FlatButton("", false);
+            verifySaveBagBtn = FlatButton("", false, true);
             verifySaveBagBtn.Enabled = false;
             verifySaveBagBtn.Margin = new Padding(0, 2, 0, 2);
             verifySaveBagBtn.Click += delegate { SaveInspectedToBag(); };
@@ -764,12 +762,12 @@ namespace Bridge.SfaPatch
             verifyGrid.Controls.Add(verifyBar, 0, 1);
 
             Panel inputWrap = new Panel { Dock = DockStyle.Fill, BackColor = CanvasGray, Margin = new Padding(0, 4, 0, 4), Padding = new Padding(8, 5, 8, 5) };
-            verifyInputBox = new TextBox { Dock = DockStyle.Fill, Multiline = true, MaxLength = 0, BorderStyle = BorderStyle.None, BackColor = CanvasGray, ForeColor = TextPrimary, ScrollBars = ScrollBars.Vertical, Font = MakeFont("Consolas", 8.5f, FontStyle.Regular), AllowDrop = true };
+            verifyInputBox = new TextBox { Dock = DockStyle.Fill, Multiline = true, MaxLength = 0, BorderStyle = BorderStyle.None, BackColor = CanvasGray, ForeColor = TextPrimary, ScrollBars = ScrollBars.Vertical, Font = MakeFont("Consolas", 8.5f, FontStyle.Regular) };
             inputWrap.Controls.Add(verifyInputBox);
             verifyGrid.Controls.Add(inputWrap, 0, 2);
 
             Panel resultWrap = new Panel { Dock = DockStyle.Fill, BackColor = CanvasGray, Margin = Padding.Empty, Padding = new Padding(8, 5, 8, 5) };
-            verifyResultBox = new TextBox { Dock = DockStyle.Fill, Multiline = true, ReadOnly = true, TabStop = false, BorderStyle = BorderStyle.None, BackColor = CanvasGray, ForeColor = TextPrimary, ScrollBars = ScrollBars.Vertical, Font = MakeFont("Consolas", 8.5f, FontStyle.Regular), AllowDrop = true };
+            verifyResultBox = new TextBox { Dock = DockStyle.Fill, Multiline = true, ReadOnly = true, TabStop = false, BorderStyle = BorderStyle.None, BackColor = CanvasGray, ForeColor = TextPrimary, ScrollBars = ScrollBars.Vertical, Font = MakeFont("Consolas", 8.5f, FontStyle.Regular) };
             resultWrap.Controls.Add(verifyResultBox);
             verifyGrid.Controls.Add(resultWrap, 0, 3);
             verifyCard.Controls.Add(verifyGrid);
@@ -777,11 +775,6 @@ namespace Bridge.SfaPatch
             verifyTabRoot.Controls.Add(toolsOuter);
             tabPanels[1] = verifyTabRoot;
             tabHost.Controls.Add(verifyTabRoot);
-
-            WirePackageDragDrop(verifyTabRoot);
-            WirePackageDragDrop(verifyCard);
-            WirePackageDragDrop(verifyInputBox);
-            WirePackageDragDrop(verifyResultBox);
 
             Panel deployRoot = new Panel { Dock = DockStyle.Fill, BackColor = CanvasGray, Visible = false, Margin = Padding.Empty };
             TableLayoutPanel deployLayout = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 2, Margin = Padding.Empty, Padding = Padding.Empty };
@@ -1312,45 +1305,6 @@ namespace Bridge.SfaPatch
             }
         }
 
-        private void WireBagDragDrop(Control target)
-        {
-            target.DragEnter += delegate(object s, DragEventArgs e) {
-                if (!Busy && e.Data != null && e.Data.GetDataPresent(DataFormats.FileDrop)) {
-                    e.Effect = DragDropEffects.Copy;
-                }
-            };
-            target.DragDrop += delegate(object s, DragEventArgs e) {
-                if (Busy || e.Data == null) return;
-                string[] dropped = e.Data.GetData(DataFormats.FileDrop) as string[];
-                if (dropped == null || dropped.Length == 0) return;
-                string[] expanded = ExpandFilesOrDirectory(dropped);
-                if (expanded.Length == 0) return;
-                string expectedVin = bagVinBox.Text == null ? "" : bagVinBox.Text.Trim();
-                VehicleBagImportResult res = VehicleBagStore.ImportFiles(expanded, expectedVin);
-                ApplyBagImportResult(res);
-            };
-        }
-
-        private static string[] ExpandFilesOrDirectory(string[] dropped)
-        {
-            List<string> files = new List<string>();
-            for (int i = 0; i < dropped.Length; i++) {
-                string p = dropped[i];
-                if (String.IsNullOrWhiteSpace(p)) continue;
-                try {
-                    if (Directory.Exists(p)) {
-                        WorkbenchStorage.RejectReparseAncestors(p);
-                        string[] dirFiles = Directory.GetFiles(p);
-                        for (int j = 0; j < dirFiles.Length; j++) files.Add(dirFiles[j]);
-                    } else if (File.Exists(p)) {
-                        files.Add(p);
-                    }
-                }
-                catch (Exception) { }
-            }
-            return files.ToArray();
-        }
-
         private void AddBagFilesDialog()
         {
             if (Busy) return;
@@ -1582,7 +1536,19 @@ namespace Bridge.SfaPatch
                     }
                 }
             }
-            optRestore.Enabled = !Busy && optimizer.HasAnyBackup() > 0;
+            BackupInspection backupInfo = optimizer.InspectBackup();
+            optRestore.Enabled = !Busy && backupInfo.Health != BackupHealth.None;
+            if (backupInfo.Health == BackupHealth.Corrupt &&
+                lastOptStatusKey != "ErrIstaRunning" &&
+                lastOptStatusKey != "ErrOptAccessDenied" &&
+                lastOptStatusKey != "ErrOptFailed") {
+                lastOptStatusKey = "ErrOptBackupCorrupt";
+                lastOptError = true;
+            } else if (backupInfo.Health != BackupHealth.Corrupt && lastOptStatusKey == "ErrOptBackupCorrupt") {
+                lastOptStatusKey = "OptReadyStatus";
+                lastOptError = false;
+            }
+            RenderOptimizeFeedback();
         }
 
         private void ExecuteOptimizeApply()
@@ -1591,6 +1557,13 @@ namespace Bridge.SfaPatch
             List<OptimizationGroupId> selected = new List<OptimizationGroupId>();
             foreach (KeyValuePair<OptimizationGroupId, CheckBox> kv in optChecks) {
                 if (kv.Value.Checked) selected.Add(kv.Key);
+            }
+            if (selected.Count == 0) {
+                lastOptStatusKey = "OptNoneSelected";
+                lastOptError = true;
+                RefreshOptimizeStatus();
+                RenderOptimizeFeedback();
+                return;
             }
             try {
                 int applied = optimizer.ApplyGroups(selected);
@@ -1608,8 +1581,22 @@ namespace Bridge.SfaPatch
         private void ExecuteOptimizeRestore()
         {
             if (Busy) return;
+            bool resetIfCorrupt = false;
+            BackupInspection backupInfo = optimizer.InspectBackup();
+            if (backupInfo.Health == BackupHealth.Corrupt) {
+                if (!AutoConfirmCorruptBackupResetForTest) {
+                    DialogResult dr = MessageBox.Show(
+                        this,
+                        InstallerText.Get("OptCorruptResetConfirm"),
+                        InstallerText.Get("Title"),
+                        MessageBoxButtons.YesNo,
+                        MessageBoxIcon.Warning);
+                    if (dr != DialogResult.Yes) return;
+                }
+                resetIfCorrupt = true;
+            }
             try {
-                int restored = optimizer.RestoreAll();
+                int restored = optimizer.RestoreAll(resetIfCorrupt);
                 lastOptStatusKey = "OptRestored";
                 lastOptCount = restored;
                 lastOptError = false;
@@ -1626,6 +1613,8 @@ namespace Bridge.SfaPatch
             lastOptError = true;
             if (ex is InvalidOperationException && ex.Message == "ErrIstaRunning") {
                 lastOptStatusKey = "ErrIstaRunning";
+            } else if (ex is OptimizationBackupCorruptException) {
+                lastOptStatusKey = "ErrOptBackupCorrupt";
             } else if (ex is UnauthorizedAccessException || ex is Win32Exception || ex is System.Security.SecurityException) {
                 lastOptStatusKey = "ErrOptAccessDenied";
             } else {
@@ -1642,22 +1631,6 @@ namespace Bridge.SfaPatch
             }
             optStatus.Text = InstallerText.Get(lastOptStatusKey);
             optStatus.ForeColor = lastOptError ? StatusRed : TextMuted;
-        }
-
-        private void WirePackageDragDrop(Control target)
-        {
-            target.DragEnter += delegate(object s, DragEventArgs e) {
-                if (!Busy && e.Data != null && e.Data.GetDataPresent(DataFormats.FileDrop)) {
-                    e.Effect = DragDropEffects.Copy;
-                }
-            };
-            target.DragDrop += delegate(object s, DragEventArgs e) {
-                if (Busy || e.Data == null) return;
-                string[] files = e.Data.GetData(DataFormats.FileDrop) as string[];
-                if (files != null && files.Length > 0) {
-                    InspectPackageFile(files[0]);
-                }
-            };
         }
 
         private void OpenPackageFileDialog()
@@ -1736,7 +1709,7 @@ namespace Bridge.SfaPatch
             }
             if (!String.IsNullOrEmpty(lastInspectReport.OverallStatus)) {
                 sb.Append(lastInspectReport.ItemCount > 0 ? " | " : Environment.NewLine);
-                sb.Append(InstallerText.Get("PkgLabelStatus")).Append(": ").Append(lastInspectReport.OverallStatus);
+                sb.Append(InstallerText.Get("PkgLabelStatus")).Append(": ").Append(FormatPackageOverallStatus(lastInspectReport.OverallStatus));
             }
             if (lastInspectReport.TargetIds.Count > 0) {
                 sb.AppendLine();
@@ -1788,6 +1761,16 @@ namespace Bridge.SfaPatch
             return role;
         }
 
+        private static string FormatPackageOverallStatus(string rawStatus)
+        {
+            if (String.IsNullOrWhiteSpace(rawStatus)) return string.Empty;
+            string clean = rawStatus.Trim();
+            if (clean == "0" || clean == "0200" || String.Equals(clean, "OK", StringComparison.OrdinalIgnoreCase)) {
+                return InstallerText.Get("PkgStatusOk");
+            }
+            return String.Format(CultureInfo.InvariantCulture, InstallerText.Get("PkgStatusCode"), clean);
+        }
+
         private static string FormatInspectedNotice(InspectedNotice item)
         {
             if (item == null) return "";
@@ -1795,14 +1778,17 @@ namespace Bridge.SfaPatch
             if (String.IsNullOrEmpty(tpl) || tpl == item.Code) {
                 return InstallerText.Get("ErrPkgReadFail");
             }
-            if (item.Args != null && item.Args.Length > 0 && tpl.IndexOf("{0}", StringComparison.Ordinal) >= 0) {
+            string[] rawArgs = (item.Args != null && item.Args.Length > 0)
+                ? item.Args
+                : (item.Code == "ErrPkgZipTotalTooLarge" ? new[] { "16" } : null);
+            if (rawArgs != null && rawArgs.Length > 0 && tpl.IndexOf("{0}", StringComparison.Ordinal) >= 0) {
                 try {
-                    object[] objArgs = new object[item.Args.Length];
-                    for (int i = 0; i < item.Args.Length; i++) objArgs[i] = item.Args[i] ?? "";
+                    object[] objArgs = new object[rawArgs.Length];
+                    for (int i = 0; i < rawArgs.Length; i++) objArgs[i] = rawArgs[i] ?? "";
                     if (item.Code == "ErrPkgCertInvalid" || item.Code == "ErrPkgCertNotYetValid" ||
                         item.Code == "ErrPkgCertExpired" || item.Code == "WarnPkgCertSoon" ||
                         item.Code == "WarnPkgCertUnparsed") {
-                        objArgs[0] = FormatCertRole(item.Args[0]);
+                        objArgs[0] = FormatCertRole(rawArgs[0]);
                     }
                     return String.Format(CultureInfo.InvariantCulture, tpl, objArgs);
                 }
@@ -1813,7 +1799,7 @@ namespace Bridge.SfaPatch
             return tpl;
         }
 
-        private Button FlatButton(string text, bool primary)
+        private Button FlatButton(string text, bool primary, bool onWhiteCard = false)
         {
             Button button = new Button {
                 Text = text,
@@ -1826,7 +1812,7 @@ namespace Bridge.SfaPatch
             button.FlatAppearance.MouseOverBackColor = primary ? PrimaryHover : SecondaryHover;
             button.FlatAppearance.MouseDownBackColor = primary ? PrimaryDown : SecondaryDown;
             Action syncState = delegate {
-                button.BackColor = !button.Enabled ? DisabledBg : (primary ? PrimaryBlue : Color.White);
+                button.BackColor = !button.Enabled ? DisabledBg : (primary ? PrimaryBlue : (onWhiteCard ? CanvasGray : Color.White));
                 button.ForeColor = !button.Enabled ? DisabledFg : (primary ? Color.White : TextPrimary);
             };
             button.EnabledChanged += delegate { syncState(); };
@@ -1860,7 +1846,7 @@ namespace Bridge.SfaPatch
             bagClearBtn.Enabled = enabled && currentBags.Count > 0;
             bagOpenDirBtn.Enabled = enabled;
             optApply.Enabled = enabled;
-            optRestore.Enabled = enabled && optimizer.HasAnyBackup() > 0;
+            optRestore.Enabled = enabled && optimizer.InspectBackup().Health != BackupHealth.None;
             watchBrowseBtn.Enabled = enabled;
             watchOpenBtn.Enabled = enabled;
             settingsSaveBtn.Enabled = enabled;
@@ -2030,7 +2016,7 @@ namespace Bridge.SfaPatch
                 if (error is InvalidDataException) message = error.Message;
                 else if (error is IOException) message = InstallerText.Get("ErrNotIstaDir");
                 else if (error is UnauthorizedAccessException || error is Win32Exception) message = InstallerText.Get("ErrAccessDenied");
-                else message = "Cannot start installer.";
+                else message = InstallerText.Get("ErrGeneric");
                 MessageBox.Show(message, InstallerText.Get("Title"), MessageBoxButtons.OK, MessageBoxIcon.Error);
             }
         }

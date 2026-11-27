@@ -10,7 +10,7 @@
 2. 監視フォルダパスやタイムアウト設定（`settings.json`）は、車両接続後に `AuthWindow` が開くまで GUI から確認・変更できない。
 3. 上流から受領した `.json` / `.zip` / `.fsc` / `.xml` 応答パッケージを車両接続・プログラミング実行前に単体検証する手段がなく、VIN 不一致・CAFD/BTLD 欠落・証明書期限切れを現場で初めて検知するリスクがある。
 
-本計画では、`PatchTool.cs` の CIL 構造パッチには一切手を加えず（フェーズ 2 の 11 モジュール構成上へ競合なくリベース可能な設計）、従来の単ページインストーラーを 3 タブ構成のボーダーレスフラット UI **「ISTA オフラインワークベンチ」**へ拡張する仕様と受入基準を定める。
+本計画では、`PatchTool.cs` の CIL 構造パッチには一切手を加えず、従来のインストーラーを 3 タブ構成のボーダーレスフラット UI **「ISTA オフラインワークベンチ」**（`工作台` / `验包` / `部署`、導入配下に `补丁` / `优化` サブタブ）へ統合した現行仕様と受入基準を定める。
 
 ### 設計上の基本原則
 
@@ -106,7 +106,7 @@ ISTA 4.60 既定では `TherapyPlanModel::InitSwiActionsImmediate` / `InitAdditi
 
 ### 2.3 元値スナップショット保護と可逆復元仕様（`IstaOptimizer`）
 
-- **バックアップ保存先**：`%ProgramData%\BridgeMobility\IstaManualAuth\registry-optimization-backup.json`
+- **バックアップ保存先**：`%ProgramData%\BridgeMobility\IstaWorkbench\registry-optimization-backup.json`
   - インストーラー既存の `PathGuard.CreatePrivateTree`＋`PathGuard.VerifyPrivateTree`（およびリパースポイント拒否）で保護し、ISTA 配下の `_manual-auth-backup`（DLL パッチ復元専用）とは完全に分離する。
 - **初回値の無損記録**：各キーを最初に変更する直前に `{ keyName, existed, valueKind, value }` を記録する。複数回「適用」を押しても、既にバックアップへ記録済みのキーは初期スナップショットを上書きしない（冪等性）。
 - **可逆復元（Restore）**：一括復元（`RestoreAll`）を実行した場合、バックアップに `existed = true` とあるキーはその元の `valueKind`（`String` / `DWord` 等）および値へ正確に書き戻し、`existed = false` のキーは `DeleteValue(..., throwOnMissingValue: false)` により削除して適用前と完全同一のレジストリ状態へ戻す。
@@ -117,7 +117,7 @@ ISTA 4.60 既定では `TherapyPlanModel::InitSwiActionsImmediate` / `InitAdditi
 
 ## 3. 柱 B：認証設定パネル（`settings.json` 事前管理）
 
-現行の `UserSettings.cs`（`%LocalAppData%\BridgeMobility\IstaManualAuth\settings.json`）は、`AuthWindow` が車両セッション中に開いたタイミングでしか編集できない。本パネルにより、車載接続前のオフライン準備段階で以下を直接設定・保存できるようにする：
+現行の `UserSettings.cs`（`%ProgramData%\BridgeMobility\IstaWorkbench\settings.json`）は、`AuthWindow` が車両セッション中に開いたタイミングでしか編集できない。本パネルにより、車載接続前のオフライン準備段階で以下を直接設定・保存できるようにする：
 
 - **監視フォルダ自動化（`watchEnabled`）**：オン／オフ切替チェックボックス。
 - **監視フォルダパス（`watchDirectory`）**：テキスト表示（読み取り専用または検証付き）＋「参照」フォルダ選択＋「開く」エクスプローラー起動ボタン。ネットワーク UNC／ネットワークドライブ・リパースポイント（ジャンクション／シンボリックリンク）・`Windows` / `Program Files` 等のシステムディレクトリへの指定を保存前に拒否する。
@@ -138,18 +138,18 @@ ISTA 4.60 既定では `TherapyPlanModel::InitSwiActionsImmediate` / `InitAdditi
 
 ### 4.2 入力方式と自動種別判定・抽出項目
 
-- **入力方式**：ファイルのドラッグ＆ドロップ、ファイル選択（「ファイル選択」：`.json;*.zip;*.xml;*.fsc;*.der;*.cer;*.crt`）、またはクリップボード等からのテキスト／JSON 直接貼り付け（＋任意の期待 `VIN17` 照合欄）。入力ファイルは 100% 読み取り専用で扱い、一時ファイルや設定を改変しない。
+- **入力方式**：ファイル選択（「选择文件」：`.json;*.zip;*.xml;*.fsc;*.der;*.cer;*.crt`）、またはクリップボード等からのテキスト／JSON 直接貼り付け（＋任意の期待 VIN 照合欄）。管理者権限ウィンドウのため UIPI 回避としてドラッグ＆ドロップは無効化する。入力ファイルは 100% 読み取り専用で扱い、一時ファイルや設定を改変しない。
 - **種別ごとの検査項目と抽出サマリー**：
-  1. **SFA / KDS / 保護トークン（`.json` / `.zip`）**：`MessageFormatVersion`、`VIN17`、応答ステータス（`Overall` / `Detailed`）、トークン件数、各 ECU 診断アドレス（`0x..`）＋ `Feature` ID 一覧、重複キー／欠落フィールドの有無。KDS オフライン応答 ZIP の場合は全 `.json` エントリの VIN17 一貫性を検査する。
-  2. **Sec4Diag CA・SubCA / S29 証明書（`.json`）**：`vin17`、Base64 妥当性、`certificate` および `certificateChain` 各要素をローカル `X509Certificate2` としてパースし、Subject、`NotBefore` / `NotAfter`、および期限ステータスバッジ（`有効` / `7 日以内に期限切れ` / `期限切れ`）を判定する。
-  3. **セキュアコーディング 2.0（`.json` SCB 応答、または `.ncd` / SCB `.json` を含む `.zip`）**：`VIN17`、`status`、`signedNcd[]` 内の `BTLD-SGBM-NO` / `CAFD-SGBM-ID` 一覧、または事前計算済み `.ncd` ファイル一覧（件数・CAFD 名・非空サイズ・`fp.xml` 同梱有無）を表示する。
-  4. **ECU 証明書検証応答（`.json` / `.zip`）**：`VIN17`、全体ステータス、および返却 ECU 証明書／バインディング項目数を表示する。
-  5. **SWT / FSC 有効化コード（`.xml` / `.fsc` / `.der` / `.cer` / `.crt` / `.zip`）**：XML 内の `vinShort` / `vin`、`ApplicationNo`＋`UpgradeIndex` 組、証明書同梱有無、およびバイナリ FSC（ヘッダ版数・`AppNo/UI`・`VIN7`・末尾 128 バイト RSA-MD5 署名構造）の整合性を検査し、必須要素欠落を報告する。
+  1. **SFA / KDS / 保護トークン（`.json` / `.zip`）**：`MessageFormatVersion`、`VIN17`（SFA/保護は厳密キー全一致、KDS は大文字・小文字不問 `VIN17` 17 桁全一致）、応答ステータス（`Overall` / `Detailed`）、トークン件数、各 ECU 診断アドレス（`0x..`）＋ `Feature` ID 一覧、重複キー／欠落フィールドの有無（v1 トークンの任意 `DiagnosisAddress` は実行時同様無視）。KDS オフライン応答 ZIP の場合は全 `.json` エントリの VIN 一貫性を検査する。
+  2. **Sec4Diag CA・SubCA / S29 証明書（`.json`）**：厳密キー `vin17` 17 桁全一致、Base64 妥当性、`certificate` および `certificateChain` 各要素をローカル `X509Certificate2` としてパースし、Subject、有効開始日／期限日、および期限ステータスバッジ（`有效` / `即将过期` / `已过期`）を判定する。
+  3. **セキュアコーディング 2.0（`.json` 応答、または `.ncd` / 応答 `.json` を含む `.zip`）**：`vin17`/`vin`/`vehicleVin`/`vehicleId`（前後空白除去・全一致）、`status`、`signedNcd[]` 内の `BTLD-SGBM-NO` / `CAFD-SGBM-ID` 一覧、または事前計算済み `.ncd` ファイル一覧（件数・CAFD 名・非空サイズ・`fp.xml` 同梱有無）を表示する。
+  4. **ECU 証明書検証応答（`.json` / `.zip`）**：再帰 VIN 全一致、全体ステータス、および返却 ECU 証明書／バインディング項目数を表示する。
+  5. **SWT / FSC 有効化コード（`.xml` / `.fsc` / `.der` / `.cer` / `.crt` / `.zip`）**：XML 内の `vinShort` / `vin`（FSC 種別のみ 7 桁末尾一致を許容）、`ApplicationNo`＋`UpgradeIndex` 組、証明書同梱有無、およびバイナリ FSC（ヘッダ版数・`AppNo/UI`・`VIN7`・末尾 128 バイト RSA-MD5 署名構造）の整合性を検査し、必須要素欠落を報告する。
 
 ### 4.3 セキュリティ・境界防御（既存基準と完全統一）
 
 - ZIP 展開はすべてメモリ上（`ZipArchive`）での読み取り専用検査に留め、ディスク展開を行わない。
-- ZIP 内エントリ上限は種別ごとの実行時基準に完全一致させ（NCD アーカイブ **512 エントリ**・FSC アーカイブ **256 エントリ**・KDS アーカイブ **64 エントリ**）、単体および総非圧縮サイズ上限 **16 MB**（テキスト／XML も `16 MB` 上限）、`..` やドライブ／ルート付きパス・不正制御文字の即時拒否、ならびに NCD アーカイブ内の未対応ファイル・重複 `.ncd` の拒否を実施する。
+- ZIP 内エントリ上限は種別ごとの実行時基準に完全一致させ（NCD アーカイブ **512 エントリ**・FSC アーカイブ **256 エントリ**・KDS アーカイブ **64 エントリ**）、単体最大 **16 MB**・総非圧縮サイズ上限は **NCD / FSC アーカイブ 32 MB・KDS 等 16 MB**（テキスト／XML も `16 MB` 上限）、`..` 部分文字列を含むパスやドライブ／ルート付きパス・不正制御文字の即時拒否、ならびに NCD アーカイブ内の未対応ファイル・重複 `.ncd` の拒否を実施する。
 - JSON は常に `StrictJson.ParseObject` により重複キーと構文エラーを拒否する。XML は必ず XXE 無効化（`DtdProcessing.Prohibit` + `XmlResolver = null`）で読み取る。
 
 ---
@@ -165,16 +165,16 @@ ISTA 4.60 既定では `TherapyPlanModel::InitSwiActionsImmediate` / `InitAdditi
 
 ### 5.2 3 タブ構成とウィンドウサイズ管理
 
-ヘッダー直下にフラットな 3 タブバー（非選択背景 `#FFFFFF` / 選択文字色 `#1C69D4`＋下部 `2px` `#1C69D4` アンダーラインインジケータ、枠線なし）を配置する：
+ヘッダー直下にフラットな 3 タブバー（非選択背景 `#FFFFFF` / 選択文字色 `#1C69D4`＋下部 `2px` `#1C69D4` アンダーラインインジケータ、枠線なし。白地カード上の副ボタンは `#F3F5F7`／ホバー `#E6EBF0`／押下 `#D5DEE8` で視認性を確保）を配置する：
 
-1. **タブ 1：パッチ（`补丁` / `Patch` / `パッチ`）**
-   - 現行の ISTA パス選択、ステータス＋モジュール対応一覧（フェーズ 2 合流後は 11 行、フェーズ 1 時点では 9 行）＋ライセンスリンク＋「適用」「復元」ボタンをそのまま維持する。
-2. **タブ 2：最適化（`优化` / `Optimize` / `最適化`）**
-   - 4 つの最適化プリセット行（`EnetProgramming` / `OfflineQuickActions` / `DiagnosticEnhancements` / `OfflineHygiene`）をチェックボックス＋現在状態バッジ（`有効` / `未適用` / `一部適用`）＋簡潔な件数表示（例：`2 項目` / `15 項目` 等）付き `TableLayoutPanel`（全行明示 `RowStyles` 固定）で配置する。
-   - 下部アクションバー：「選択を適用」「元に戻す」を左右均等配置。プロセス実行中（`ISTAGUI.exe` 等）や書き込み権限エラー時は明確な短文ステータスを表示する。
-3. **タブ 3：ツール（`工具` / `Tools` / `ツール`）**
-   - **上段カード（認証設定）**：監視フォルダ有効チェックボックス・監視フォルダパス表示＆「参照」「開く」ボタン・自動エクスポートチェックボックス・タイムアウト秒数入力・設定保存ボタン。
-   - **下段カード（応答パッケージ検証）**：期待 VIN17 入力（任意）＋「ファイル選択」・テキスト貼り付け欄・構造化結果表示エリア＋ヘッダーステータス表示（合否バッジ）。
+1. **タブ 1：ワークベンチ（`工作台` / `Workbench` / `ワークベンチ`）**
+   - 現行 ISTA 準備状態サマリー＋「ISTA を起動」（起動後はカプセル小窓へ折り畳み）、および車両別オフラインデータバッグ（`VehicleBags`、`%ProgramData%\BridgeMobility\IstaWorkbench` 管理、ファイル選択追加・クリア・フォルダを開く。管理者権限ウィンドウのためファイルドラッグ＆ドロップは無効）。
+2. **タブ 2：検証（`验包` / `Verify` / `検証`）**
+   - **上段カード（認証設定）**：監視フォルダ有効チェックボックス・監視フォルダパス表示＆「選択」「開く」ボタン・自動エクスポートチェックボックス・タイムアウト秒数入力・保存ボタン（`%ProgramData%\BridgeMobility\IstaWorkbench\settings.json`）。
+   - **下段カード（応答パッケージ検証）**：期待 VIN 入力（任意）＋「ファイル選択」・テキスト貼り付け欄・構造化結果表示エリア＋ヘッダーステータス表示（合否バッジ＋バッグ保存ボタン、クライアント表示文言から内部技術語を排除）。
+3. **タブ 3：導入（`部署` / `Deploy` / `導入`）**
+   - **サブタブ 1：パッチ（`补丁` / `Patch` / `パッチ`）**：ISTA パス選択、11 モジュール対応一覧＋ライセンスリンク＋「インストール」「復元」ボタン。
+   - **サブタブ 2：最適化（`优化` / `Optimize` / `最適化`）**：4 グループ 41 キーのチェックボックス＋状態バッジ＋件数表示＋「適用」「復元」（0 件選択時は警告表示、バックアップ JSON 破損時は「復元」有効化＋確認ダイアログ経由の初期化救済）。
 
 ウィンドウサイズは文字切れ・ボタン圧迫・見切れをゼロにするため **`600 x 560` 固定サイズ**（DPI スケーリングは既存の `AutoScaleMode.Dpi` 準拠、`MinimumSize = MaximumSize = ClientSize`）とし、全 `TableLayoutPanel` に明示的な絶対値 `RowStyles` を設定してボタン伸縮によるテキスト上下切れを防止する。
 
@@ -182,9 +182,11 @@ ISTA 4.60 既定では `TherapyPlanModel::InitSwiActionsImmediate` / `InitAdditi
 
 | キー | 簡体中文 (`zh-CN`) | English (`en-US`) | 日本語 (`ja-JP`) |
 | --- | --- | --- | --- |
+| `TabWorkbench` | `工作台` | `Workbench` | `ワークベンチ` |
+| `TabVerify` | `验包` | `Verify` | `検証` |
+| `TabDeploy` | `部署` | `Deploy` | `導入` |
 | `TabPatch` | `补丁` | `Patch` | `パッチ` |
 | `TabOptimize` | `优化` | `Optimize` | `最適化` |
-| `TabTools` | `工具` | `Tools` | `ツール` |
 | `OptEnetTitle` | `ENET 网线编程解锁` | `Enable ENET Programming` | `ENET ケーブルプログラミング有効化` |
 | `OptQuickTitle` | `显示隐藏安全与 FSC 入口` | `Show Hidden Security & FSC Actions` | `非表示の安全・FSC メニュー表示` |
 | `OptDiagTitle` | `显示隐藏诊断与未知故障码` | `Show Hidden Diag & Unknown DTCs` | `隠し診断項目・未知故障コード表示` |
@@ -192,15 +194,15 @@ ISTA 4.60 既定では `TherapyPlanModel::InitSwiActionsImmediate` / `InitAdditi
 | `OptStateOn` | `✓ 已启用` | `✓ Active` | `✓ 有効` |
 | `OptStateOff` | `— 未启用` | `— Inactive` | `— 未適用` |
 | `OptStatePartial` | `! 部分启用` | `! Partial` | `! 一部適用` |
-| `OptApply` | `应用优化` | `Apply Selected` | `選択を適用` |
-| `OptRestore` | `还原默认` | `Restore Original` | `元に戻す` |
-| `ToolWatchEnable` | `启用本地监听目录自动交付` | `Enable Watch Folder Auto-Delivery` | `監視フォルダ自動連携を有効化` |
-| `ToolAutoExport` | `弹窗时自动导出请求文件` | `Auto-Export Requests on Prompt` | `要求時にリクエストを自動出力` |
+| `OptApply` | `应用` | `Apply` | `適用` |
+| `OptRestore` | `还原` | `Restore` | `復元` |
+| `ToolWatchEnable` | `启用监听目录` | `Enable Watch Folder` | `監視フォルダを有効化` |
+| `ToolAutoExport` | `自动导出请求` | `Auto-Export Requests` | `要求を自動出力` |
 | `ToolTimeout` | `等待超时（秒）` | `Wait Timeout (sec)` | `待機タイムアウト（秒）` |
-| `ToolSaveSettings` | `保存设置` | `Save Settings` | `設定を保存` |
-| `ToolVerifyTitle` | `离线包事前校验` | `Offline Reply Pre-Validator` | `応答パッケージ事前検証` |
+| `ToolSaveSettings` | `保存` | `Save` | `保存` |
+| `ToolVerifyTitle` | `离线包校验` | `Package Verify` | `パッケージ検証` |
 | `ToolOpenFile` | `选择文件` | `Open File` | `ファイル選択` |
-| `ToolInspectPaste` | `校验文本` | `Validate Text` | `テキスト検証` |
+| `ToolInspectPaste` | `校验文本` | `Verify Text` | `テキスト検証` |
 
 ---
 
@@ -238,7 +240,7 @@ ISTA 4.60 既定では `TherapyPlanModel::InitSwiActionsImmediate` / `InitAdditi
 - `PatchTool.cs`・`NativePatchTool.exe` の既存ターゲットアセンブリおよび既存 9 モジュール（フェーズ 2 合流後は 11 モジュール）の構造検証ロジックは非改変。
 - `ISTAGUI.exe.config` や `<IstaRoot>\TesterGUI\bin\Release` 配下の未指定ファイルは一切改変しない。
 - 全 `.cs` は C# 5.0 構文（`/warnaserror+` 準拠）、非 ASCII `.ps1` は UTF-8 BOM、新規テキストは UTF-8 LF とする。
-- テスト実行前後に `%LocalAppData%\BridgeMobility\IstaManualAuth\settings.json` およびテストで使用する一時レジストリ・一時ディレクトリを確実にバックアップ／復元・削除する。
+- テスト実行前後に `%ProgramData%\BridgeMobility\IstaWorkbench\settings.json` およびテストで使用する一時レジストリ・一時ディレクトリを確実にバックアップ／復元・削除する。
 
 ### 7.2 完了時受入検証マトリクス
 

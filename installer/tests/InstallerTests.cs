@@ -442,7 +442,7 @@ internal static class InstallerTests
                 "CapsuleExpandBtn","CapsuleRunning","CapsuleRunningVin",
                 "Browse","Install","Restore","Checking","Applying","Reverting",
                 "ModApplied","ModNotPresent","ModUnsupported","OptEnetTitle","OptQuickTitle","OptDiagTitle","OptHygieneTitle",
-                "OptStateOn","OptStateOff","OptStatePartial","OptApply","OptRestore","OptReadyStatus","OptApplied","OptRestored",
+                "OptStateOn","OptStateOff","OptStatePartial","OptApply","OptRestore","OptReadyStatus","OptNoneSelected","ErrOptBackupCorrupt","OptCorruptResetConfirm","OptApplied","OptRestored",
                 "ToolWatchEnable","ToolAutoExport","ToolTimeout","ToolSaveSettings","ToolOpenDir","ToolSettingsSaved","ToolSettingsSaveFail",
                 "ErrWatchDirRequired","ErrWatchDirInvalid","ErrWatchDirMissing","ErrWatchDirReparse","ToolVerifyTitle","ToolOpenFile","ToolInspectPaste",
                 "VerifyPass","VerifyFail","VerifyEmpty","ErrIstaRunning","ErrOtherPatch","ErrBackupAcl","ErrBackupCorrupt","ErrIncompleteTx",
@@ -460,7 +460,7 @@ internal static class InstallerTests
                 "ErrPkgCertNotYetValid","ErrPkgCertExpired",
                 "WarnPkgNonZeroOverall","WarnPkgNoFpXml","WarnPkgCertSoon","WarnPkgCertUnparsed",
                 "PkgLabelKind","PkgLabelValid","PkgLabelVin","PkgLabelItems","PkgLabelStatus","PkgLabelTargets",
-                "PkgLabelCert","PkgLabelErrors","PkgLabelWarnings","PkgValidYes","PkgValidNo","PkgVinMatch","PkgVinMismatch","PkgMoreCount",
+                "PkgLabelCert","PkgLabelErrors","PkgLabelWarnings","PkgValidYes","PkgValidNo","PkgStatusOk","PkgStatusCode","PkgVinMatch","PkgVinMismatch","PkgMoreCount",
                 "PkgKind_Unknown","PkgKind_SfaToken","PkgKind_KdsOffline","PkgKind_ProgrammingProtection","PkgKind_Sec4Diag",
                 "PkgKind_SecureCodingJson","PkgKind_SecureCodingNcdZip","PkgKind_EcuValidation","PkgKind_FscSwt","PkgKind_X509Certificate",
                 "PkgCert_NotApplicable","PkgCert_Valid","PkgCert_ExpiringSoon","PkgCert_NotYetValid","PkgCert_Expired","PkgCert_Invalid",
@@ -469,7 +469,8 @@ internal static class InstallerTests
             string[] forbidden={
                 "バックエンド","Telemetry","telemetry","fallback","legacy","兼容层","内部异常","StackTrace",
                 "自动记录","备份原始值","backed up automatically","自動で安全にバックアップ","バックアップされます",
-                "自动交付","auto-delivery","弹窗时自动","备料袋","折叠为"
+                "自动交付","auto-delivery","弹窗时自动","备料袋","折叠为",
+                "VIN17","NotBefore","NotAfter","SCB JSON","NCD ZIP","Result: 0"
             };
             string[] buttonKeys={
                 "TabWorkbench","TabVerify","TabDeploy","TabPatch","TabOptimize",
@@ -532,6 +533,11 @@ internal static class InstallerTests
                     File.WriteAllText(bagFile,sampleSfa,new UTF8Encoding(false));
                     VehicleBagImportResult bagRes=window.ImportFilesToBagForTest(new[] {bagFile},"");
                     Check(bagRes!=null && bagRes.Ok && Controls(window).OfType<ListBox>().Single().Items.Count==1,"Tab 0 imports vehicle bag and renders list entry");
+                    Check(!window.AllowDrop && !Controls(window).Any(c=>c.AllowDrop),
+                        "Elevated InstallerWindow disables drag-drop across all controls");
+                    Button openBagDirBtn=Controls(window).OfType<Button>().Single(b=>b.Text==InstallerText.Get("BagOpenDirBtn"));
+                    Check(openBagDirBtn.BackColor==Color.FromArgb(243,245,247),
+                        "Secondary buttons on white cards use CanvasGray (#F3F5F7) fill for visible contrast");
                     SaveControlBitmap(window,"installer-tab-workbench.png");
 
                     Check(Controls(window).OfType<Button>().Any(b=>b.Text=="工作台") &&
@@ -582,8 +588,8 @@ internal static class InstallerTests
                     window.TriggerTextInspectForTest();
                     Check(window.LastInspectReport!=null && window.LastInspectReport.IsValid,"Verify tab PackageInspector validates pasted SFA response");
                     TextBox inspectResultBox=Controls(window).OfType<TextBox>().FirstOrDefault(t=>t.Multiline && t.ReadOnly);
-                    Check(inspectResultBox!=null && inspectResultBox.Text.Contains("SFA 整车/功能令牌"),
-                        "Verify tab inspectResultBox renders localized package kind in zh-CN");
+                    Check(inspectResultBox!=null && inspectResultBox.Text.Contains("SFA 整车/功能令牌") && inspectResultBox.Text.Contains(InstallerText.Get("PkgStatusOk")),
+                        "Verify tab inspectResultBox renders localized package kind and status OK in zh-CN");
                     VehicleBagImportResult saveFromVerify=window.TriggerSaveInspectToBagForTest();
                     Check(saveFromVerify!=null && saveFromVerify.Ok,"Verify tab Save Bag action saves validated payload into VehicleBagStore");
                     TextBox verifyBox=Controls(window).OfType<TextBox>().FirstOrDefault(t=>t.Multiline && !t.ReadOnly);
@@ -656,6 +662,26 @@ internal static class InstallerTests
                     SaveControlBitmap(window,"installer-tab-deploy-optimize.png");
                     window.TriggerOptimizeRestoreForTest();
                     Check(mockStore.Data.Count==0 && !File.Exists(optBackupPath),"Optimize Restore reverts mock store cleanly and removes backup");
+
+                    CheckBox[] optCheckBoxes=Controls(window).OfType<CheckBox>().Where(cb=>
+                        cb.Text==InstallerText.Get("OptEnetTitle") || cb.Text==InstallerText.Get("OptQuickTitle") ||
+                        cb.Text==InstallerText.Get("OptDiagTitle") || cb.Text==InstallerText.Get("OptHygieneTitle")).ToArray();
+                    foreach(CheckBox ocb in optCheckBoxes) ocb.Checked=false;
+                    window.TriggerOptimizeApplyForTest();
+                    Check(Controls(window).OfType<Label>().Any(l=>l.Text==InstallerText.Get("OptNoneSelected")),
+                        "Optimize Apply with 0 groups checked warns user with OptNoneSelected");
+                    foreach(CheckBox ocb in optCheckBoxes) ocb.Checked=true;
+
+                    Directory.CreateDirectory(Path.GetDirectoryName(optBackupPath));
+                    File.WriteAllText(optBackupPath,"{bad",new UTF8Encoding(false));
+                    window.SelectDeploySubTab(1);
+                    Button optRestoreBtn=Controls(window).OfType<Button>().Single(b=>b.Text==InstallerText.Get("OptRestore"));
+                    Check(optRestoreBtn.Enabled && Controls(window).OfType<Label>().Any(l=>l.Text==InstallerText.Get("ErrOptBackupCorrupt")),
+                        "Corrupt optimization backup keeps Restore enabled and surfaces ErrOptBackupCorrupt");
+                    window.AutoConfirmCorruptBackupResetForTest=true;
+                    window.TriggerOptimizeRestoreForTest();
+                    Check(!File.Exists(optBackupPath) && !optRestoreBtn.Enabled,
+                        "Confirmed Optimize Restore clears corrupt backup cleanly");
 
                     window.SelectDeploySubTab(0);
                     Check(window.LastResult.canInstall && !window.LastResult.canRestore,"UI enables installation only after inspection");

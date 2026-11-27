@@ -311,10 +311,7 @@ namespace Bridge.IstaManualAuth
                 if (fullName[i] < 0x20 || fullName[i] == ':' || fullName[i] == '|' || fullName[i] == '<' || fullName[i] == '>' || fullName[i] == '"')
                     return false;
             }
-            string[] parts = fullName.Split('/', '\\');
-            for (int i = 0; i < parts.Length; i++) {
-                if (parts[i] == "..") return false;
-            }
+            if (fullName.IndexOf("..", StringComparison.Ordinal) >= 0) return false;
             return true;
         }
 

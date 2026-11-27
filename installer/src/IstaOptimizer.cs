@@ -4,7 +4,6 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.Globalization;
 using System.IO;
-using System.Security.Principal;
 using System.Text;
 using System.Web.Script.Serialization;
 using Microsoft.Win32;
@@ -24,6 +23,38 @@ namespace Bridge.SfaPatch
         Disabled = 0,
         Partial = 1,
         Enabled = 2
+    }
+
+    public enum BackupHealth
+    {
+        None = 0,
+        Valid = 1,
+        Corrupt = 2
+    }
+
+    public sealed class BackupInspection
+    {
+        public BackupHealth Health { get; private set; }
+        public int RecordCount { get; private set; }
+
+        public BackupInspection(BackupHealth health, int recordCount)
+        {
+            Health = health;
+            RecordCount = recordCount;
+        }
+    }
+
+    internal sealed class OptimizationBackupCorruptException : IOException
+    {
+        internal OptimizationBackupCorruptException(string message)
+            : base(message)
+        {
+        }
+
+        internal OptimizationBackupCorruptException(string message, Exception inner)
+            : base(message, inner)
+        {
+        }
     }
 
     public sealed class OptimizationEntry
@@ -220,9 +251,29 @@ namespace Bridge.SfaPatch
             return result;
         }
 
+        public BackupInspection InspectBackup()
+        {
+            if (!File.Exists(backupPath)) {
+                return new BackupInspection(BackupHealth.None, 0);
+            }
+            try {
+                using (PathGuard guard = new PathGuard()) {
+                    EnsureBackupDirectorySafe(guard);
+                    Dictionary<string, BackupRecord> map = LoadBackupStrict(guard);
+                    if (map.Count == 0) {
+                        return new BackupInspection(BackupHealth.Corrupt, 0);
+                    }
+                    return new BackupInspection(BackupHealth.Valid, map.Count);
+                }
+            }
+            catch (Exception) {
+                return new BackupInspection(BackupHealth.Corrupt, 0);
+            }
+        }
+
         public int HasAnyBackup()
         {
-            return TryLoadBackupNoThrow().Count;
+            return InspectBackup().RecordCount;
         }
 
         public int ApplyGroups(IEnumerable<OptimizationGroupId> selectedGroups)
@@ -273,14 +324,38 @@ namespace Bridge.SfaPatch
 
         public int RestoreAll()
         {
+            return RestoreAll(false);
+        }
+
+        public int RestoreAll(bool resetToDefaultsIfCorrupt)
+        {
             EnsureIstaNotRunning();
             if (!File.Exists(backupPath)) return 0;
 
             using (PathGuard guard = new PathGuard()) {
                 EnsureBackupDirectorySafe(guard);
 
-                Dictionary<string, BackupRecord> backup = LoadBackupStrict(guard);
-                if (backup.Count == 0) return 0;
+                Dictionary<string, BackupRecord> backup = null;
+                bool corrupt = false;
+                try {
+                    backup = LoadBackupStrict(guard);
+                    if (backup.Count == 0) corrupt = true;
+                }
+                catch (OptimizationBackupCorruptException) {
+                    if (!resetToDefaultsIfCorrupt) throw;
+                    corrupt = true;
+                }
+
+                if (corrupt) {
+                    if (!resetToDefaultsIfCorrupt) {
+                        throw new OptimizationBackupCorruptException("Optimization backup JSON contains no records.");
+                    }
+                    for (int i = 0; i < Entries.Length; i++) {
+                        store.RestoreValue(Entries[i].KeyName, RegistryValueSnapshot.Absent());
+                    }
+                    DeleteBackupFile(guard);
+                    return Entries.Length;
+                }
 
                 int restored = 0;
                 List<string> keys = new List<string>(backup.Keys);
@@ -362,45 +437,47 @@ namespace Bridge.SfaPatch
             }
         }
 
-        private Dictionary<string, BackupRecord> TryLoadBackupNoThrow()
-        {
-            try {
-                if (!File.Exists(backupPath)) {
-                    return new Dictionary<string, BackupRecord>(StringComparer.OrdinalIgnoreCase);
-                }
-                using (PathGuard guard = new PathGuard()) {
-                    return LoadBackupStrict(guard);
-                }
-            }
-            catch (Exception) {
-                return new Dictionary<string, BackupRecord>(StringComparer.OrdinalIgnoreCase);
-            }
-        }
-
         private Dictionary<string, BackupRecord> LoadBackupStrict(PathGuard guard)
         {
             Dictionary<string, BackupRecord> map = new Dictionary<string, BackupRecord>(StringComparer.OrdinalIgnoreCase);
             if (!File.Exists(backupPath)) return map;
 
             string json = guard.ReadText(backupPath);
-            if (String.IsNullOrWhiteSpace(json)) return map;
+            if (String.IsNullOrWhiteSpace(json)) {
+                throw new OptimizationBackupCorruptException("Optimization backup JSON is empty.");
+            }
 
-            JavaScriptSerializer ser = new JavaScriptSerializer();
-            Dictionary<string, object> root = ser.DeserializeObject(json) as Dictionary<string, object>;
-            if (root == null) throw new IOException("Invalid optimization backup JSON.");
+            try {
+                JavaScriptSerializer ser = new JavaScriptSerializer();
+                Dictionary<string, object> root = ser.DeserializeObject(json) as Dictionary<string, object>;
+                if (root == null) throw new OptimizationBackupCorruptException("Invalid optimization backup JSON.");
 
-            object recordsObj;
-            if (!root.TryGetValue("records", out recordsObj)) return map;
-            object[] arr = recordsObj as object[];
-            if (arr == null) return map;
+                object recordsObj;
+                if (!root.TryGetValue("records", out recordsObj)) {
+                    throw new OptimizationBackupCorruptException("Optimization backup JSON is missing records.");
+                }
+                object[] arr = recordsObj as object[];
+                if (arr == null) {
+                    throw new OptimizationBackupCorruptException("Optimization backup records must be an array.");
+                }
 
-            for (int i = 0; i < arr.Length; i++) {
-                Dictionary<string, object> item = arr[i] as Dictionary<string, object>;
-                if (item == null) continue;
-                BackupRecord rec = BackupRecord.FromDictionary(item);
-                if (!String.IsNullOrEmpty(rec.KeyName)) {
+                for (int i = 0; i < arr.Length; i++) {
+                    Dictionary<string, object> item = arr[i] as Dictionary<string, object>;
+                    if (item == null) {
+                        throw new OptimizationBackupCorruptException("Optimization backup record is malformed.");
+                    }
+                    BackupRecord rec = BackupRecord.FromDictionary(item);
+                    if (String.IsNullOrEmpty(rec.KeyName)) {
+                        throw new OptimizationBackupCorruptException("Optimization backup record lacks keyName.");
+                    }
                     map[rec.KeyName] = rec;
                 }
+            }
+            catch (OptimizationBackupCorruptException) {
+                throw;
+            }
+            catch (Exception ex) {
+                throw new OptimizationBackupCorruptException("Invalid optimization backup JSON.", ex);
             }
             return map;
         }

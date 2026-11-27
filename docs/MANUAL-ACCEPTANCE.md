@@ -6,16 +6,17 @@
   - 模块 1–6：ECU 自动/手动 SFA 令牌、SFA 整车包、编程保护令牌（SEM）、Sec4Diag 诊断认证、PSdZ AOS S29 证书；
   - 模块 7–9：安全设码 2.0（`SecureCoding` SCB JSON 与离线 `.ncd` `.zip`）、模块证书校验（`EcuValidation` / IPB 自动续期）、SWT / FSC 导入与缓存边缘钩子；
   - 模块 10–11：`KdsOffline` 部件防盗保护离线导入与释放锁清理、`HddNavFsc` 本地卡/监听目录导航 FSC 注入。
-- **3 标签页离线工作台与跨版本验证**：通过 V1–V14 及扩展变异矩阵（56 项）、`PackageInspector`（91 项）、`IstaOptimizer`（30 项，含 4 组 41 项 ISTA 4.60 实效键单事务可逆备份还原及 `enforcePrivateTree=true` 私有目录权限验证）、3 标签页无边框 UI 与文案门禁（6918 项，含 Tab 3 ZH/EN/JA 无裁切检查）；并已在本机 `E:\ISTA`（4.60.30.33676）通过 41/41 CLR/JIT、41/41 HKLM 往返还原及 `ISTAGUI.exe`（`PID=80612`）零崩溃启动实测（成品 SHA-256：`872b62669eeb27fe30fb9e8f9b77db12e0f84ec3661152f0c1e597ef3cc643aa`）。
+- **3 标签页离线工作台与跨版本验证**：通过 V1–V14 及扩展变异矩阵、核心与包检验全套单测（`PackageInspector` 分种别车架号校验与运行期对齐，NCD/FSC 压缩包 32 MB 与 KDS 16 MB 解压上限一致）、`IstaOptimizer`（4 组 41 项实效键可逆备份还原、`enforcePrivateTree=true` 私有目录权限验证及损坏备份复位恢复）、无边框工作台 UI 与零注释/文案门禁；并在本机 `E:\ISTA`（4.60.30.33676）通过 41/41 隔离 CLR/JIT 全方法校验、优化项还原往返及 `ISTAGUI.exe` 离线启动零崩溃实测。
 
 ## 实车验收与日常工作流步骤
 
-1. **安装与升级补丁（标签 1「补丁」）**：关闭 ISTA，以管理员权限运行 `SFA安全认证补丁.exe`，确认 11 项模块兼容性状态后点击「安装」并保留 `_manual-auth-backup` 备份。
-2. **（可选）应用离线优化预设（标签 2「优化」）**：在连接车辆前勾选需要的预设组（ENET 编程解锁 / 隐藏安全与 FSC 入口 / 隐藏诊断与未知故障码 / 纯离线降噪停止后台超时），点击「应用优化」。工具会在 `%ProgramData%\BridgeMobility\IstaManualAuth\registry-optimization-backup.json` 自动记录原始值快照；需要恢复出厂状态时点击「还原默认」即可无损还原。
-3. **预先配置与包体检（标签 3「工具」）**：
-   - 上半区：配置本地监听目录（禁止网络/根目录/系统目录/重解析点）、自动导出开关与等待超时（60–3600 秒）并保存至 `%LocalAppData%\BridgeMobility\IstaManualAuth\settings.json`。
-   - 下半区：接线前将外部交付的 `.json` / `.zip` / `.xml` / `.fsc` / `.der` / `.cer` / `.crt` 拖拽或粘贴至「离线包事前校验」，输入期望 `VIN17` 预先检查格式、目标 ECU/CAFD/AppNo、VIN 一致性与内部 X.509 证书有效期。
-4. **实车接线与会话交付**：启动 ISTA 执行诊断、编程或设码工序；若响应包已按规则放入监听目录可无感自动导入，未命中时弹出无边框 `AuthWindow`（支持扫码、导出、粘贴、导入或拖拽交付），完成后自动销毁临时明文租约；如需卸载补丁，关闭 ISTA 后点击「恢复」。
+1. **安装与升级补丁（标签 3「部署」→「补丁」）**：关闭 ISTA，以管理员权限运行 `SFA安全认证补丁.exe`，确认 11 项模块兼容性状态后点击「安装」并保留 `_manual-auth-backup` 备份。
+2. **（可选）应用离线优化预设（标签 3「部署」→「优化」）**：在连接车辆前勾选需要的预设组（ENET 网线编程解锁 / 显示隐藏安全与 FSC 入口 / 显示隐藏诊断与未知故障码 / 纯离线提速与关闭诊断上报），点击「应用」。工具会在 `%ProgramData%\BridgeMobility\IstaWorkbench\registry-optimization-backup.json` 记录原始值快照；需要恢复出厂状态时点击「还原」即可无损还原（若备份记录损坏可按提示确认重置优化项并清除损坏记录）。
+3. **预先配置与工作台准备（标签 1「工作台」& 标签 2「验包」）**：
+   - 工作台「车辆资料袋」：通过「添加文件」选择 `.json` / `.zip` / `.xml` / `.fsc` / `.der` / `.cer` / `.crt` 存入对应 17 位 VIN 目录（`%ProgramData%\BridgeMobility\IstaWorkbench\VehicleBags\<VIN17>`），或直接点击「启动 ISTA」收起为悬浮胶囊自动按 VIN 喂入。
+   - 验包上区：配置本地监听目录（禁止网络/根目录/系统目录/重解析点）、自动导出开关与等待超时（60–3600 秒）并保存至 `%ProgramData%\BridgeMobility\IstaWorkbench\settings.json`。
+   - 验包下区：接线前通过「选择文件」或粘贴文本至「离线包校验」（管理员工作台禁用高权限窗口拖放），输入期望车架号预先检查格式、目标 ECU/CAFD/AppNo、车架号一致性与内部 X.509 证书有效期；校验通过后可一键「存资料袋」。
+4. **实车接线与会话交付**：启动 ISTA 执行诊断、编程或设码工序；若已存入车辆资料袋或响应包已按规则放入监听目录可无感自动导入，未命中时弹出普通权限下的无边框 `AuthWindow`（支持扫码、导出、粘贴、导入或拖拽交付），完成后自动销毁临时明文租约；如需卸载补丁，关闭 ISTA 后切至「部署」→「补丁」点击「恢复」。
 
 ## 待实车验证项
 

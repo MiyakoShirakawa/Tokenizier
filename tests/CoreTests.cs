@@ -422,6 +422,34 @@ internal static class CoreTests
               System.Linq.Enumerable.Any(rCollide.Summary.Items, it => it.FileName == "ecu2_shared.fsc"),
             "VehicleBagStore composite ZIP disambiguates same-basename entries in distinct subdirectories");
 
+        string dotZipPath = Path.Combine(bagInputs, "dots-substr.zip");
+        using (FileStream dfs = File.Create(dotZipPath))
+        using (ZipArchive dza = new ZipArchive(dfs, ZipArchiveMode.Create)) {
+            ZipArchiveEntry de = dza.CreateEntry("foo..bar/sec4.json");
+            using (Stream ds = de.Open()) {
+                byte[] b = Encoding.UTF8.GetBytes(sec4Reply);
+                ds.Write(b, 0, b.Length);
+            }
+        }
+        VehicleBagImportResult rDots = VehicleBagStore.ImportFiles(new[] { dotZipPath }, vin);
+        Check(!rDots.Ok && rDots.ErrorCode == "ErrPkgZipEntryPath",
+            "VehicleBagStore rejects ZIP entries containing '..' substring");
+
+        string ncd18ZipPath = Path.Combine(bagInputs, "ncd-18mb.zip");
+        byte[] nineMb = new byte[9 * 1024 * 1024];
+        using (FileStream nfs = File.Create(ncd18ZipPath))
+        using (ZipArchive nza = new ZipArchive(nfs, ZipArchiveMode.Create)) {
+            ZipArchiveEntry eFp = nza.CreateEntry("fp.xml");
+            using (Stream sFp = eFp.Open()) { byte[] b = Encoding.UTF8.GetBytes("<fa />"); sFp.Write(b, 0, b.Length); }
+            ZipArchiveEntry eN1 = nza.CreateEntry("ncd/" + vin + "/CAFD_00000001_001_001_001.ncd");
+            using (Stream sN1 = eN1.Open()) sN1.Write(nineMb, 0, nineMb.Length);
+            ZipArchiveEntry eN2 = nza.CreateEntry("ncd/" + vin + "/CAFD_00000002_001_001_001.ncd");
+            using (Stream sN2 = eN2.Open()) sN2.Write(nineMb, 0, nineMb.Length);
+        }
+        VehicleBagImportResult rNcd18 = VehicleBagStore.ImportFiles(new[] { ncd18ZipPath }, vin);
+        Check(rNcd18.Ok && rNcd18.Vin == vin,
+            "VehicleBagStore imports 18 MB precomputed NCD ZIP (<=32 MB limit)");
+
         string nestedSub = Path.Combine(WorkbenchStorage.VehicleBagsRoot, vin, "nested");
         Directory.CreateDirectory(nestedSub);
         File.WriteAllText(Path.Combine(nestedSub, "dummy.txt"), "x");

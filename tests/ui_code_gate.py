@@ -110,7 +110,7 @@ BUTTON_DEST_RE = re.compile(r"[到至].+")
 BUTTON_FORBIDDEN_EN_RE = re.compile(r"\b(?:and|into|then|while)\b|[()]", re.IGNORECASE)
 
 BANNED_ENGINEERING_RE = re.compile(
-    r"\bfallback\b|\blegacy\b|\bworkaround\b|兼容层|向下兼容|临时方案|代码签名|免责|互換レイヤー|コード署名|フォールバック|レガシー|ワークアラウンド",
+    r"\bfallback\b|\blegacy\b|\bworkaround\b|\bVIN17\b|\bNotBefore\b|\bNotAfter\b|\bSCB\s+JSON\b|\bNCD\s+ZIP\b|\bResult:\s*0\b|兼容层|向下兼容|临时方案|代码签名|免责|互換レイヤー|コード署名|フォールバック|レガシー|ワークアラウンド",
     re.IGNORECASE,
 )
 
@@ -1016,6 +1016,26 @@ def _scan_json_node(norm_path: str, file_name: str, key: str, node: object, lang
     return []
 
 
+CS_MSGBOX_CALL_RE = re.compile(r"MessageBox\.Show\s*\(([^;]{1,400})\)")
+CS_STRING_LIT_RE = re.compile(r'"((?:\\.|[^"])+)"')
+
+
+def _scan_cs_messagebox_literals(path: str, source: str) -> list[Violation]:
+    violations: list[Violation] = []
+    for call_m in CS_MSGBOX_CALL_RE.finditer(source):
+        args_text = call_m.group(1)
+        for lit_m in CS_STRING_LIT_RE.finditer(args_text):
+            prefix = args_text[:lit_m.start()].rstrip()
+            if prefix.endswith(".Get(") or prefix.endswith("Get("):
+                continue
+            lit = lit_m.group(1)
+            if not lit.strip():
+                continue
+            line = source.count("\n", 0, call_m.start() + lit_m.start()) + 1
+            violations.append(Violation(path, line, "ui-hardcoded-dialog", f"MessageBox literal {lit!r}"))
+    return violations
+
+
 def scan_ui_file(file_path: Path) -> list[Violation]:
     norm_path = str(file_path).replace("\\", "/")
     ext = file_path.suffix.lower()
@@ -1039,6 +1059,7 @@ def scan_ui_file(file_path: Path) -> list[Violation]:
                 line = text.count("\n", 0, m.start()) + 1
                 key, zh, en, ja = m.group(1), m.group(2), m.group(3), m.group(4)
                 violations.extend(check_ui_record(norm_path, line, key, zh, en, ja))
+        violations.extend(_scan_cs_messagebox_literals(norm_path, text))
         return violations
 
     return []
