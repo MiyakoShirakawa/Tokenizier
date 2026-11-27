@@ -244,7 +244,7 @@ namespace Bridge.SfaPatch
                 case "PkgKind_ProgrammingProtection": zh = "编程保护令牌"; en = "Programming Protection"; ja = "保護トークン"; break;
                 case "PkgKind_Sec4Diag": zh = "Sec4Diag 诊断证书"; en = "Sec4Diag Certificate"; ja = "Sec4Diag 診断証明書"; break;
                 case "PkgKind_SecureCodingJson": zh = "安全设码响应"; en = "Secure Coding Response"; ja = "セキュアコーディング応答"; break;
-                case "PkgKind_SecureCodingNcdZip": zh = "安全设码离线包"; en = "Offline Coding Archive"; ja = "セキュア設碼パッケージ"; break;
+                case "PkgKind_SecureCodingNcdZip": zh = "安全设码离线包"; en = "Offline Coding Archive"; ja = "コーディングパッケージ"; break;
                 case "PkgKind_EcuValidation": zh = "ECU 模块证书响应"; en = "ECU Cert Validation"; ja = "ECU 証明書検証応答"; break;
                 case "PkgKind_FscSwt": zh = "FSC / SWT 激活码"; en = "FSC / SWT Activation"; ja = "FSC / SWT 有効化コード"; break;
                 case "PkgKind_KdsOffline": zh = "KDS 离线防盗响应"; en = "KDS Offline"; ja = "KDS オフライン応答"; break;
@@ -371,6 +371,7 @@ namespace Bridge.SfaPatch
                 case "ActivateHeadUnit":
                 case "HddDownloadFsc":
                     return Get("BagPill_Fsc");
+                case "KdsToken":
                 case "KdsOffline":
                     return Get("BagPill_Kds");
                 case "HddNavFsc":
@@ -951,9 +952,9 @@ namespace Bridge.SfaPatch
             verifySummaryBar.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
             verifySummaryBar.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 36));
             verifySummaryBar.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 6));
-            verifySummaryBar.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 44));
+            verifySummaryBar.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 42));
             verifySummaryBar.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 6));
-            verifySummaryBar.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 20));
+            verifySummaryBar.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 22));
 
             verifySummaryBar.Controls.Add(BuildSummaryCell(out verifySumKindTitle, out verifySumKindVal), 0, 0);
             verifySummaryBar.Controls.Add(BuildSummaryCell(out verifySumVinTitle, out verifySumVinVal), 2, 0);
@@ -1326,6 +1327,11 @@ namespace Bridge.SfaPatch
         internal void TriggerTextInspectForTest()
         {
             RunTextInspection();
+        }
+
+        internal void InspectFilesForTest(string[] filePaths)
+        {
+            InspectPackageFiles(filePaths);
         }
 
         internal InspectedPackageReport LastInspectReport
@@ -2607,23 +2613,30 @@ namespace Bridge.SfaPatch
 
         private void InspectPackageFiles(string[] filePaths)
         {
+            if (filePaths == null || filePaths.Length == 0) return;
             string expectedVin = verifyVinBox.Text == null ? "" : verifyVinBox.Text.Trim();
             lastInspectedFilePaths = filePaths;
             long totalLen = 0;
-            List<string> names = new List<string>();
-            for (int i = 0; i < filePaths.Length; i++) {
+            int displayLimit = Math.Min(filePaths.Length, 12);
+            int statLimit = Math.Min(filePaths.Length, PackageInspector.MaxZipEntriesFsc);
+            List<string> names = new List<string>(displayLimit);
+            for (int i = 0; i < statLimit; i++) {
                 try {
                     FileInfo fi = new FileInfo(filePaths[i]);
-                    names.Add(fi.Name);
-                    if (fi.Exists) totalLen += fi.Length;
+                    if (i < displayLimit) names.Add(fi.Name);
+                    if (fi.Exists && (fi.Attributes & FileAttributes.ReparsePoint) == 0) totalLen += fi.Length;
                 }
                 catch (Exception) {
-                    names.Add(Path.GetFileName(filePaths[i] ?? ""));
+                    if (i < displayLimit) names.Add(Path.GetFileName(filePaths[i] ?? ""));
                 }
+            }
+            string bannerNames = String.Join(", ", names.ToArray());
+            if (filePaths.Length > displayLimit) {
+                bannerNames += String.Format(CultureInfo.InvariantCulture, InstallerText.Get("PkgMoreCount"), filePaths.Length - displayLimit);
             }
             suppressVerifyInputChange = true;
             try {
-                verifyInputBox.Text = InstallerText.Get("VerifyFileTag") + String.Join(", ", names.ToArray()) + " (" + FormatBytes(totalLen) + ")";
+                verifyInputBox.Text = InstallerText.Get("VerifyFileTag") + bannerNames + " (" + FormatBytes(totalLen) + ")";
                 verifyShowingFileBanner = true;
             }
             finally {
@@ -2634,8 +2647,17 @@ namespace Bridge.SfaPatch
                 if (filePaths.Length == 1) {
                     lastInspectReport = PackageInspector.InspectFile(filePaths[0], expectedVin);
                 } else {
-                    byte[] bundleZip = PackFilesInMemoryZip(filePaths);
-                    lastInspectReport = PackageInspector.InspectBytes(bundleZip, "bundle.zip", expectedVin);
+                    byte[] bundleZip;
+                    InspectedNotice failNotice;
+                    if (!TryPackFilesInMemoryZip(filePaths, out bundleZip, out failNotice)) {
+                        InspectedPackageReport failReport = new InspectedPackageReport();
+                        failReport.SourceName = "bundle.zip";
+                        failReport.ErrorItems.Add(failNotice);
+                        failReport.Errors.Add(failNotice.DefaultMessage);
+                        lastInspectReport = failReport;
+                    } else {
+                        lastInspectReport = PackageInspector.InspectBytes(bundleZip, "bundle.zip", expectedVin);
+                    }
                 }
             }
             catch (Exception) {
@@ -2649,25 +2671,98 @@ namespace Bridge.SfaPatch
             RenderInspectResult();
         }
 
-        private static byte[] PackFilesInMemoryZip(string[] filePaths)
+        private static bool TryPackFilesInMemoryZip(string[] filePaths, out byte[] zipBytes, out InspectedNotice failureNotice)
         {
+            zipBytes = null;
+            failureNotice = null;
+            if (filePaths.Length > PackageInspector.MaxZipEntriesFsc) {
+                failureNotice = new InspectedNotice("ErrPkgZipTooMany", "ZIP archive exceeds maximum entry count.", PackageInspector.MaxZipEntriesFsc.ToString(CultureInfo.InvariantCulture));
+                return false;
+            }
+            long cumulativeBytes = 0;
+            byte[] buffer = new byte[65536];
             using (MemoryStream ms = new MemoryStream()) {
                 using (ZipArchive za = new ZipArchive(ms, ZipArchiveMode.Create, true)) {
                     HashSet<string> used = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
                     for (int i = 0; i < filePaths.Length; i++) {
-                        string full = Path.GetFullPath(filePaths[i]);
-                        WorkbenchStorage.RejectReparseAncestors(full);
-                        byte[] raw = File.ReadAllBytes(full);
-                        string name = Path.GetFileName(full);
+                        string rawPath = filePaths[i];
+                        if (String.IsNullOrWhiteSpace(rawPath)) {
+                            failureNotice = new InspectedNotice("ErrPkgPathEmpty", "File path is empty.");
+                            return false;
+                        }
+                        string full;
+                        try {
+                            full = Path.GetFullPath(rawPath);
+                        }
+                        catch (Exception) {
+                            failureNotice = new InspectedNotice("ErrPkgPathInvalid", "Invalid file path.");
+                            return false;
+                        }
+                        try {
+                            WorkbenchStorage.RejectReparseAncestors(full);
+                        }
+                        catch (InvalidDataException) {
+                            failureNotice = new InspectedNotice("ErrPkgReparse", "Cannot inspect files through symbolic links or junctions.");
+                            return false;
+                        }
+                        FileInfo fi = new FileInfo(full);
+                        if (!fi.Exists) {
+                            failureNotice = new InspectedNotice("ErrPkgNotFound", "File not found.", Path.GetFileName(full));
+                            return false;
+                        }
+                        if ((fi.Attributes & FileAttributes.ReparsePoint) != 0) {
+                            failureNotice = new InspectedNotice("ErrPkgReparse", "Cannot inspect files through symbolic links or junctions.");
+                            return false;
+                        }
+                        long declaredLen = fi.Length;
+                        if (declaredLen <= 0) {
+                            failureNotice = new InspectedNotice("ErrPkgEmpty", "File is empty.");
+                            return false;
+                        }
+                        if (declaredLen > PackageInspector.MaxPayloadBytes) {
+                            failureNotice = new InspectedNotice("ErrPkgZipEntryTooLarge", "ZIP entry exceeds the 16 MB limit.", fi.Name);
+                            return false;
+                        }
+                        if (cumulativeBytes + declaredLen > PackageInspector.MaxZipTotalNcdFscBytes) {
+                            failureNotice = new InspectedNotice("ErrPkgZipTotalTooLarge", "ZIP uncompressed total size exceeds limit.", "32");
+                            return false;
+                        }
+                        string name = fi.Name;
                         if (!used.Add(name)) {
                             name = i.ToString(CultureInfo.InvariantCulture) + "_" + name;
                             used.Add(name);
                         }
-                        ZipArchiveEntry e = za.CreateEntry(name);
-                        using (Stream s = e.Open()) s.Write(raw, 0, raw.Length);
+                        ZipArchiveEntry entry = za.CreateEntry(name);
+                        long entryBytes = 0;
+                        using (FileStream fs = new FileStream(full, FileMode.Open, FileAccess.Read, FileShare.ReadWrite))
+                        using (Stream es = entry.Open()) {
+                            int read;
+                            while ((read = fs.Read(buffer, 0, buffer.Length)) > 0) {
+                                entryBytes += read;
+                                cumulativeBytes += read;
+                                if (entryBytes > PackageInspector.MaxPayloadBytes) {
+                                    failureNotice = new InspectedNotice("ErrPkgZipEntryTooLarge", "ZIP entry exceeds the 16 MB limit.", fi.Name);
+                                    return false;
+                                }
+                                if (cumulativeBytes > PackageInspector.MaxZipTotalNcdFscBytes) {
+                                    failureNotice = new InspectedNotice("ErrPkgZipTotalTooLarge", "ZIP uncompressed total size exceeds limit.", "32");
+                                    return false;
+                                }
+                                es.Write(buffer, 0, read);
+                                if (ms.Length > PackageInspector.MaxPayloadBytes) {
+                                    failureNotice = new InspectedNotice("ErrPkgTooLarge", "Payload exceeds the 16 MB limit.");
+                                    return false;
+                                }
+                            }
+                        }
                     }
                 }
-                return ms.ToArray();
+                if (ms.Length > PackageInspector.MaxPayloadBytes) {
+                    failureNotice = new InspectedNotice("ErrPkgTooLarge", "Payload exceeds the 16 MB limit.");
+                    return false;
+                }
+                zipBytes = ms.ToArray();
+                return true;
             }
         }
 
@@ -2948,7 +3043,7 @@ namespace Bridge.SfaPatch
                     LastResult.error = e.Error.Message;
                 }
 
-                bool optApplyFailed = false;
+                bool optSyncFailed = false;
                 if (action == "Apply" && LastResult != null && LastResult.ok) {
                     if (chkDeployIncludeOpt.Checked) {
                         try {
@@ -2960,7 +3055,7 @@ namespace Bridge.SfaPatch
                             });
                         }
                         catch (Exception ex) {
-                            optApplyFailed = true;
+                            optSyncFailed = true;
                             CaptureOptimizeError(ex);
                         }
                         RefreshOptimizeStatus();
@@ -2977,6 +3072,7 @@ namespace Bridge.SfaPatch
                                 optimizer.RestoreAll(false);
                             }
                             catch (Exception ex) {
+                                optSyncFailed = true;
                                 CaptureOptimizeError(ex);
                             }
                             RefreshOptimizeStatus();
@@ -2986,9 +3082,11 @@ namespace Bridge.SfaPatch
                                     optimizer.RestoreAll(true);
                                 }
                                 catch (Exception ex) {
+                                    optSyncFailed = true;
                                     CaptureOptimizeError(ex);
                                 }
                             } else {
+                                optSyncFailed = true;
                                 CaptureOptimizeError(new OptimizationBackupCorruptException("Corrupt optimization backup."));
                             }
                             RefreshOptimizeStatus();
@@ -2997,7 +3095,7 @@ namespace Bridge.SfaPatch
                 }
 
                 RenderResult(LastResult);
-                if (optApplyFailed) {
+                if (optSyncFailed) {
                     status.ForeColor = StatusRed;
                     status.Text = InstallerText.Get(lastOptStatusKey);
                 }
@@ -3011,7 +3109,7 @@ namespace Bridge.SfaPatch
                     if (!userSelectedTab && (LastResult == null || !LastResult.ok || LastResult.canInstall)) {
                         SelectTabInternal(2);
                     }
-                } else if (action == "Apply" && LastResult != null && LastResult.ok && wasUnpatched && !optApplyFailed) {
+                } else if (action == "Apply" && LastResult != null && LastResult.ok && wasUnpatched && !optSyncFailed) {
                     SelectTabInternal(0);
                 }
 

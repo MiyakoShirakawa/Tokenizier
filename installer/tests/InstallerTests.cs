@@ -718,6 +718,26 @@ internal static class InstallerTests
                             "Verify tab renders WarnPkgCertSoon 3 args without raw placeholders in "+code);
                     }
 
+                    Check(InstallerText.LocalizeRuntimeKind("KdsToken")==InstallerText.Get("BagPill_Kds"),
+                        "LocalizeRuntimeKind maps KdsToken to BagPill_Kds across languages");
+                    string[] tooManyFiles=new string[PackageInspector.MaxZipEntriesFsc+1];
+                    for(int fi=0;fi<tooManyFiles.Length;fi++) tooManyFiles[fi]=Path.Combine(root,"dummy-"+fi+".json");
+                    window.InspectFilesForTest(tooManyFiles);
+                    Check(window.LastInspectReport!=null && !window.LastInspectReport.IsValid &&
+                        window.LastInspectReport.ErrorItems.Any(ei=>ei.Code=="ErrPkgZipTooMany"),
+                        "Multi-file Verify rejects archives exceeding 256 files before zipping");
+                    string normalVerifyFile=Path.Combine(root,"verify-normal.json");
+                    File.WriteAllText(normalVerifyFile,sampleSfa,new UTF8Encoding(false));
+                    string oversizedVerifyFile=Path.Combine(root,"verify-oversized.fsc");
+                    using(FileStream fs=new FileStream(oversizedVerifyFile,FileMode.Create,FileAccess.Write,FileShare.None)) {
+                        fs.SetLength((long)PackageInspector.MaxPayloadBytes+1024);
+                    }
+                    window.InspectFilesForTest(new[] {normalVerifyFile,oversizedVerifyFile});
+                    Check(window.LastInspectReport!=null && !window.LastInspectReport.IsValid &&
+                        window.LastInspectReport.ErrorItems.Any(ei=>ei.Code=="ErrPkgZipEntryTooLarge"),
+                        "Multi-file Verify rejects oversized files cleanly without reading into memory");
+                    File.Delete(oversizedVerifyFile);
+
                     window.SelectTab(3);
                     Check(window.ActiveTabIndex==3,"SelectTab(3) switches to Optimize tab");
                     window.TriggerOptimizeApplyForTest();
