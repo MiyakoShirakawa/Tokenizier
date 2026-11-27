@@ -427,20 +427,21 @@ internal static class InstallerTests
                 "ErrOptFailed","ErrNotIstaDir","ErrNetworkDrive","ErrUnsupportedStructure","ErrBusy","ErrPowerShell","ErrGeneric",
                 "ErrPkgPathEmpty","ErrPkgPathInvalid","ErrPkgNotFound","ErrPkgReparse","ErrPkgEmpty","ErrPkgTooLarge","ErrPkgReadFail",
                 "ErrPkgPemInvalid","ErrPkgUnknownFormat","ErrPkgJsonInvalid","ErrPkgJsonSchema","ErrPkgIsRequest","ErrPkgVinConflict",
-                "ErrPkgVinMissing","ErrPkgVinMismatch","ErrPkgSec4DiagVinMissing","ErrPkgSec4DiagCertMissing","ErrPkgSec4DiagChainEmpty",
-                "ErrPkgScVinMissing","ErrPkgScNoNcd","ErrPkgScItemInvalid","ErrPkgScTargetMissing","ErrPkgEcuValErrCode","ErrPkgEcuValNoItems",
+                "ErrPkgVinMissing","ErrPkgVinMismatch","ErrPkgSec4DiagVinMissing","ErrPkgSec4DiagCertMissing","ErrPkgSec4DiagChainMissing","ErrPkgSec4DiagChainEmpty",
+                "ErrPkgScVinMissing","ErrPkgScNoNcd","ErrPkgScItemInvalid","ErrPkgScTargetMissing","ErrPkgScEmptyNcd","ErrPkgEcuValErrCode","ErrPkgEcuValNoItems",
                 "ErrPkgStatusFail","ErrPkgTokenVinMissing","ErrPkgTokenVersion","ErrPkgTokenStatusOverall","ErrPkgTokenNoPkg",
                 "ErrPkgTokenEmptyPkg","ErrPkgTokenItemInvalid","ErrPkgTokenMissingFeature","ErrPkgZipEmpty","ErrPkgZipTooMany",
                 "ErrPkgZipEntryPath","ErrPkgZipEntryTooLarge","ErrPkgZipTotalTooLarge","ErrPkgZipEmptyNcd","ErrPkgZipNoNcd",
-                "ErrPkgZipNoFiles","ErrPkgZipInvalid","ErrPkgZipBadUtf8","ErrPkgXmlInvalid","ErrPkgXmlAppMismatch","ErrPkgXmlUiMismatch",
+                "ErrPkgZipNoFiles","ErrPkgZipUnknownEntry","ErrPkgZipInvalid","ErrPkgZipBadUtf8","ErrPkgXmlInvalid","ErrPkgXmlAppMismatch","ErrPkgXmlUiMismatch",
                 "ErrPkgFscInvalid","ErrPkgFscTooShort","ErrPkgFscNeedCert","ErrPkgFscBadSig","ErrPkgCertInvalid",
                 "ErrPkgCertNotYetValid","ErrPkgCertExpired",
-                "WarnPkgScEmptyNcd","WarnPkgNonZeroOverall","WarnPkgNoFpXml","WarnPkgCertSoon","WarnPkgCertUnparsed",
+                "WarnPkgNonZeroOverall","WarnPkgNoFpXml","WarnPkgCertSoon","WarnPkgCertUnparsed",
                 "PkgLabelKind","PkgLabelValid","PkgLabelVin","PkgLabelItems","PkgLabelStatus","PkgLabelTargets",
                 "PkgLabelCert","PkgLabelErrors","PkgLabelWarnings","PkgValidYes","PkgValidNo","PkgVinMatch","PkgVinMismatch","PkgMoreCount",
                 "PkgKind_Unknown","PkgKind_SfaToken","PkgKind_KdsOffline","PkgKind_ProgrammingProtection","PkgKind_Sec4Diag",
                 "PkgKind_SecureCodingJson","PkgKind_SecureCodingNcdZip","PkgKind_EcuValidation","PkgKind_FscSwt","PkgKind_X509Certificate",
-                "PkgCert_NotApplicable","PkgCert_Valid","PkgCert_ExpiringSoon","PkgCert_Expired","PkgCert_Invalid"
+                "PkgCert_NotApplicable","PkgCert_Valid","PkgCert_ExpiringSoon","PkgCert_NotYetValid","PkgCert_Expired","PkgCert_Invalid",
+                "PkgCertRole_leaf","PkgCertRole_chain","PkgCertRole_pem","PkgCertRole_x509","PkgCertRole_fsc","PkgCertRole_ecu"
             };
             string[] forbidden={
                 "バックエンド","Telemetry","telemetry","fallback","legacy","兼容层","内部异常","StackTrace",
@@ -509,7 +510,7 @@ internal static class InstallerTests
                         Controls(window).OfType<Label>().Any(l=>l.Text=="模块证书校验") &&
                         Controls(window).OfType<Label>().Any(l=>l.Text=="FSC / SWT 导入") &&
                         Controls(window).OfType<Label>().Any(l=>l.Text=="KDS 离线防盗") &&
-                        Controls(window).OfType<Label>().Any(l=>l.Text=="HDD 导航证书"),
+                        Controls(window).OfType<Label>().Any(l=>l.Text=="HDD 导航 FSC"),
                         "UI shows ZH labels for Modules 7, 8, 9, 10, 11");
                     Check(Controls(window).OfType<Button>().Any(b=>b.Text=="补丁") &&
                         Controls(window).OfType<Button>().Any(b=>b.Text=="优化") &&
@@ -589,7 +590,8 @@ internal static class InstallerTests
 
                     DateTime utcNow=DateTime.UtcNow;
                     byte[] soonDer=BuildExpiringSoonCertDer(utcNow.AddDays(-5),utcNow.AddDays(3));
-                    string soonSec4Json="{\"vin17\":\"WBA12345678901234\",\"certificate\":\""+Convert.ToBase64String(soonDer)+"\",\"certificateChain\":[]}";
+                    string soonB64=Convert.ToBase64String(soonDer);
+                    string soonSec4Json="{\"vin17\":\"WBA12345678901234\",\"certificate\":\""+soonB64+"\",\"certificateChain\":[\""+soonB64+"\"]}";
                     window.SetToolsInputsForTest(soonSec4Json,"WBA12345678901234");
                     window.TriggerTextInspectForTest();
                     foreach(string code in new[] {"en-US","ja-JP","zh-CN"}) {

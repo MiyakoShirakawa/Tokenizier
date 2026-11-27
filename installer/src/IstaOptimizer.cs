@@ -46,20 +46,17 @@ namespace Bridge.SfaPatch
         public OptimizationGroupState State { get; private set; }
         public int MatchedCount { get; private set; }
         public int TotalCount { get; private set; }
-        public int BackedUpCount { get; private set; }
 
         public OptimizationGroupStatus(
             OptimizationGroupId groupId,
             OptimizationGroupState state,
             int matchedCount,
-            int totalCount,
-            int backedUpCount)
+            int totalCount)
         {
             GroupId = groupId;
             State = state;
             MatchedCount = matchedCount;
             TotalCount = totalCount;
-            BackedUpCount = backedUpCount;
         }
     }
 
@@ -180,11 +177,6 @@ namespace Bridge.SfaPatch
             this.enforcePrivateTree = enforcePrivateTree;
         }
 
-        public string BackupFilePath
-        {
-            get { return backupPath; }
-        }
-
         public static string GetDefaultBackupPath()
         {
             string programData = Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData);
@@ -202,7 +194,6 @@ namespace Bridge.SfaPatch
 
         public OptimizationGroupStatus[] GetGroupStatuses()
         {
-            Dictionary<string, BackupRecord> backup = TryLoadBackupNoThrow();
             OptimizationGroupId[] groups = (OptimizationGroupId[])Enum.GetValues(typeof(OptimizationGroupId));
             OptimizationGroupStatus[] result = new OptimizationGroupStatus[groups.Length];
 
@@ -210,15 +201,11 @@ namespace Bridge.SfaPatch
                 OptimizationGroupId gid = groups[g];
                 IList<OptimizationEntry> entries = GetEntriesForGroup(gid);
                 int matched = 0;
-                int backedUp = 0;
                 for (int i = 0; i < entries.Count; i++) {
                     OptimizationEntry entry = entries[i];
                     RegistryValueSnapshot snap;
                     if (store.TryGetValue(entry.KeyName, out snap) && IsTargetMatched(snap, entry.TargetValue)) {
                         matched++;
-                    }
-                    if (backup.ContainsKey(entry.KeyName)) {
-                        backedUp++;
                     }
                 }
 
@@ -227,7 +214,7 @@ namespace Bridge.SfaPatch
                 else if (matched == entries.Count) state = OptimizationGroupState.Enabled;
                 else state = OptimizationGroupState.Partial;
 
-                result[g] = new OptimizationGroupStatus(gid, state, matched, entries.Count, backedUp);
+                result[g] = new OptimizationGroupStatus(gid, state, matched, entries.Count);
             }
 
             return result;
@@ -282,43 +269,6 @@ namespace Bridge.SfaPatch
                 written++;
             }
             return written;
-        }
-
-        public int RestoreGroups(IEnumerable<OptimizationGroupId> groups)
-        {
-            if (groups == null) return 0;
-            EnsureIstaNotRunning();
-
-            HashSet<OptimizationGroupId> groupSet = new HashSet<OptimizationGroupId>(groups);
-            if (groupSet.Count == 0 || !File.Exists(backupPath)) return 0;
-
-            using (PathGuard guard = new PathGuard()) {
-                EnsureBackupDirectorySafe(guard);
-
-                Dictionary<string, BackupRecord> backup = LoadBackupStrict(guard);
-                if (backup.Count == 0) return 0;
-
-                int restored = 0;
-                for (int i = 0; i < Entries.Length; i++) {
-                    OptimizationEntry entry = Entries[i];
-                    if (!groupSet.Contains(entry.GroupId)) continue;
-                    BackupRecord record;
-                    if (backup.TryGetValue(entry.KeyName, out record)) {
-                        store.RestoreValue(entry.KeyName, record.ToSnapshot());
-                        backup.Remove(entry.KeyName);
-                        restored++;
-                    }
-                }
-
-                if (restored > 0) {
-                    if (backup.Count == 0) {
-                        DeleteBackupFile(guard);
-                    } else {
-                        SaveBackupAtomic(guard, backup);
-                    }
-                }
-                return restored;
-            }
         }
 
         public int RestoreAll()
@@ -485,14 +435,6 @@ namespace Bridge.SfaPatch
         {
             if (!File.Exists(backupPath)) return;
             guard.Delete(backupPath);
-        }
-
-        public static bool IsCurrentProcessElevated()
-        {
-            using (WindowsIdentity id = WindowsIdentity.GetCurrent()) {
-                WindowsPrincipal principal = new WindowsPrincipal(id);
-                return principal.IsInRole(WindowsBuiltInRole.Administrator);
-            }
         }
 
         private sealed class BackupRecord

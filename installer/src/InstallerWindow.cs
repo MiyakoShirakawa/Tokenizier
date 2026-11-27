@@ -95,7 +95,7 @@ namespace Bridge.SfaPatch
                 case "Mod_EcuValidation": zh = "模块证书校验"; en = "ECU Cert Validation"; ja = "ECU 証明書検証"; break;
                 case "Mod_FscImport": zh = "FSC / SWT 导入"; en = "FSC / SWT Import"; ja = "FSC / SWT 取込"; break;
                 case "Mod_KdsOffline": zh = "KDS 离线防盗"; en = "KDS Offline"; ja = "KDS オフライン"; break;
-                case "Mod_HddNavFsc": zh = "HDD 导航证书"; en = "HDD Nav FSC"; ja = "HDD ナビ FSC"; break;
+                case "Mod_HddNavFsc": zh = "HDD 导航 FSC"; en = "HDD Nav FSC"; ja = "HDD ナビ FSC"; break;
 
                 case "OptEnetTitle": zh = "ENET 网线编程解锁"; en = "Enable ENET Programming"; ja = "ENET ケーブルプログラミング有効化"; break;
                 case "OptQuickTitle": zh = "显示隐藏安全与 FSC 入口"; en = "Show Hidden Security & FSC Actions"; ja = "非表示の安全・FSC メニュー表示"; break;
@@ -174,8 +174,16 @@ namespace Bridge.SfaPatch
                 case "PkgCert_NotApplicable": zh = "无"; en = "None"; ja = "なし"; break;
                 case "PkgCert_Valid": zh = "有效"; en = "Valid"; ja = "有効"; break;
                 case "PkgCert_ExpiringSoon": zh = "即将过期"; en = "Expiring Soon"; ja = "期限間近"; break;
+                case "PkgCert_NotYetValid": zh = "尚未生效"; en = "Not Yet Valid"; ja = "有効期間前"; break;
                 case "PkgCert_Expired": zh = "已过期"; en = "Expired"; ja = "期限切れ"; break;
                 case "PkgCert_Invalid": zh = "格式无效"; en = "Invalid"; ja = "不正"; break;
+
+                case "PkgCertRole_leaf": zh = "终端证书"; en = "Device Cert"; ja = "本体証明書"; break;
+                case "PkgCertRole_chain": zh = "证书链 #{0}"; en = "Chain #{0}"; ja = "チェーン #{0}"; break;
+                case "PkgCertRole_pem": zh = "PEM 证书"; en = "PEM Cert"; ja = "PEM 証明書"; break;
+                case "PkgCertRole_x509": zh = "X.509 证书"; en = "X.509 Cert"; ja = "X.509 証明書"; break;
+                case "PkgCertRole_fsc": zh = "FSC 签名证书"; en = "FSC Cert"; ja = "FSC 証明書"; break;
+                case "PkgCertRole_ecu": zh = "ECU #{0}"; en = "ECU #{0}"; ja = "ECU #{0}"; break;
 
                 case "PkgLabelKind": zh = "类型"; en = "Type"; ja = "種別"; break;
                 case "PkgLabelValid": zh = "状态"; en = "Status"; ja = "判定"; break;
@@ -201,53 +209,55 @@ namespace Bridge.SfaPatch
                 case "ErrPkgReadFail": zh = "无法读取文件，请检查占用或权限。"; en = "Could not read file; check permissions."; ja = "ファイルを読み取れません。権限やロック状態を確認してください。"; break;
                 case "ErrPkgPemInvalid": zh = "PEM 证书内容无效。"; en = "Invalid PEM certificate."; ja = "PEM 証明書の形式が正しくありません。"; break;
                 case "ErrPkgUnknownFormat": zh = "无法识别的内容格式，请提供有效响应文件。"; en = "Unrecognized format; provide a valid response file."; ja = "対応していない形式です。有効な応答データを指定してください。"; break;
-                case "ErrPkgJsonInvalid": zh = "JSON 格式无效，请确认内容完整无误。"; en = "Invalid JSON syntax; verify full content."; ja = "JSON 構文が不正です。データを確認してください。"; break;
-                case "ErrPkgJsonSchema": zh = "该 JSON 不符合任何支持的离线响应结构。"; en = "JSON does not match any supported offline response schema."; ja = "対応するオフライン応答データ形式ではありません。"; break;
+                case "ErrPkgJsonInvalid": zh = "文本格式无效，请确认内容完整无误。"; en = "Invalid syntax; verify full content."; ja = "データ形式が不正です。内容を確認してください。"; break;
+                case "ErrPkgJsonSchema": zh = "该文件不符合支持的离线响应格式。"; en = "Payload does not match any supported offline response format."; ja = "対応するオフライン応答形式ではありません。"; break;
                 case "ErrPkgIsRequest": zh = "这是请求文件，不是服务器下发的响应数据包。"; en = "This is a request file, not a response package."; ja = "これは応答データではなく要求ファイルです。"; break;
                 case "ErrPkgVinConflict": zh = "包内存在不一致的车架号：{0} 与 {1}。"; en = "Conflicting VIN17 values found: {0} vs {1}."; ja = "パッケージ内の車台番号が矛盾しています：{0} / {1}。"; break;
                 case "ErrPkgVinMissing": zh = "需要核对车架号 {0}，但数据包内未包含车架号。"; en = "Expected VIN {0}, but the package contains no VIN."; ja = "車台番号 {0} の確認が必要ですが、データ内に含まれていません。"; break;
                 case "ErrPkgVinMismatch": zh = "车架号不匹配：预期 {0}，包内为 {1}。"; en = "VIN mismatch: expected {0}, found {1}."; ja = "車台番号が一致しません（指定：{0}、データ内：{1}）。"; break;
-                case "ErrPkgSec4DiagVinMissing": zh = "Sec4Diag 响应缺少 vin17 字段。"; en = "Sec4Diag response is missing vin17."; ja = "Sec4Diag 応答に vin17 がありません。"; break;
-                case "ErrPkgSec4DiagCertMissing": zh = "Sec4Diag 响应缺少证书内容。"; en = "Sec4Diag response is missing certificate data."; ja = "Sec4Diag 応答に証明書データがありません。"; break;
-                case "ErrPkgSec4DiagChainEmpty": zh = "证书链第 {0} 项为空。"; en = "Certificate chain entry #{0} is empty."; ja = "証明書チェーンの {0} 番目が空です。"; break;
-                case "ErrPkgScVinMissing": zh = "安全设码响应缺少 VIN17。"; en = "SecureCoding response is missing VIN17."; ja = "セキュアコーディング応答に VIN17 がありません。"; break;
-                case "ErrPkgScNoNcd": zh = "安全设码响应缺少 signedNcd 数据。"; en = "SecureCoding response contains no signedNcd items."; ja = "セキュアコーディング応答に signedNcd データがありません。"; break;
-                case "ErrPkgScItemInvalid": zh = "signedNcd 第 {0} 项格式无效。"; en = "signedNcd[{0}] is invalid."; ja = "signedNcd[{0}] の形式が不正です。"; break;
-                case "ErrPkgScTargetMissing": zh = "signedNcd 第 {0} 项缺少模块标识。"; en = "signedNcd[{0}] lacks module identifiers."; ja = "signedNcd[{0}] にモジュール識別子がありません。"; break;
-                case "ErrPkgEcuValErrCode": zh = "ECU 证书响应返回错误码 {0}。"; en = "ECU validation returned error code {0}."; ja = "ECU 証明書応答がエラーコード {0} を返しました。"; break;
-                case "ErrPkgEcuValNoItems": zh = "ECU 证书响应内没有证书或绑定项。"; en = "ECU validation response contains no certificates or bindings."; ja = "ECU 証明書応答に証明書・バインディング情報がありません。"; break;
+                case "ErrPkgSec4DiagVinMissing": zh = "诊断认证响应缺少车架号。"; en = "Diagnostic auth response is missing VIN."; ja = "診断認証応答に車台番号がありません。"; break;
+                case "ErrPkgSec4DiagCertMissing": zh = "诊断认证响应缺少主证书。"; en = "Diagnostic auth response is missing certificate data."; ja = "診断認証応答に証明書データがありません。"; break;
+                case "ErrPkgSec4DiagChainMissing": zh = "诊断认证响应缺少有效证书链。"; en = "Diagnostic auth response is missing certificate chain."; ja = "診断認証応答に証明書チェーンがありません。"; break;
+                case "ErrPkgSec4DiagChainEmpty": zh = "证书链第 {0} 项为空。"; en = "Certificate chain item #{0} is empty."; ja = "証明書チェーンの {0} 番目が空です。"; break;
+                case "ErrPkgScVinMissing": zh = "安全设码响应缺少车架号。"; en = "Secure coding response is missing VIN."; ja = "セキュアコーディング応答に車台番号がありません。"; break;
+                case "ErrPkgScNoNcd": zh = "安全设码响应缺少设码数据条目。"; en = "Secure coding response contains no coding entries."; ja = "セキュアコーディング応答にコーディングデータがありません。"; break;
+                case "ErrPkgScItemInvalid": zh = "设码数据第 {0} 项格式无效。"; en = "Coding entry #{0} is invalid."; ja = "コーディングデータ {0} 番目の形式が不正です。"; break;
+                case "ErrPkgScTargetMissing": zh = "设码数据第 {0} 项缺少完整模块识别码。"; en = "Coding entry #{0} lacks complete module identifiers."; ja = "コーディングデータ {0} 番目にモジュール識別子が不足しています。"; break;
+                case "ErrPkgScEmptyNcd": zh = "设码数据第 {0} 项数据内容为空。"; en = "Coding entry #{0} has empty payload."; ja = "コーディングデータ {0} 番目のデータが空です。"; break;
+                case "ErrPkgEcuValErrCode": zh = "模块证书响应返回错误码 {0}。"; en = "ECU validation returned error code {0}."; ja = "ECU 証明書応答がエラーコード {0} を返しました。"; break;
+                case "ErrPkgEcuValNoItems": zh = "模块证书响应内没有证书或绑定项。"; en = "ECU validation response contains no certificates or bindings."; ja = "ECU 証明書応答に証明書・バインディング情報がありません。"; break;
                 case "ErrPkgStatusFail": zh = "数据包状态标记为失败（{0}）。"; en = "Package status indicates failure ({0})."; ja = "パッケージ状態が失敗を示しています（{0}）。"; break;
-                case "ErrPkgTokenVinMissing": zh = "令牌响应缺少 VIN17。"; en = "Token response is missing VIN17."; ja = "トークン応答に VIN17 がありません。"; break;
-                case "ErrPkgTokenVersion": zh = "令牌响应缺少整数格式的 MessageFormatVersion（1 或 2）。"; en = "Token response requires integer MessageFormatVersion (1 or 2)."; ja = "トークン応答には整数の MessageFormatVersion（1 または 2）が必要です。"; break;
-                case "ErrPkgTokenStatusOverall": zh = "令牌响应缺少整数形式的 Status.Overall。"; en = "Token response requires Status with integer Overall."; ja = "トークン応答には整数 Overall を含む Status が必要です。"; break;
-                case "ErrPkgTokenNoPkg": zh = "令牌响应缺少 TokenPackage 数组。"; en = "Token response is missing TokenPackage array."; ja = "トークン応答に TokenPackage 配列がありません。"; break;
-                case "ErrPkgTokenEmptyPkg": zh = "TokenPackage 数组为空。"; en = "TokenPackage array is empty."; ja = "TokenPackage 配列が空です。"; break;
-                case "ErrPkgTokenItemInvalid": zh = "TokenPackage 第 {0} 项格式无效。"; en = "TokenPackage[{0}] is invalid."; ja = "TokenPackage[{0}] の形式が不正です。"; break;
-                case "ErrPkgTokenMissingFeature": zh = "TokenPackage 第 {0} 项缺少 Feature 字段。"; en = "TokenPackage[{0}] is missing Feature."; ja = "TokenPackage[{0}] に Feature がありません。"; break;
+                case "ErrPkgTokenVinMissing": zh = "令牌响应缺少车架号。"; en = "Token response is missing VIN."; ja = "トークン応答に車台番号がありません。"; break;
+                case "ErrPkgTokenVersion": zh = "令牌响应版本号无效。"; en = "Token response format version is invalid."; ja = "トークン応答のバージョン番号が不正です。"; break;
+                case "ErrPkgTokenStatusOverall": zh = "令牌响应缺少有效的总体状态信息。"; en = "Token response is missing valid status information."; ja = "トークン応答に有効なステータス情報がありません。"; break;
+                case "ErrPkgTokenNoPkg": zh = "令牌响应缺少令牌列表。"; en = "Token response is missing token list."; ja = "トークン応答にトークン一覧がありません。"; break;
+                case "ErrPkgTokenEmptyPkg": zh = "令牌列表为空。"; en = "Token list is empty."; ja = "トークン一覧が空です。"; break;
+                case "ErrPkgTokenItemInvalid": zh = "令牌列表第 {0} 项格式或内容不完整。"; en = "Token item #{0} is invalid or incomplete."; ja = "トークン {0} 番目の形式または内容が不正です。"; break;
+                case "ErrPkgTokenMissingFeature": zh = "令牌列表第 {0} 项缺少功能编号。"; en = "Token item #{0} is missing feature identifier."; ja = "トークン {0} 番目に機能番号がありません。"; break;
                 case "ErrPkgZipEmpty": zh = "ZIP 压缩包内没有文件。"; en = "ZIP archive is empty."; ja = "ZIP アーカイブが空です。"; break;
                 case "ErrPkgZipTooMany": zh = "ZIP 压缩包条目数超出上限（最多 {0} 项）。"; en = "ZIP archive exceeds maximum entry count ({0})."; ja = "ZIP 内のファイル数が上限（{0} 件）を超えています。"; break;
                 case "ErrPkgZipEntryPath": zh = "压缩包内存在不安全或无效的路径名（{0}）。"; en = "ZIP archive contains an unsafe or invalid path ({0})."; ja = "ZIP 内に不正なパス（{0}）が含まれています。"; break;
                 case "ErrPkgZipEntryTooLarge": zh = "压缩包内单个文件超出 16 MB 上限（{0}）。"; en = "ZIP entry exceeds the 16 MB limit ({0})."; ja = "ZIP 内のファイル（{0}）が 16 MB 上限を超えています。"; break;
                 case "ErrPkgZipTotalTooLarge": zh = "压缩包解压总大小超出 16 MB 上限。"; en = "ZIP uncompressed total size exceeds the 16 MB limit."; ja = "ZIP 展開後の合計サイズが 16 MB 上限を超えています。"; break;
-                case "ErrPkgZipEmptyNcd": zh = "压缩包内的 NCD 文件为空（{0}）。"; en = "Empty .ncd file inside archive ({0})."; ja = "ZIP 内の NCD ファイルが空です（{0}）。"; break;
-                case "ErrPkgZipNoNcd": zh = "压缩包内没有有效的 NCD 文件。"; en = "Archive contains no valid .ncd files."; ja = "ZIP 内に有効な NCD ファイルがありません。"; break;
+                case "ErrPkgZipEmptyNcd": zh = "压缩包内的设码文件为空（{0}）。"; en = "Empty coding file inside archive ({0})."; ja = "ZIP 内のコーディングファイルが空です（{0}）。"; break;
+                case "ErrPkgZipNoNcd": zh = "压缩包内没有有效的设码文件。"; en = "Archive contains no valid coding files."; ja = "ZIP 内に有効なコーディングファイルがありません。"; break;
                 case "ErrPkgZipNoFiles": zh = "压缩包内未找到可识别的响应文件。"; en = "ZIP archive contains no recognized response files."; ja = "ZIP 内に認識可能な応答ファイルがありません。"; break;
-                case "ErrPkgZipInvalid": zh = "ZIP 压缩包已损坏或无法读取。"; en = "ZIP archive is corrupted or unreadable."; ja = "ZIP アーカイブが破損しているか読み取れません。"; break;
-                case "ErrPkgZipBadUtf8": zh = "压缩包内文本编码不是有效的 UTF-8。"; en = "Archive text entry is not valid UTF-8."; ja = "ZIP 内のテキストが正しい UTF-8 ではありません。"; break;
+                case "ErrPkgZipUnknownEntry": zh = "设码压缩包包含无法识别的文件（{0}）。"; en = "Coding archive contains unsupported file ({0})."; ja = "コーディングアーカイブに非対応ファイル（{0}）が含まれています。"; break;
+                case "ErrPkgZipInvalid": zh = "ZIP 压缩包已损坏或结构无效。"; en = "ZIP archive is corrupted or invalid."; ja = "ZIP アーカイブが破損しているか無効です。"; break;
+                case "ErrPkgZipBadUtf8": zh = "压缩包内文本编码格式无效。"; en = "Archive text entry encoding is invalid."; ja = "ZIP 内のテキスト文字コードが不正です。"; break;
                 case "ErrPkgXmlInvalid": zh = "XML 内容格式无效或包含禁止声明。"; en = "XML content is invalid or contains prohibited declarations."; ja = "XML 構文が不正または禁止された宣言を含んでいます。"; break;
-                case "ErrPkgXmlAppMismatch": zh = "XML 的 applicationNo（{0}）与内嵌 FSC（{1}）不一致。"; en = "XML applicationNo ({0}) does not match embedded FSC ({1})."; ja = "XML の applicationNo（{0}）が内包 FSC（{1}）と一致しません。"; break;
-                case "ErrPkgXmlUiMismatch": zh = "XML 的 upgradeIndex（{0}）与内嵌 FSC（{1}）不一致。"; en = "XML upgradeIndex ({0}) does not match embedded FSC ({1})."; ja = "XML の upgradeIndex（{0}）が内包 FSC（{1}）と一致しません。"; break;
-                case "ErrPkgFscInvalid": zh = "FSC 激活码数据结构不完整或无效。"; en = "FSC activation payload is malformed or missing <fsc> data."; ja = "FSC アクティベーションデータが不正または不足しています。"; break;
+                case "ErrPkgXmlAppMismatch": zh = "应用编号（{0}）与内嵌激活码（{1}）不一致。"; en = "Application number ({0}) does not match embedded activation data ({1})."; ja = "アプリ番号（{0}）が内包データ（{1}）と一致しません。"; break;
+                case "ErrPkgXmlUiMismatch": zh = "升级索引（{0}）与内嵌激活码（{1}）不一致。"; en = "Upgrade index ({0}) does not match embedded activation data ({1})."; ja = "アップグレード番号（{0}）が内包データ（{1}）と一致しません。"; break;
+                case "ErrPkgFscInvalid": zh = "FSC 激活码数据结构不完整或无效。"; en = "FSC activation payload is malformed or incomplete."; ja = "FSC アクティベーションデータが不正または不足しています。"; break;
                 case "ErrPkgFscTooShort": zh = "二进制 FSC 长度不足（最小 179 字节）。"; en = "Binary FSC payload is shorter than minimum 179 bytes."; ja = "バイナリ FSC の長さが最小サイズ（179 バイト）未満です。"; break;
-                case "ErrPkgFscNeedCert": zh = "二进制 FSC 需要同包提供配套签名证书（.der/.cer/.crt）。"; en = "Binary .fsc requires a companion certificate (.der/.cer/.crt)."; ja = "バイナリ FSC には検証用証明書（.der/.cer/.crt）の同梱が必要です。"; break;
-                case "ErrPkgFscBadSig": zh = "FSC 的 RSA-MD5 签名未能通过证书校验。"; en = "FSC RSA-MD5 signature failed verification against the certificate."; ja = "FSC の RSA-MD5 署名が証明書で検証できませんでした。"; break;
+                case "ErrPkgFscNeedCert": zh = "二进制 FSC 需要同包提供配套签名证书（.der/.cer/.crt）。"; en = "Binary FSC requires a companion certificate (.der/.cer/.crt)."; ja = "バイナリ FSC には検証用証明書（.der/.cer/.crt）の同梱が必要です。"; break;
+                case "ErrPkgFscBadSig": zh = "FSC 签名未能通过证书校验。"; en = "FSC signature failed verification against the certificate."; ja = "FSC の署名が証明書で検証できませんでした。"; break;
                 case "ErrPkgCertInvalid": zh = "证书内容无效（{0}）。"; en = "Certificate data is invalid ({0})."; ja = "証明書データ（{0}）が不正です。"; break;
                 case "ErrPkgCertNotYetValid": zh = "证书“{0}”尚未生效（生效日 {1}）。"; en = "Certificate '{0}' is not yet valid (NotBefore {1})."; ja = "証明書「{0}」は有効期間前です（開始 {1}）。"; break;
                 case "ErrPkgCertExpired": zh = "证书“{0}”已过期（到期日 {1}）。"; en = "Certificate '{0}' has expired (NotAfter {1})."; ja = "証明書「{0}」は期限切れです（期限 {1}）。"; break;
 
-                case "WarnPkgScEmptyNcd": zh = "signedNcd 第 {0} 项数据为空。"; en = "signedNcd[{0}] contains empty ncd payload."; ja = "signedNcd[{0}] の NCD データが空です。"; break;
-                case "WarnPkgNonZeroOverall": zh = "返回状态 Overall={0}，部分项目可能未就绪。"; en = "Nonzero Overall={0}; some tokens may not apply."; ja = "ステータス Overall={0} のため一部適用されない可能性があります。"; break;
-                case "WarnPkgNoFpXml": zh = "NCD 压缩包缺少 fp.xml，部分车型可能需要车辆配置对照。"; en = "Precomputed NCD archive has no fp.xml."; ja = "NCD アーカイブに fp.xml が含まれていません。"; break;
+                case "WarnPkgNonZeroOverall": zh = "返回状态代码 {0}，部分项目可能未就绪。"; en = "Result code is {0}; some items may not apply."; ja = "結果コード {0} のため一部適用されない場合があります。"; break;
+                case "WarnPkgNoFpXml": zh = "设码压缩包未包含车辆配置档案。"; en = "Precomputed coding archive has no vehicle order file."; ja = "コーディングアーカイブに車両構成ファイルが含まれていません。"; break;
                 case "WarnPkgCertSoon": zh = "证书“{0}”将在 {1} 天内过期（{2}）。"; en = "Certificate '{0}' expires within {1} days ({2})."; ja = "証明書「{0}」は {1} 日以内に期限切れとなります（{2}）。"; break;
                 case "WarnPkgCertUnparsed": zh = "未能解析部分证书信息（{0}）。"; en = "Could not inspect certificate details ({0})."; ja = "証明書情報（{0}）の一部を読み取れませんでした。"; break;
 
@@ -1173,7 +1183,7 @@ namespace Bridge.SfaPatch
                 for (int i = 0; i < lastInspectReport.Certificates.Count; i++) {
                     InspectedCertInfo c = lastInspectReport.Certificates[i];
                     sb.AppendLine();
-                    sb.Append("  [").Append(c.Role).Append("] ")
+                    sb.Append("  [").Append(FormatCertRole(c.Role)).Append("] ")
                       .Append(InstallerText.Get("PkgCert_" + c.Validity.ToString(), c.Validity.ToString()))
                       .Append(" ").Append(c.NotAfterUtc.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture));
                 }
@@ -1189,6 +1199,21 @@ namespace Bridge.SfaPatch
             verifyResultBox.Text = sb.ToString();
         }
 
+        private static string FormatCertRole(string role)
+        {
+            if (String.IsNullOrEmpty(role)) return "";
+            if (role == "leaf" || role == "pem" || role == "x509" || role == "fsc") {
+                return InstallerText.Get("PkgCertRole_" + role, role);
+            }
+            if (role.StartsWith("chain:", StringComparison.Ordinal)) {
+                return String.Format(CultureInfo.InvariantCulture, InstallerText.Get("PkgCertRole_chain"), role.Substring(6));
+            }
+            if (role.StartsWith("ecu:", StringComparison.Ordinal)) {
+                return String.Format(CultureInfo.InvariantCulture, InstallerText.Get("PkgCertRole_ecu"), role.Substring(4));
+            }
+            return role;
+        }
+
         private static string FormatInspectedNotice(InspectedNotice item)
         {
             if (item == null) return "";
@@ -1200,6 +1225,11 @@ namespace Bridge.SfaPatch
                 try {
                     object[] objArgs = new object[item.Args.Length];
                     for (int i = 0; i < item.Args.Length; i++) objArgs[i] = item.Args[i] ?? "";
+                    if (item.Code == "ErrPkgCertInvalid" || item.Code == "ErrPkgCertNotYetValid" ||
+                        item.Code == "ErrPkgCertExpired" || item.Code == "WarnPkgCertSoon" ||
+                        item.Code == "WarnPkgCertUnparsed") {
+                        objArgs[0] = FormatCertRole(item.Args[0]);
+                    }
                     return String.Format(CultureInfo.InvariantCulture, tpl, objArgs);
                 }
                 catch (FormatException) {

@@ -107,9 +107,9 @@ ISTA 4.60 既定では `TherapyPlanModel::InitSwiActionsImmediate` / `InitAdditi
 ### 2.3 元値スナップショット保護と可逆復元仕様（`IstaOptimizer`）
 
 - **バックアップ保存先**：`%ProgramData%\BridgeMobility\IstaManualAuth\registry-optimization-backup.json`
-  - インストーラー既存の `PathGuard.CreatePrivateDirectory`＋`PathGuard.SetHighIntegrity`（およびリパースポイント拒否）で保護し、ISTA 配下の `_manual-auth-backup`（DLL パッチ復元専用）とは完全に分離する。
+  - インストーラー既存の `PathGuard.CreatePrivateTree`＋`PathGuard.VerifyPrivateTree`（およびリパースポイント拒否）で保護し、ISTA 配下の `_manual-auth-backup`（DLL パッチ復元専用）とは完全に分離する。
 - **初回値の無損記録**：各キーを最初に変更する直前に `{ keyName, existed, valueKind, value }` を記録する。複数回「適用」を押しても、既にバックアップへ記録済みのキーは初期スナップショットを上書きしない（冪等性）。
-- **可逆復元（Restore）**：グループ別復元または「全最適化を復元」を実行した場合、バックアップに `existed = true` とあるキーはその元の `valueKind`（`String` / `DWord` 等）および値へ正確に書き戻し、`existed = false` のキーは `DeleteValue(..., throwOnMissingValue: false)` により削除して適用前と完全同一のレジストリ状態へ戻す。
+- **可逆復元（Restore）**：一括復元（`RestoreAll`）を実行した場合、バックアップに `existed = true` とあるキーはその元の `valueKind`（`String` / `DWord` 等）および値へ正確に書き戻し、`existed = false` のキーは `DeleteValue(..., throwOnMissingValue: false)` により削除して適用前と完全同一のレジストリ状態へ戻す。
 - **実行中ガード**：`ISTAGUI` または `IstaOperation` プロセスが起動中の場合は書き込みを拒否し、設定不整合を防止する。
 - **状態判定**：グループ内の全キーが目標値（大文字・小文字不問の文字列一致）なら `Enabled`、すべて目標値でなければ `Disabled`、一部のみ一致なら `Partial` として一覧表示する。
 
@@ -149,7 +149,7 @@ ISTA 4.60 既定では `TherapyPlanModel::InitSwiActionsImmediate` / `InitAdditi
 ### 4.3 セキュリティ・境界防御（既存基準と完全統一）
 
 - ZIP 展開はすべてメモリ上（`ZipArchive`）での読み取り専用検査に留め、ディスク展開を行わない。
-- ZIP 内エントリは最大 **64 エントリ**、単体および総非圧縮サイズ上限 **16 MB**（テキスト／XML も `16 MB` 上限）を強制し、`..` やドライブ／ルート付きパス、不正制御文字を即座に拒否する。
+- ZIP 内エントリ上限は種別ごとの実行時基準に完全一致させ（NCD アーカイブ **512 エントリ**・FSC アーカイブ **256 エントリ**・KDS アーカイブ **64 エントリ**）、単体および総非圧縮サイズ上限 **16 MB**（テキスト／XML も `16 MB` 上限）、`..` やドライブ／ルート付きパス・不正制御文字の即時拒否、ならびに NCD アーカイブ内の未対応ファイル・重複 `.ncd` の拒否を実施する。
 - JSON は常に `StrictJson.ParseObject` により重複キーと構文エラーを拒否する。XML は必ず XXE 無効化（`DtdProcessing.Prohibit` + `XmlResolver = null`）で読み取る。
 
 ---

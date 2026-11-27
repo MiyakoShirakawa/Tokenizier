@@ -127,19 +127,15 @@ internal static class OptimizerTests
         });
         Check(applied2 == 20, "Idempotent second apply succeeds without overwriting initial backup");
 
-        int restoredDiag = opt.RestoreGroups(new OptimizationGroupId[] { OptimizationGroupId.DiagnosticEnhancements });
-        Check(restoredDiag == 4, "Partial restore handles DiagnosticEnhancements (4 keys)");
+        int restoredAll = opt.RestoreAll();
+        Check(restoredAll == 26, "RestoreAll restores all 26 backed-up keys");
+        Check(!File.Exists(backupPath), "Backup file deleted once empty after RestoreAll");
+        Check(!store.Data.ContainsKey("BMW.Rheingold.RheingoldSessionController.CircumventProgramingProhibitionPlus"),
+            "Newly added key absent after full restore");
         Check(object.Equals(store.Data["TesterGUI.HideUnknownFaults"].Value, "true"),
             "Original pre-existing string value restored cleanly");
         Check(!store.Data.ContainsKey("BMW.Rheingold.ISTAGUI.ShowHiddenDiagnosticObjects"),
             "Previously absent DiagnosticEnhancements key deleted upon restore");
-        Check(File.Exists(backupPath), "Remaining backups preserved after partial restore");
-
-        int restoredAll = opt.RestoreAll();
-        Check(restoredAll == 22, "RestoreAll restores remaining 22 backed-up keys");
-        Check(!File.Exists(backupPath), "Backup file deleted once empty after RestoreAll");
-        Check(!store.Data.ContainsKey("BMW.Rheingold.RheingoldSessionController.CircumventProgramingProhibitionPlus"),
-            "Newly added key absent after full restore");
         Check(store.Data["FASTAEnabled"].ValueKind == RegistryValueKind.DWord && object.Equals(store.Data["FASTAEnabled"].Value, 1),
             "Original DWord(1) FASTAEnabled restored losslessly after idempotent re-apply");
         Check(object.Equals(store.Data["BMW.Rheingold.Logging.HouseKeeping.Enabled"].Value, "False"),
@@ -266,5 +262,16 @@ internal static class OptimizerTests
         try { optJuncRestore.RestoreAll(); }
         catch (IOException) { restoreJuncBlocked = true; }
         Check(restoreJuncBlocked, "RestoreAll invokes EnsureBackupDirectorySafe and rejects junction ancestor");
+
+        MockRegistryStore privStore = new MockRegistryStore();
+        privStore.Data["FASTAEnabled"] = RegistryValueSnapshot.Present(RegistryValueKind.String, "true");
+        string privBackup = Path.Combine(tempRoot, "priv-parent", "priv-leaf", "registry-optimization-backup.json");
+        IstaOptimizer privOpt = new IstaOptimizer(privStore, privBackup, delegate { return false; }, true);
+        int privApplied = privOpt.ApplyGroups(new OptimizationGroupId[] { OptimizationGroupId.EnetProgramming });
+        Check(privApplied == 2 && File.Exists(privBackup),
+            "enforcePrivateTree=true creates private tree and writes protected backup JSON");
+        int privRestored = privOpt.RestoreAll();
+        Check(privRestored == 2 && !File.Exists(privBackup) && !privStore.Data.ContainsKey("BMW.Rheingold.RheingoldSessionController.CircumventProgramingProhibitionPlus"),
+            "enforcePrivateTree=true verifies private tree on RestoreAll and removes backup cleanly");
     }
 }
