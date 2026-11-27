@@ -453,7 +453,40 @@ internal static class CoreTests
         string nestedSub = Path.Combine(WorkbenchStorage.VehicleBagsRoot, vin, "nested");
         Directory.CreateDirectory(nestedSub);
         File.WriteAllText(Path.Combine(nestedSub, "dummy.txt"), "x");
-        Check(VehicleBagStore.ClearBag(vin) && VehicleBagStore.GetBag(vin) == null && VehicleBagStore.ClearAllBags() == 0,
+        string exportedBagZip = Path.Combine(bagInputs, "exported_bag.zip");
+        int exportedCount = VehicleBagStore.ExportBagArchive(vin, exportedBagZip);
+        Check(exportedCount >= 4 && File.Exists(exportedBagZip), "VehicleBagStore ExportBagArchive exports bag files to ZIP");
+        using (ZipArchive exZa = ZipFile.OpenRead(exportedBagZip)) {
+            Check(exZa.Entries.Count == exportedCount && exZa.GetEntry("bag.json") == null,
+                "ExportBagArchive excludes bag.json manifest and preserves payload count");
+        }
+
+        string bagReplyVin = "WBA76543210987654";
+        string bagReplyJson = "{\"VIN17\":\"" + bagReplyVin + "\",\"MessageFormatVersion\":2,\"Status\":{\"Overall\":0,\"Detailed\":[]},\"TokenPackage\":[{\"Feature\":\"0x001A\",\"DiagnosisAddress\":\"0x12\",\"TokenId\":\"1\",\"TokenRaw\":\"0xAA\",\"SigningCert\":\"0xBB\"}]}";
+        Check(VehicleBagStore.TrySaveVerifiedReply(bagReplyVin, "SfaPackage", bagReplyJson) &&
+              VehicleBagStore.GetBag(bagReplyVin) != null &&
+              VehicleBagStore.ListBagFiles(bagReplyVin).Length == 1,
+            "VehicleBagStore TrySaveVerifiedReply persists verified reply into VIN bag");
+
+        RequestHistoryStore.ClearAll();
+        byte[] histBytes1 = Encoding.UTF8.GetBytes("{\"vin17\":\"" + vin + "\",\"request\":\"first\"}");
+        byte[] histBytes2 = Encoding.UTF8.GetBytes("{\"vin17\":\"" + bagReplyVin + "\",\"request\":\"second\"}");
+        RequestHistoryStore.Record(vin, "Sec4Diag", "req1.json", "crp_subCA_4ISTA", histBytes1);
+        RequestHistoryStore.Record(bagReplyVin, "SfaPackage", "req2.json", "0x12:0x001A", histBytes2);
+        RequestHistoryStore.Record(vin, "Sec4Diag", "req1.json", "crp_subCA_4ISTA", histBytes1);
+        var histList = RequestHistoryStore.ListRecent();
+        Check(histList.Count == 2 && histList[0].Vin == vin && histList[1].Vin == bagReplyVin,
+            "RequestHistoryStore deduplicates identical requests and orders newest first");
+        string histExportPath = Path.Combine(bagInputs, "reexport_req1.json");
+        Check(RequestHistoryStore.ExportEntry(histList[0].Id, histExportPath) &&
+              File.ReadAllText(histExportPath) == Encoding.UTF8.GetString(histBytes1) &&
+              RequestHistoryStore.ReadPayloadText(histList[0].Id) == Encoding.UTF8.GetString(histBytes1),
+            "RequestHistoryStore exports and reads exact original request payload");
+        RequestHistoryStore.ClearAll();
+        Check(RequestHistoryStore.ListRecent().Count == 0, "RequestHistoryStore ClearAll removes recorded requests");
+
+        Check(VehicleBagStore.ClearBag(vin) && VehicleBagStore.ClearBag(bagReplyVin) &&
+              VehicleBagStore.GetBag(vin) == null && VehicleBagStore.ClearAllBags() == 0,
             "VehicleBagStore ClearBag removes nested directories and clears all bags");
     }
 

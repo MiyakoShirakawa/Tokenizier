@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.ComponentModel;
 using System.Diagnostics;
 using System.Globalization;
@@ -70,6 +71,23 @@ namespace Bridge.IstaManualAuth
             get { return Path.Combine(WorkbenchRoot, "Status"); }
         }
 
+        internal static string RecentRequestsRoot
+        {
+            get { return Path.Combine(WorkbenchRoot, "RecentRequests"); }
+        }
+
+        internal static string UserVehicleBagsRoot
+        {
+            get
+            {
+                if (!String.IsNullOrWhiteSpace(OverrideRootForTest)) {
+                    return Path.Combine(WorkbenchRoot, "UserVehicleBags");
+                }
+                string localAppData = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+                return Path.Combine(localAppData, CompanyDirName, WorkbenchDirName, "UserVehicleBags");
+            }
+        }
+
         internal static bool IsAdministrator()
         {
             try {
@@ -136,6 +154,7 @@ namespace Bridge.IstaManualAuth
                 EnsureDirectoryWithOptionalSddl(root, protectAcls ? SharedReadSddl : null, protectAcls ? HighIntegritySacl : null);
                 EnsureDirectoryWithOptionalSddl(VehicleBagsRoot, protectAcls ? SharedReadSddl : null, protectAcls ? HighIntegritySacl : null);
                 EnsureDirectoryWithOptionalSddl(RuntimeStatusRoot, protectAcls ? StatusWriteSddl : null, protectAcls ? MediumIntegritySacl : null);
+                EnsureDirectoryWithOptionalSddl(RecentRequestsRoot, protectAcls ? StatusWriteSddl : null, protectAcls ? MediumIntegritySacl : null);
                 return true;
             }
             catch (Exception) {
@@ -340,6 +359,293 @@ namespace Bridge.IstaManualAuth
                 if (c >= 0x20 && c <= 0x7E) sb.Append(c);
             }
             return sb.ToString().Trim();
+        }
+    }
+
+    internal sealed class RecentRequestEntry
+    {
+        internal string Id = String.Empty;
+        internal string Vin = String.Empty;
+        internal string Kind = String.Empty;
+        internal string DefaultFileName = String.Empty;
+        internal string TargetsSummary = String.Empty;
+        internal string Sha256 = String.Empty;
+        internal DateTime CreatedUtc = DateTime.MinValue;
+        internal int ByteCount;
+    }
+
+    internal static class RequestHistoryStore
+    {
+        private const int MaxEntries = 20;
+        private const int MaxPayloadBytes = 2 * 1024 * 1024;
+        private static readonly object HistoryGate = new object();
+
+        internal static void Record(string vin, string kind, string defaultFileName, string targetsSummary, byte[] payloadBytes)
+        {
+            if (payloadBytes == null || payloadBytes.Length == 0 || payloadBytes.Length > MaxPayloadBytes) return;
+            lock (HistoryGate) {
+                try {
+                    if (!WorkbenchStorage.TryEnsureSharedProtectedRoot()) {
+                        if (!WorkbenchStorage.IsAdministrator()) {
+                            string dir = WorkbenchStorage.RecentRequestsRoot;
+                            WorkbenchStorage.RejectReparseAncestors(dir);
+                            if (!Directory.Exists(dir)) return;
+                        } else {
+                            return;
+                        }
+                    }
+                    string root = WorkbenchStorage.RecentRequestsRoot;
+                    WorkbenchStorage.RejectReparseAncestors(root);
+                    if (!Directory.Exists(root)) Directory.CreateDirectory(root);
+
+                    string sha = ComputeSha256(payloadBytes);
+                    string cleanKind = SanitizeShort(kind, 40);
+                    string cleanVin = SanitizeVin(vin);
+                    string cleanFile = SanitizeFileName(defaultFileName);
+                    if (String.IsNullOrEmpty(cleanFile)) cleanFile = "request.json";
+                    string cleanTargets = SanitizeShort(targetsSummary, 160);
+
+                    IList<RecentRequestEntry> existing = ListRecentInternal(root);
+                    for (int i = 0; i < existing.Count; i++) {
+                        if (String.Equals(existing[i].Sha256, sha, StringComparison.OrdinalIgnoreCase) &&
+                            String.Equals(existing[i].Kind, cleanKind, StringComparison.OrdinalIgnoreCase)) {
+                            DeleteEntryFiles(root, existing[i].Id);
+                        }
+                    }
+
+                    DateTime now = DateTime.UtcNow;
+                    string id = now.Ticks.ToString("D20", CultureInfo.InvariantCulture) + "_" + Guid.NewGuid().ToString("N").Substring(0, 8);
+                    string reqPath = Path.Combine(root, id + ".req");
+                    string metaPath = Path.Combine(root, id + ".meta.json");
+
+                    JsonObject meta = new JsonObject();
+                    meta["schemaVersion"] = JsonValue.FromInt64(1);
+                    meta["id"] = JsonValue.FromString(id);
+                    meta["vin"] = JsonValue.FromString(cleanVin);
+                    meta["kind"] = JsonValue.FromString(cleanKind);
+                    meta["defaultFileName"] = JsonValue.FromString(cleanFile);
+                    meta["targetsSummary"] = JsonValue.FromString(cleanTargets);
+                    meta["sha256"] = JsonValue.FromString(sha);
+                    meta["createdUtc"] = JsonValue.FromString(now.ToString("o", CultureInfo.InvariantCulture));
+                    meta["byteCount"] = JsonValue.FromInt64(payloadBytes.Length);
+
+                    WorkbenchStorage.WriteProtectedFileAtomic(root, reqPath, payloadBytes);
+                    WorkbenchStorage.WriteProtectedFileAtomic(root, metaPath, new UTF8Encoding(false).GetBytes(meta.ToCompactString()));
+
+                    TrimOldEntries(root);
+                }
+                catch (Exception) { }
+            }
+        }
+
+        internal static IList<RecentRequestEntry> ListRecent()
+        {
+            lock (HistoryGate) {
+                string root = WorkbenchStorage.RecentRequestsRoot;
+                if (!Directory.Exists(root)) return new List<RecentRequestEntry>();
+                try {
+                    WorkbenchStorage.RejectReparseAncestors(root);
+                    return ListRecentInternal(root);
+                }
+                catch (Exception) {
+                    return new List<RecentRequestEntry>();
+                }
+            }
+        }
+
+        internal static bool ExportEntry(string id, string destinationPath)
+        {
+            if (!IsValidId(id) || String.IsNullOrWhiteSpace(destinationPath)) return false;
+            lock (HistoryGate) {
+                try {
+                    string root = WorkbenchStorage.RecentRequestsRoot;
+                    string reqPath = Path.Combine(root, id + ".req");
+                    WorkbenchStorage.EnsureChildPathSafe(root, reqPath);
+                    FileInfo fi = new FileInfo(reqPath);
+                    if (!fi.Exists || fi.Length <= 0 || fi.Length > MaxPayloadBytes || (fi.Attributes & FileAttributes.ReparsePoint) != 0) {
+                        return false;
+                    }
+                    string fullDest = Path.GetFullPath(destinationPath.Trim());
+                    WorkbenchStorage.RejectReparseAncestors(fullDest);
+                    string parent = Path.GetDirectoryName(fullDest);
+                    if (!String.IsNullOrEmpty(parent) && !Directory.Exists(parent)) {
+                        Directory.CreateDirectory(parent);
+                    }
+                    byte[] bytes = File.ReadAllBytes(fi.FullName);
+                    WorkbenchStorage.WriteProtectedFileAtomic(parent ?? Path.GetPathRoot(fullDest), fullDest, bytes);
+                    return true;
+                }
+                catch (Exception) {
+                    return false;
+                }
+            }
+        }
+
+        internal static string ReadPayloadText(string id)
+        {
+            if (!IsValidId(id)) return null;
+            lock (HistoryGate) {
+                try {
+                    string root = WorkbenchStorage.RecentRequestsRoot;
+                    string reqPath = Path.Combine(root, id + ".req");
+                    WorkbenchStorage.EnsureChildPathSafe(root, reqPath);
+                    FileInfo fi = new FileInfo(reqPath);
+                    if (!fi.Exists || fi.Length <= 0 || fi.Length > MaxPayloadBytes || (fi.Attributes & FileAttributes.ReparsePoint) != 0) {
+                        return null;
+                    }
+                    return File.ReadAllText(fi.FullName, new UTF8Encoding(false, true));
+                }
+                catch (Exception) {
+                    return null;
+                }
+            }
+        }
+
+        internal static void ClearAll()
+        {
+            lock (HistoryGate) {
+                string root = WorkbenchStorage.RecentRequestsRoot;
+                if (!Directory.Exists(root)) return;
+                try {
+                    WorkbenchStorage.RejectReparseAncestors(root);
+                    string[] files = Directory.GetFiles(root);
+                    for (int i = 0; i < files.Length; i++) {
+                        try {
+                            WorkbenchStorage.EnsureChildPathSafe(root, files[i]);
+                            File.Delete(files[i]);
+                        }
+                        catch (Exception) { }
+                    }
+                }
+                catch (Exception) { }
+            }
+        }
+
+        private static IList<RecentRequestEntry> ListRecentInternal(string root)
+        {
+            List<RecentRequestEntry> items = new List<RecentRequestEntry>();
+            string[] metas = Directory.GetFiles(root, "*.meta.json");
+            for (int i = 0; i < metas.Length; i++) {
+                try {
+                    WorkbenchStorage.EnsureChildPathSafe(root, metas[i]);
+                    FileInfo mfi = new FileInfo(metas[i]);
+                    if (!mfi.Exists || mfi.Length <= 0 || mfi.Length > 16384 || (mfi.Attributes & FileAttributes.ReparsePoint) != 0) continue;
+                    JsonObject obj = StrictJson.ParseObject(File.ReadAllText(mfi.FullName, new UTF8Encoding(false, true)));
+                    string id = obj["id"] != null ? obj["id"].AsString() : null;
+                    if (!IsValidId(id)) continue;
+                    string reqPath = Path.Combine(root, id + ".req");
+                    WorkbenchStorage.EnsureChildPathSafe(root, reqPath);
+                    FileInfo rfi = new FileInfo(reqPath);
+                    if (!rfi.Exists || rfi.Length <= 0 || rfi.Length > MaxPayloadBytes || (rfi.Attributes & FileAttributes.ReparsePoint) != 0) continue;
+
+                    DateTime created = DateTime.MinValue;
+                    string createdStr = obj["createdUtc"] != null ? obj["createdUtc"].AsString() : null;
+                    if (!String.IsNullOrEmpty(createdStr)) {
+                        DateTime.TryParse(createdStr, CultureInfo.InvariantCulture, DateTimeStyles.AdjustToUniversal, out created);
+                    }
+                    long? byteLen = obj["byteCount"] != null ? obj["byteCount"].AsInt64() : null;
+
+                    items.Add(new RecentRequestEntry {
+                        Id = id,
+                        Vin = SanitizeVin(obj["vin"] != null ? obj["vin"].AsString() : null),
+                        Kind = SanitizeShort(obj["kind"] != null ? obj["kind"].AsString() : null, 40),
+                        DefaultFileName = SanitizeFileName(obj["defaultFileName"] != null ? obj["defaultFileName"].AsString() : null),
+                        TargetsSummary = SanitizeShort(obj["targetsSummary"] != null ? obj["targetsSummary"].AsString() : null, 160),
+                        Sha256 = SanitizeShort(obj["sha256"] != null ? obj["sha256"].AsString() : null, 64),
+                        CreatedUtc = created,
+                        ByteCount = byteLen.HasValue ? (int)byteLen.Value : (int)rfi.Length
+                    });
+                }
+                catch (Exception) { }
+            }
+            items.Sort(delegate(RecentRequestEntry a, RecentRequestEntry b) {
+                int cmp = b.CreatedUtc.CompareTo(a.CreatedUtc);
+                if (cmp != 0) return cmp;
+                return String.Compare(b.Id, a.Id, StringComparison.Ordinal);
+            });
+            return items;
+        }
+
+        private static void TrimOldEntries(string root)
+        {
+            IList<RecentRequestEntry> all = ListRecentInternal(root);
+            for (int i = MaxEntries; i < all.Count; i++) {
+                DeleteEntryFiles(root, all[i].Id);
+            }
+        }
+
+        private static void DeleteEntryFiles(string root, string id)
+        {
+            if (!IsValidId(id)) return;
+            foreach (string suffix in new[] { ".req", ".meta.json" }) {
+                string p = Path.Combine(root, id + suffix);
+                try {
+                    if (File.Exists(p)) {
+                        WorkbenchStorage.EnsureChildPathSafe(root, p);
+                        File.Delete(p);
+                    }
+                }
+                catch (Exception) { }
+            }
+        }
+
+        private static bool IsValidId(string id)
+        {
+            if (String.IsNullOrEmpty(id) || id.Length < 10 || id.Length > 40) return false;
+            for (int i = 0; i < id.Length; i++) {
+                char c = id[i];
+                bool ok = (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F') || c == '_';
+                if (!ok) return false;
+            }
+            return true;
+        }
+
+        private static string ComputeSha256(byte[] bytes)
+        {
+            using (System.Security.Cryptography.SHA256 sha = System.Security.Cryptography.SHA256.Create()) {
+                return BitConverter.ToString(sha.ComputeHash(bytes)).Replace("-", "").ToLowerInvariant();
+            }
+        }
+
+        private static string SanitizeVin(string raw)
+        {
+            if (String.IsNullOrWhiteSpace(raw)) return String.Empty;
+            StringBuilder sb = new StringBuilder(17);
+            string trimmed = raw.Trim().ToUpperInvariant();
+            for (int i = 0; i < trimmed.Length && sb.Length < 17; i++) {
+                char c = trimmed[i];
+                if ((c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9')) sb.Append(c);
+            }
+            return sb.ToString();
+        }
+
+        private static string SanitizeShort(string raw, int maxLen)
+        {
+            if (String.IsNullOrWhiteSpace(raw)) return String.Empty;
+            StringBuilder sb = new StringBuilder(Math.Min(maxLen, raw.Length));
+            for (int i = 0; i < raw.Length && sb.Length < maxLen; i++) {
+                char c = raw[i];
+                if (c >= 0x20) sb.Append(c);
+            }
+            return sb.ToString().Trim();
+        }
+
+        private static string SanitizeFileName(string raw)
+        {
+            if (String.IsNullOrWhiteSpace(raw)) return String.Empty;
+            string leaf = Path.GetFileName(raw.Trim());
+            if (String.IsNullOrEmpty(leaf)) return String.Empty;
+            char[] invalid = Path.GetInvalidFileNameChars();
+            StringBuilder sb = new StringBuilder(leaf.Length);
+            for (int i = 0; i < leaf.Length; i++) {
+                char c = leaf[i];
+                bool bad = c < 0x20 || c == ':' || c == '/' || c == '\\';
+                for (int j = 0; j < invalid.Length && !bad; j++) {
+                    if (c == invalid[j]) bad = true;
+                }
+                sb.Append(bad ? '_' : c);
+            }
+            return sb.ToString();
         }
     }
 }

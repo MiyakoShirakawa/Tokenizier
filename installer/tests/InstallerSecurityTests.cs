@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.ComponentModel;
 using System.Diagnostics;
 using System.IO;
@@ -213,6 +213,14 @@ internal static class InstallerSecurityTests
                     acl.AddAccessRule(new FileSystemAccessRule(WindowsIdentity.GetCurrent().User,FileSystemRights.FullControl,AccessControlType.Allow));
                     Directory.SetAccessControl(Bridge.IstaManualAuth.WorkbenchStorage.RuntimeStatusRoot,acl);
                 }),"restricted medium user cannot rewrite Status DACL");
+                string reqMetaPath=Path.Combine(Bridge.IstaManualAuth.WorkbenchStorage.RecentRequestsRoot,"med.meta.json");
+                File.WriteAllText(reqMetaPath,"{}");
+                Check(File.Exists(reqMetaPath),"restricted medium user can write recent requests under RecentRequests directory");
+                Check(Denied(delegate {
+                    DirectorySecurity acl=new DirectorySecurity();
+                    acl.AddAccessRule(new FileSystemAccessRule(WindowsIdentity.GetCurrent().User,FileSystemRights.FullControl,AccessControlType.Allow));
+                    Directory.SetAccessControl(Bridge.IstaManualAuth.WorkbenchStorage.RecentRequestsRoot,acl);
+                }),"restricted medium user cannot rewrite RecentRequests DACL");
             });
             Check(File.ReadAllText(Bridge.IstaManualAuth.WorkbenchStorage.SettingsPath)==sampleSettings,
                 "blocked attacks leave shared settings intact");

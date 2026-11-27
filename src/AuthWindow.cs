@@ -131,7 +131,12 @@ namespace Bridge.IstaManualAuth
             root.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
             root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
             root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-            Content = root;
+            Content = new Border {
+                BorderThickness = new Thickness(1),
+                BorderBrush = ColorBrush(0xb8c4d2),
+                Background = ColorBrush(0xf3f5f7),
+                Child = root
+            };
 
             Border header = new Border {
                 Background = ColorBrush(0x142b45),
@@ -530,6 +535,7 @@ namespace Bridge.IstaManualAuth
             ApplyLocalization();
             Strings.LanguageChanged += OnLanguageChanged;
 
+            PreviewKeyDown += OnAuthPreviewKeyDown;
             Loaded += OnLoaded;
             Closed += WindowClosed;
         }
@@ -639,8 +645,43 @@ namespace Bridge.IstaManualAuth
                 try { Dispatcher.BeginInvoke((Action)delegate { if (!closed) Close(); }); }
                 catch (InvalidOperationException) { }
             });
+            RequestSummary summary = RequestSummaryHelper.Summarize(request);
+            RequestHistoryStore.Record(request.Vin, request.Kind, request.DefaultFileName, summary.TargetsSummary, request.PayloadBytes);
             RenderQr();
             RefreshWatchMonitor();
+        }
+
+        private void OnAuthPreviewKeyDown(object sender, KeyEventArgs e)
+        {
+            if (closed || saving) return;
+            if ((Keyboard.Modifiers & ModifierKeys.Control) != ModifierKeys.Control || e.Key != Key.V) return;
+            bool hasFiles = false;
+            System.Collections.Specialized.StringCollection fileDrop = null;
+            try {
+                if (Clipboard.ContainsFileDropList()) {
+                    fileDrop = Clipboard.GetFileDropList();
+                    hasFiles = fileDrop != null && fileDrop.Count > 0;
+                }
+            }
+            catch (Exception) {
+                hasFiles = false;
+            }
+            if (!hasFiles && replyBox.IsKeyboardFocusWithin && replyBox.Visibility == Visibility.Visible) {
+                return;
+            }
+            e.Handled = true;
+            if (hasFiles) {
+                try {
+                    string[] paths = new string[fileDrop.Count];
+                    fileDrop.CopyTo(paths, 0);
+                    LoadCandidatesIntoReplyBox(ReplyFileLoader.LoadCandidatesForKind(paths, request.Kind));
+                }
+                catch (Exception ex) {
+                    SetCustomStatus(ex is InvalidOperationException ? ex.Message : Strings.Get("StatusImportFailed"), true);
+                }
+                return;
+            }
+            PasteReply(this, new RoutedEventArgs());
         }
 
         private void RenderQr()
@@ -787,7 +828,7 @@ namespace Bridge.IstaManualAuth
                         bool stagedKds = IsStagedKdsJsonCandidate(candidate);
                         SetStatusKey(stagedKds ? "StatusWatchStaged" : "StatusWatchMatched", false);
                         if (!stagedKds) {
-                            SaveReply(this, new RoutedEventArgs());
+                            SaveReplyCore(false);
                             if (outcome.Action == CaptureAction.Saved) {
                                 WorkbenchRuntimeStatus.RecordAutoFeed(request.Vin, request.Kind);
                             }
@@ -1056,6 +1097,11 @@ namespace Bridge.IstaManualAuth
 
         private void SaveReply(object sender, RoutedEventArgs e)
         {
+            SaveReplyCore(true);
+        }
+
+        private void SaveReplyCore(bool saveToVehicleBag)
+        {
             string rawReply = stagedReplyPayload ?? replyBox.Text;
             if (saving || String.IsNullOrWhiteSpace(rawReply)) return;
             if (ReplyExpired()) { CloseExpired(); return; }
@@ -1079,6 +1125,9 @@ namespace Bridge.IstaManualAuth
                 outcome.SessionDirectory = directory;
                 outcome.Reply = reply;
                 outcome.Action = CaptureAction.Saved;
+                if (saveToVehicleBag) {
+                    VehicleBagStore.TrySaveVerifiedReply(request.Vin, request.Kind, rawReply);
+                }
                 Close();
             }
             catch (Exception error) {

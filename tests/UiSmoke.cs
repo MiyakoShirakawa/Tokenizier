@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.IO;
 using System.IO.Compression;
@@ -158,6 +158,8 @@ internal static class UiSmoke
                     using (SHA256 sha = SHA256.Create()) entropy = sha.ComputeHash(Encoding.UTF8.GetBytes("Bridge.IstaManualAuth.Reply.v3\n" + request.RequestId + "\n" + request.RequestSha256));
                     string actual = Encoding.UTF8.GetString(ProtectedData.Unprotect(File.ReadAllBytes(Path.Combine(session, "reply.dpapi")), entropy, DataProtectionScope.CurrentUser));
                     Assert(actual == expected, "UI reply reaches encrypted store intact");
+                    Assert(RequestHistoryStore.ListRecent().Any(r => r.Vin == request.Vin && r.Kind == request.Kind),
+                        "AuthWindow OnLoaded records request in RequestHistoryStore");
                 } else {
                     Click(window, "取消");
                     Assert(window.Outcome.Action == CaptureAction.Cancelled, "cancel closes without authorizing");
@@ -174,6 +176,7 @@ internal static class UiSmoke
 
     private static void RunWatchFolderZipIngest()
     {
+        VehicleBagStore.ClearBag("TEST0000000000000");
         Strings.CurrentLanguage = UiLanguage.ZhCn;
         string watchDir = Path.Combine(root, "watch-folder");
         Directory.CreateDirectory(watchDir);
@@ -213,6 +216,7 @@ internal static class UiSmoke
         driver.Stop(); watchdog.Stop();
         if (watchFailure != null) throw watchFailure;
         Assert(window.Outcome.Action == CaptureAction.Saved, "watch folder auto-ingests matching .zip reply and submits automatically");
+        Assert(VehicleBagStore.GetBag("TEST0000000000000") == null, "watch folder auto-ingest does not silently populate VehicleBagStore");
     }
 
     [STAThread]
@@ -287,6 +291,7 @@ internal static class UiSmoke
         string saved = Path.Combine(fixture, "sessions", request.RequestId);
         Assert(cancel ? !Directory.Exists(saved) : store.ReadReply(request, saved) == reply,
             "programming SFA manual window persists only submitted responses; cancelled=" + cancel);
+        if (!cancel) VehicleBagStore.ClearBag(request.Vin);
     }
 
     private static void RunTokenManualHandoff(bool cancel)
@@ -343,6 +348,9 @@ internal static class UiSmoke
             }
             Assert(store.ReadReply(request, Path.Combine(sessions, request.RequestId)) == reply,
                 "manual SFA submission preserves the complete encrypted response");
+            Assert(VehicleBagStore.GetBag(vin) != null,
+                "AuthWindow SaveReply saves verified reply into VehicleBagStore");
+            VehicleBagStore.ClearBag(vin);
             string exported = Path.Combine(export, request.DefaultFileName);
             File.Copy(generated, exported);
             registry.Confirm(session, export, exported);

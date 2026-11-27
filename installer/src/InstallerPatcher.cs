@@ -18,10 +18,11 @@ internal static class InstallerPatcher
     private static int Main(string[] args)
     {
         try {
-            if (args.Length != 3 && args.Length != 4)
-                throw new ArgumentException("Usage: NativePatchTool <installed-bin> <output-directory> <helper-template> [report-json-out]");
+            if (args.Length < 3 || args.Length > 5)
+                throw new ArgumentException("Usage: NativePatchTool <installed-bin> <output-directory> <helper-template> [report-json-out] [originals-dir]");
             string installed = Path.GetFullPath(args[0]), output = Path.GetFullPath(args[1]), template = Path.GetFullPath(args[2]);
-            string reportPath = args.Length == 4 ? Path.GetFullPath(args[3]) : null;
+            string reportPath = args.Length >= 4 && !String.IsNullOrWhiteSpace(args[3]) ? Path.GetFullPath(args[3]) : null;
+            string originals = args.Length >= 5 && !String.IsNullOrWhiteSpace(args[4]) ? Path.GetFullPath(args[4]) : installed;
             if (String.Equals(installed.TrimEnd(Path.DirectorySeparatorChar), output.TrimEnd(Path.DirectorySeparatorChar), StringComparison.OrdinalIgnoreCase))
                 throw new InvalidDataException("Patch output must be separate from the installation.");
             Directory.CreateDirectory(output);
@@ -50,9 +51,12 @@ internal static class InstallerPatcher
                 File.Copy(template, helper, false);
             }
 
+            string sessionOrig = Path.Combine(originals, "RheingoldSessionController.dll");
+            if (!File.Exists(sessionOrig)) sessionOrig = Path.Combine(installed, "RheingoldSessionController.dll");
+
             PatchTool.PatchExecutionReport report;
             int result = PatchTool.PatchInstalledFiles(
-                new[] { installed, output, helper, installed, Path.Combine(installed, "RheingoldSessionController.dll") },
+                new[] { originals, output, helper, installed, sessionOrig },
                 out report);
             if (reportPath != null) {
                 File.WriteAllText(reportPath, new JavaScriptSerializer().Serialize(report), new System.Text.UTF8Encoding(false));
