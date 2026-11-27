@@ -1,0 +1,30 @@
+name: 功能建议 / Feature Request
+description: 提出新适配模块、工作台流程或验包校验能力建议
+title: "[Feat]: "
+labels: ["enhancement"]
+body:
+  - type: dropdown
+    id: area
+    attributes:
+      label: 所属范围 / Area
+      options:
+        - 工作台与资料袋工作流
+        - 离线包与激活码校验
+        - 补丁跨版本 IL 适配
+        - 注册表预设与台架功能
+        - 文档与工程构建
+    validations:
+      required: true
+  - type: textarea
+    id: problem
+    attributes:
+      label: 解决的问题或场景 / Problem Statement
+      description: 说明实际车端、台架或日常使用中遇到的痛点
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: 期望方案与验收方式 / Proposed Solution & Acceptance Criteria
+    validations:
+      required: true
