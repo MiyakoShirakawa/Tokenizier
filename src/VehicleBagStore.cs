@@ -378,6 +378,24 @@ namespace Bridge.IstaManualAuth
                         return Fail("ErrPkgZipTooMany", MaxImportEntries.ToString(CultureInfo.InvariantCulture));
                     }
 
+                    bool archiveHasNcd = false;
+                    bool archiveHasFscLike = false;
+                    bool archiveHasJson = false;
+                    for (int i = 0; i < archive.Entries.Count; i++) {
+                        string prePath = archive.Entries[i].FullName ?? String.Empty;
+                        if (prePath.EndsWith(".ncd", StringComparison.OrdinalIgnoreCase)) archiveHasNcd = true;
+                        else if (prePath.EndsWith(".fsc", StringComparison.OrdinalIgnoreCase) ||
+                                 prePath.EndsWith(".xml", StringComparison.OrdinalIgnoreCase) ||
+                                 prePath.EndsWith(".der", StringComparison.OrdinalIgnoreCase) ||
+                                 prePath.EndsWith(".cer", StringComparison.OrdinalIgnoreCase) ||
+                                 prePath.EndsWith(".crt", StringComparison.OrdinalIgnoreCase)) archiveHasFscLike = true;
+                        else if (prePath.EndsWith(".json", StringComparison.OrdinalIgnoreCase)) archiveHasJson = true;
+                    }
+                    long maxZipTotalBytes = (archiveHasNcd || (archiveHasFscLike && !archiveHasJson))
+                        ? (long)PackageInspector.MaxZipTotalNcdFscBytes
+                        : (long)MaxPayloadBytes;
+                    string maxZipTotalMbArg = ((int)(maxZipTotalBytes / (1024L * 1024L))).ToString(CultureInfo.InvariantCulture);
+
                     long unpackedTotal = 0;
                     int processedCount = 0;
                     for (int i = 0; i < archive.Entries.Count; i++) {
@@ -393,12 +411,16 @@ namespace Bridge.IstaManualAuth
                         if (entry.Length < 0 || entry.Length > MaxPayloadBytes) {
                             return Fail("ErrPkgZipEntryTooLarge", Path.GetFileName(entryPath));
                         }
-                        if (unpackedTotal + entry.Length > MaxPayloadBytes) {
-                            return Fail("ErrPkgZipTotalTooLarge");
+                        if (unpackedTotal + entry.Length > maxZipTotalBytes) {
+                            return Fail("ErrPkgZipTotalTooLarge", maxZipTotalMbArg);
                         }
 
-                        byte[] entryData = ReadBoundedArchiveEntry(entry, (int)(MaxPayloadBytes - unpackedTotal));
-                        if (entryData == null) return Fail("ErrPkgZipTotalTooLarge");
+                        long remaining = maxZipTotalBytes - unpackedTotal;
+                        byte[] entryData = ReadBoundedArchiveEntry(entry, (int)Math.Min(MaxPayloadBytes, remaining));
+                        if (entryData == null) {
+                            if (remaining < MaxPayloadBytes) return Fail("ErrPkgZipTotalTooLarge", maxZipTotalMbArg);
+                            return Fail("ErrPkgZipEntryTooLarge", Path.GetFileName(entryPath));
+                        }
                         unpackedTotal += entryData.Length;
                         if (entryData.Length == 0) continue;
 
@@ -714,10 +736,7 @@ namespace Bridge.IstaManualAuth
                 char c = path[i];
                 if (c < 0x20 || c == ':' || c == '<' || c == '>' || c == '"' || c == '|' || c == '?' || c == '*') return false;
             }
-            string[] parts = path.Split('/', '\\');
-            for (int i = 0; i < parts.Length; i++) {
-                if (parts[i] == "..") return false;
-            }
+            if (path.IndexOf("..", StringComparison.Ordinal) >= 0) return false;
             return true;
         }
 

@@ -4,7 +4,6 @@
 
 ## 本地验证结果
 
-- **IL 构建与补丁校验**（`.\build.ps1` + `.\installer\build.ps1`）：11 个模块共 **41** 个受检方法（`RheingoldVehicleCommunication.dll=5`、`RheingoldProgramming.dll=35`、`RheingoldSessionController.dll=1`）全部通过；安装器成品 `release\SFA安全认证补丁.exe` SHA-256 `872b62669eeb27fe30fb9e8f9b77db12e0f84ec3661152f0c1e597ef3cc643aa`。
-- **核心与离线执行测试**（`.\tests\run.ps1 -Ui`）：Core **49**、PackageInspector **91**、Adapter **530**、Static **167**、Rollback **10**、OfflineNative **63**、UI 冒烟测试全部通过。
-- **安装器与多版本兼容性测试**（`.\installer\tests\run.ps1`、`.\installer\tests\StartupTests.ps1`）：OptimizerTests **30**、MultiVersion **56**、Installer **6918**、Startup **5** 全部通过。
-- **实机 `E:\ISTA` 与 `HKLM` 注册表往返验证**：使用最终构建 `release\SFA安全认证补丁.exe` 通过 `IstaOptimizer` 向 `HKLM\SOFTWARE\BMWGroup\ISPI\Rheingold` 写入并备份全部 **41/41** 项；启动 `E:\ISTA\TesterGUI\bin\Release\ISTAGUI.exe`（`PID=80612`）确认主窗口正常显示、Application 事件日志 **0** 崩溃；执行 `RestoreAll()` 无损还原 **41/41** 项并与事前快照完全一致、备份文件已自动清理。
+- **IL 构建与补丁校验**（`.\build.ps1` + `.\installer\build.ps1`）：11 个模块共 **41** 个受检方法（`RheingoldVehicleCommunication.dll=5`、`RheingoldProgramming.dll=35`、`RheingoldSessionController.dll=1`）全部通过；安装器成品 `release\SFA安全认证补丁.exe` SHA-256 `e4e3d1c818da8e2f27254d11463da423d4e91a7f37cc443611147da054ad9529`。
+- **核心与离线执行测试**（`.\tests\run.ps1 -Ui`）：Core **65**、PackageInspector **104**、Adapter **530**、Static **167**、Rollback **10**、OfflineNative **64**、UI 冒烟测试全部通过；代码门禁 `tests\ui_code_gate.py` 0 违规。
+- **安装器与多版本兼容性测试**（`.\installer\tests\run.ps1`、`.\installer\tests\StartupTests.ps1`）：OptimizerTests **34**、MultiVersion **56**、Installer **14146**、Startup **5** 全部通过。

@@ -273,5 +273,29 @@ internal static class OptimizerTests
         int privRestored = privOpt.RestoreAll();
         Check(privRestored == 2 && !File.Exists(privBackup) && !privStore.Data.ContainsKey("BMW.Rheingold.RheingoldSessionController.CircumventProgramingProhibitionPlus"),
             "enforcePrivateTree=true verifies private tree on RestoreAll and removes backup cleanly");
+
+        MockRegistryStore corruptStore = new MockRegistryStore();
+        corruptStore.Data["FASTAEnabled"] = RegistryValueSnapshot.Present(RegistryValueKind.String, "False");
+        corruptStore.Data["BMW.Rheingold.OnlineMode"] = RegistryValueSnapshot.Present(RegistryValueKind.String, "False");
+        string corruptDir = Path.Combine(tempRoot, "corrupt-backup");
+        Directory.CreateDirectory(corruptDir);
+        string corruptPath = Path.Combine(corruptDir, "registry-optimization-backup.json");
+        File.WriteAllText(corruptPath, "{corrupt json", new System.Text.UTF8Encoding(false));
+        IstaOptimizer corruptOpt = new IstaOptimizer(corruptStore, corruptPath, delegate { return false; }, false);
+        BackupInspection corruptInfo = corruptOpt.InspectBackup();
+        Check(corruptInfo.Health == BackupHealth.Corrupt && corruptInfo.RecordCount == 0 && corruptOpt.HasAnyBackup() == 0,
+            "InspectBackup reports Corrupt health when backup JSON is malformed");
+        bool applyCorruptBlocked = false;
+        try { corruptOpt.ApplyGroups(new OptimizationGroupId[] { OptimizationGroupId.EnetProgramming }); }
+        catch (OptimizationBackupCorruptException) { applyCorruptBlocked = true; }
+        Check(applyCorruptBlocked, "ApplyGroups throws OptimizationBackupCorruptException on malformed backup JSON");
+        bool strictRestoreBlocked = false;
+        try { corruptOpt.RestoreAll(false); }
+        catch (OptimizationBackupCorruptException) { strictRestoreBlocked = true; }
+        Check(strictRestoreBlocked && File.Exists(corruptPath), "RestoreAll(false) throws on corrupt backup without deleting file");
+        int resetCount = corruptOpt.RestoreAll(true);
+        Check(resetCount == IstaOptimizer.Entries.Length && !File.Exists(corruptPath) &&
+              corruptStore.Data.Count == 0 && corruptOpt.InspectBackup().Health == BackupHealth.None,
+            "RestoreAll(true) resets optimization keys to absent and clears corrupt backup JSON");
     }
 }
