@@ -696,7 +696,7 @@ namespace Bridge.IstaManualAuth
                 string sessionVin;
                 try { sessionVin = SessionVin(session); }
                 catch (Exception) { return resultList; }
-                FscImportReplyItem[] items = CollectAllMatchingFscsFromDirectory(watchDirectory, sessionVin, session);
+                FscImportReplyItem[] items = CollectAllMatchingFscsFromDirectory(watchDirectory, sessionVin, session, false);
                 AppendHydratedFscItems(resultList, items, ifscProvidedType);
                 return resultList;
             }
@@ -1021,7 +1021,7 @@ namespace Bridge.IstaManualAuth
             if (String.IsNullOrWhiteSpace(effectiveVin))
                 return resultList;
 
-            FscImportReplyItem[] items = CollectAllMatchingFscsFromDirectory(watchDirectory, effectiveVin, null);
+            FscImportReplyItem[] items = CollectAllMatchingFscsFromDirectory(watchDirectory, effectiveVin, null, true);
             AppendHydratedFscItems(resultList, items, ifscProvidedType);
             return resultList;
         }
@@ -1167,22 +1167,30 @@ namespace Bridge.IstaManualAuth
             };
         }
 
-        private static FscImportReplyItem[] CollectAllMatchingFscsFromDirectory(string watchDirectory, string vin, object session)
+        private static FscImportReplyItem[] CollectAllMatchingFscsFromDirectory(string watchDirectory, string vin, object session, bool requireCert)
         {
-            string payloadJson = "{\"vin\":\"" + EscapeJsonText(vin ?? string.Empty) + "\"}";
+            string payloadJson = requireCert
+                ? ("{\"vin\":\"" + EscapeJsonText(vin ?? string.Empty) + "\",\"requireCert\":true}")
+                : ("{\"vin\":\"" + EscapeJsonText(vin ?? string.Empty) + "\"}");
             AuthRequest request = AuthRequest.FromFscRequest(payloadJson, vin);
             if (request == null) return new FscImportReplyItem[0];
             FscImportReplyItem[] items = CollectFscsMatchingRequestFromDirectory(watchDirectory, request);
             System.Collections.Generic.List<FscImportReplyItem> deduped = new System.Collections.Generic.List<FscImportReplyItem>();
-            System.Collections.Generic.HashSet<string> seen = new System.Collections.Generic.HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            System.Collections.Generic.Dictionary<string, int> indexByKey = new System.Collections.Generic.Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
             for (int i = 0; i < items.Length; i++) {
+                if (requireCert && (items[i].CertBytes == null || items[i].CertBytes.Length == 0)) continue;
                 string key = items[i].ApplicationNoHex + items[i].UpgradeIndexHex;
-                if (seen.Add(key)) {
-                    if (session != null && (String.IsNullOrEmpty(items[i].DiagnoseAddr) || String.Equals(items[i].DiagnoseAddr, "00", StringComparison.Ordinal))) {
-                        string resolvedDiag = TryResolveSwtDiagAddr(null, session, items[i].ApplicationNumber, items[i].UpgradeIndex);
-                        ApplyNeededDiagAddress(items[i], resolvedDiag);
-                    }
+                if (session != null && (String.IsNullOrEmpty(items[i].DiagnoseAddr) || String.Equals(items[i].DiagnoseAddr, "00", StringComparison.Ordinal))) {
+                    string resolvedDiag = TryResolveSwtDiagAddr(null, session, items[i].ApplicationNumber, items[i].UpgradeIndex);
+                    ApplyNeededDiagAddress(items[i], resolvedDiag);
+                }
+                int prevIdx;
+                if (!indexByKey.TryGetValue(key, out prevIdx)) {
+                    indexByKey[key] = deduped.Count;
                     deduped.Add(items[i]);
+                } else if ((deduped[prevIdx].CertBytes == null || deduped[prevIdx].CertBytes.Length == 0)
+                    && items[i].CertBytes != null && items[i].CertBytes.Length > 0) {
+                    deduped[prevIdx] = items[i];
                 }
             }
             return deduped.ToArray();

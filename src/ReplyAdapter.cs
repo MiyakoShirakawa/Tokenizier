@@ -828,6 +828,7 @@ namespace Bridge.IstaManualAuth
 
             string expectedVin = request != null ? request.Vin : null;
             bool allowHigherUpgrade = IsSingleUpgradeMinFlow(request);
+            bool requireAllCerts = IsTopLevelRequireCert(request);
             HashSet<string> requireCertIds;
             HashSet<string> allNeededIds = ExtractNeededFscIds(request, out requireCertIds);
             HashSet<string> neededIds = allowHigherUpgrade ? new HashSet<string>(StringComparer.OrdinalIgnoreCase) : allNeededIds;
@@ -935,7 +936,7 @@ namespace Bridge.IstaManualAuth
                 throw new InvalidOperationException(Strings.Get("ErrFscInvalid"));
             }
 
-            List<FscImportReplyItem> matched = FilterMatchingFscItems(candidates, expectedVin, neededIds, neededPairs, requireCertIds, requireCertAppNos);
+            List<FscImportReplyItem> matched = FilterMatchingFscItems(candidates, expectedVin, neededIds, neededPairs, requireCertIds, requireCertAppNos, requireAllCerts);
             if (matched.Count == 0)
                 throw new InvalidOperationException(Strings.Get("ErrFscMismatch"));
             return matched.ToArray();
@@ -975,7 +976,7 @@ namespace Bridge.IstaManualAuth
                         string entrySafe = SanitizeFlatFileName(entry.Name);
                         if (String.IsNullOrEmpty(entrySafe))
                             throw SecurityFatal("ErrReplyFormat");
-                        if (!String.IsNullOrEmpty(expectedVin)) ValidateZipPathVin(entry.FullName, expectedVin);
+                        if (!String.IsNullOrEmpty(expectedVin)) ValidateZipPathVin(entry.FullName, expectedVin, true);
                         if (!IsFscOrCertOrXmlExtension(entrySafe)) continue;
                         byte[] data = ReadZipEntryBounded(entry, ref totalUncompressed);
                         stagedEntries.Add(new KeyValuePair<string, byte[]>(entry.FullName, data));
@@ -1359,6 +1360,18 @@ namespace Bridge.IstaManualAuth
             catch (Exception) { return false; }
         }
 
+        private static bool IsTopLevelRequireCert(AuthRequest request)
+        {
+            if (request == null || String.IsNullOrWhiteSpace(request.Payload)) return false;
+            try {
+                JsonObject obj = StrictJson.ParseObject(request.Payload);
+                JsonNode reqCert = RequestSummaryHelper.GetValueIgnoreCase(obj, "requireCert");
+                bool? b = reqCert != null ? reqCert.AsBoolean() : null;
+                return b.HasValue && b.Value;
+            }
+            catch (Exception) { return false; }
+        }
+
         private static List<KeyValuePair<int, int>> ExtractNeededFscPairs(AuthRequest request, out HashSet<int> requireCertAppNos)
         {
             List<KeyValuePair<int, int>> needed = new List<KeyValuePair<int, int>>();
@@ -1414,10 +1427,11 @@ namespace Bridge.IstaManualAuth
         }
 
         private static List<FscImportReplyItem> FilterMatchingFscItems(List<FscImportReplyItem> candidates, string expectedVin,
-            HashSet<string> neededIds, List<KeyValuePair<int, int>> neededPairs, HashSet<string> requireCertIds, HashSet<int> requireCertAppNos)
+            HashSet<string> neededIds, List<KeyValuePair<int, int>> neededPairs, HashSet<string> requireCertIds, HashSet<int> requireCertAppNos,
+            bool requireAllCerts)
         {
             List<FscImportReplyItem> result = new List<FscImportReplyItem>();
-            HashSet<string> seenIds = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            Dictionary<string, int> indexByKey = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
             List<string> missingCertKeys = new List<string>();
             for (int i = 0; i < candidates.Count; i++) {
                 FscImportReplyItem item = candidates[i];
@@ -1437,17 +1451,29 @@ namespace Bridge.IstaManualAuth
                 }
                 string key = item.ApplicationNoHex + item.UpgradeIndexHex;
                 if (neededIds != null && neededIds.Count > 0 && !neededIds.Contains(key)) continue;
-                bool certRequired = (requireCertIds != null && requireCertIds.Contains(key))
+                bool certRequired = requireAllCerts
+                    || (requireCertIds != null && requireCertIds.Contains(key))
                     || (requireCertAppNos != null && requireCertAppNos.Contains(item.ApplicationNumber));
                 if (certRequired && (item.CertBytes == null || item.CertBytes.Length == 0)) {
                     missingCertKeys.Add(key);
                     continue;
                 }
-                if (seenIds.Add(key)) result.Add(item);
+                int existingIdx;
+                if (!indexByKey.TryGetValue(key, out existingIdx)) {
+                    indexByKey[key] = result.Count;
+                    result.Add(item);
+                } else if ((result[existingIdx].CertBytes == null || result[existingIdx].CertBytes.Length == 0)
+                    && item.CertBytes != null && item.CertBytes.Length > 0) {
+                    result[existingIdx] = item;
+                }
             }
-            for (int i = 0; i < missingCertKeys.Count; i++) {
-                if (!seenIds.Contains(missingCertKeys[i]))
-                    throw new InvalidOperationException(Strings.Get("ErrFscInvalid"));
+            if ((neededIds != null && neededIds.Count > 0) || (neededPairs != null && neededPairs.Count > 0)) {
+                for (int i = 0; i < missingCertKeys.Count; i++) {
+                    if (!indexByKey.ContainsKey(missingCertKeys[i]))
+                        throw new InvalidOperationException(Strings.Get("ErrFscInvalid"));
+                }
+            } else if (requireAllCerts && result.Count == 0 && missingCertKeys.Count > 0) {
+                throw new InvalidOperationException(Strings.Get("ErrFscInvalid"));
             }
             return result;
         }
@@ -1588,13 +1614,18 @@ namespace Bridge.IstaManualAuth
             }
         }
 
-        private static void ValidateZipPathVin(string fullName, string expectedVin)
+        private static void ValidateZipPathVin(string fullName, string expectedVin, bool allowShortVin = false)
         {
             string[] segs = fullName.Split(new[] { '/', '\\' }, StringSplitOptions.RemoveEmptyEntries);
             for (int i = 0; i < segs.Length; i++) {
                 string seg = segs[i].Trim();
-                if (seg.Length == 17 && IsAlnum17(seg) && !String.Equals(seg, expectedVin, StringComparison.OrdinalIgnoreCase))
-                    throw new InvalidOperationException(Strings.Get("ErrVehicleMismatch"));
+                if (seg.Length == 17 && IsAlnum17(seg)) {
+                    bool matched = allowShortVin
+                        ? VinMatches(expectedVin, seg)
+                        : String.Equals(seg, expectedVin, StringComparison.OrdinalIgnoreCase);
+                    if (!matched)
+                        throw new InvalidOperationException(Strings.Get("ErrVehicleMismatch"));
+                }
             }
         }
 

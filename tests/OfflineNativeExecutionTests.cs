@@ -1621,6 +1621,28 @@ internal static class OfflineNativeExecutionTests
                 var emptyNav = (IList<IFSCProvided>)Invoke(hddHandler, "GetNavigationFCSs", Vin, new string[0]);
                 verify(emptyNav != null && emptyNav.Count == 0,
                     "HddFscHandler.GetNavigationFCSs returns empty list safely when WatchFolder empty without UI");
+
+                foreach (string stale in Directory.GetFiles(watchDir)) { try { File.Delete(stale); } catch (Exception) { } }
+                byte[] navShortVinZip = BuildZipBytes(new Dictionary<string, byte[]> {
+                    { Vin + "/00A00002.fsc", fscA02 },
+                    { Vin + "/cert.der", certDer }
+                });
+                File.WriteAllBytes(Path.Combine(watchDir, "nav_shortvin.zip"), navShortVinZip);
+                var navZipShort = (IList<IFSCProvided>)Invoke(hddHandler, "GetNavigationFCSs", Vin.Substring(Vin.Length - 7), new string[0]);
+                verify(navZipShort != null && navZipShort.Count == 1 && navZipShort[0].FscItem.SwID.ApplicationNo == "00A0" && navZipShort[0].Certificate != null,
+                    "HddFscHandler.GetNavigationFCSs(svin) accepts <VIN17>/... .zip bundle with certificate");
+
+                foreach (string stale in Directory.GetFiles(watchDir)) { try { File.Delete(stale); } catch (Exception) { } }
+                string xmlA02NoCert = "<fscProvided><vinShort>" + Vin.Substring(Vin.Length - 7) + "</vinShort><fscItem><swID><applicationNo>00A0</applicationNo><upgradeIndex>0002</upgradeIndex></swID><diagnoseAddr>63</diagnoseAddr><fsc code=\"Base64\">" + Convert.ToBase64String(fscA02) + "</fsc></fscItem></fscProvided>";
+                File.WriteAllText(Path.Combine(watchDir, "00_nocert.xml"), xmlA02NoCert, new UTF8Encoding(false));
+                var navOnlyNoCert = (IList<IFSCProvided>)Invoke(hddHandler, "GetNavigationFCSs", Vin, new string[0]);
+                verify(navOnlyNoCert != null && navOnlyNoCert.Count == 0,
+                    "HddFscHandler.GetNavigationFCSs skips cert-less XML rather than crashing local export");
+
+                File.WriteAllText(Path.Combine(watchDir, "zz_withcert.xml"), xmlA02, new UTF8Encoding(false));
+                var navPreferCert = (IList<IFSCProvided>)Invoke(hddHandler, "GetNavigationFCSs", Vin, new string[0]);
+                verify(navPreferCert != null && navPreferCert.Count == 1 && navPreferCert[0].FscItem.SwID.ApplicationNo == "00A0" && navPreferCert[0].Certificate != null,
+                    "HddFscHandler.GetNavigationFCSs picks later cert-bearing duplicate over earlier cert-less XML");
             }
             finally {
                 if (lookupField != null) lookupField.SetValue(null, prevLookup);
