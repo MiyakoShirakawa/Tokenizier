@@ -5,6 +5,7 @@ using System.Diagnostics;
 using System.Globalization;
 using System.IO;
 using System.Text;
+using System.Threading;
 using System.Web.Script.Serialization;
 using Microsoft.Win32;
 
@@ -129,6 +130,25 @@ namespace Bridge.SfaPatch
     {
         public const string SubkeyPath = @"SOFTWARE\BMWGroup\ISPI\Rheingold";
 
+        internal bool SubkeyExists()
+        {
+            using (RegistryKey baseKey = RegistryKey.OpenBaseKey(RegistryHive.LocalMachine, RegistryView.Registry64))
+            using (RegistryKey sub = baseKey.OpenSubKey(SubkeyPath, false)) {
+                return sub != null;
+            }
+        }
+
+        internal void DeleteSubkeyIfEmpty()
+        {
+            using (RegistryKey baseKey = RegistryKey.OpenBaseKey(RegistryHive.LocalMachine, RegistryView.Registry64)) {
+                using (RegistryKey sub = baseKey.OpenSubKey(SubkeyPath, false)) {
+                    if (sub == null) return;
+                    if (sub.ValueCount > 0 || sub.SubKeyCount > 0) return;
+                }
+                baseKey.DeleteSubKey(SubkeyPath, false);
+            }
+        }
+
         public bool TryGetValue(string keyName, out RegistryValueSnapshot snapshot)
         {
             using (RegistryKey baseKey = RegistryKey.OpenBaseKey(RegistryHive.LocalMachine, RegistryView.Registry64))
@@ -187,6 +207,18 @@ namespace Bridge.SfaPatch
 
     public sealed class IstaOptimizer
     {
+        internal const string OptimizerMutexName = @"Global\BridgeMobility.IstaOptimizer";
+        private const string ExpertModeKey = "BMW.Rheingold.Programming.ExpertMode";
+        private const string CircumventProhibitionPlusKey = "BMW.Rheingold.RheingoldSessionController.CircumventProgramingProhibitionPlus";
+        private const string CircumventProhibitionKey = "BMW.Rheingold.RheingoldSessionController.CircumventProgramingProhibition";
+
+        private static readonly string[] ActiveIstaProcessNames = new string[] {
+            "ISTAGUI",
+            "IstaOperation",
+            "ISTAResizeHost",
+            "IstaServicesHost"
+        };
+
         public static readonly OptimizationGroupId[] StandardVehicleGroups = new OptimizationGroupId[] {
             OptimizationGroupId.EnetProgramming,
             OptimizationGroupId.OfflineQuickActions,
@@ -195,6 +227,7 @@ namespace Bridge.SfaPatch
         };
 
         public static readonly OptimizationEntry[] Entries = BuildCatalog();
+        internal static readonly string[] LegacyRestoreKeys = BuildLegacyRestoreKeys();
         private static readonly HashSet<string> AllowedKeySet = BuildAllowedKeySet();
 
         private readonly IRegistryStore store;
@@ -230,6 +263,17 @@ namespace Bridge.SfaPatch
                 if (Entries[i].GroupId == groupId) list.Add(Entries[i]);
             }
             return list;
+        }
+
+        internal static bool IsGuardedIstaProcessName(string processName)
+        {
+            if (String.IsNullOrWhiteSpace(processName)) return false;
+            for (int i = 0; i < ActiveIstaProcessNames.Length; i++) {
+                if (String.Equals(ActiveIstaProcessNames[i], processName, StringComparison.OrdinalIgnoreCase)) {
+                    return true;
+                }
+            }
+            return false;
         }
 
         public OptimizationGroupStatus[] GetGroupStatuses()
@@ -268,11 +312,11 @@ namespace Bridge.SfaPatch
             try {
                 using (PathGuard guard = new PathGuard()) {
                     EnsureBackupDirectorySafe(guard);
-                    Dictionary<string, BackupRecord> map = LoadBackupStrict(guard);
-                    if (map.Count == 0) {
+                    BackupState state = LoadBackupStateStrict(guard);
+                    if (state.Records.Count == 0) {
                         return new BackupInspection(BackupHealth.Corrupt, 0);
                     }
-                    return new BackupInspection(BackupHealth.Valid, map.Count);
+                    return new BackupInspection(BackupHealth.Valid, state.Records.Count);
                 }
             }
             catch (Exception) {
@@ -285,50 +329,291 @@ namespace Bridge.SfaPatch
             return InspectBackup().RecordCount;
         }
 
+        public bool HasPendingSyncChanges(IEnumerable<OptimizationGroupId> selectedGroups)
+        {
+            HashSet<OptimizationGroupId> targetGroups = selectedGroups == null
+                ? new HashSet<OptimizationGroupId>()
+                : new HashSet<OptimizationGroupId>(selectedGroups);
+
+            List<OptimizationEntry> desiredEntries = BuildDesiredEntries(targetGroups);
+            Dictionary<string, string> desiredByKey = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            for (int i = 0; i < desiredEntries.Count; i++) {
+                desiredByKey[desiredEntries[i].KeyName] = desiredEntries[i].TargetValue;
+            }
+
+            Dictionary<string, BackupRecord> backup = null;
+            if (File.Exists(backupPath)) {
+                try {
+                    using (PathGuard guard = new PathGuard()) {
+                        EnsureBackupDirectorySafe(guard);
+                        BackupState state = LoadBackupStateStrict(guard);
+                        if (state.Records.Count == 0) return true;
+                        backup = state.Records;
+                    }
+                }
+                catch (Exception) {
+                    return true;
+                }
+            }
+
+            for (int i = 0; i < desiredEntries.Count; i++) {
+                OptimizationEntry entry = desiredEntries[i];
+                RegistryValueSnapshot snap;
+                if (!store.TryGetValue(entry.KeyName, out snap) || !IsTargetMatched(snap, entry.TargetValue)) {
+                    return true;
+                }
+                if (String.Equals(entry.KeyName, ExpertModeKey, StringComparison.OrdinalIgnoreCase) &&
+                    backup != null &&
+                    backup.ContainsKey(ExpertModeKey) &&
+                    IsTargetMatched(backup[ExpertModeKey].ToSnapshot(), entry.TargetValue)) {
+                    return true;
+                }
+            }
+
+            if (backup != null) {
+                foreach (KeyValuePair<string, BackupRecord> kv in backup) {
+                    if (desiredByKey.ContainsKey(kv.Key)) continue;
+                    if (String.Equals(kv.Key, ExpertModeKey, StringComparison.OrdinalIgnoreCase) &&
+                        IsTargetMatched(kv.Value.ToSnapshot(), "True")) {
+                        RegistryValueSnapshot curExp;
+                        if (!store.TryGetValue(ExpertModeKey, out curExp) || !IsTargetMatched(curExp, "False")) {
+                            return true;
+                        }
+                        continue;
+                    }
+                    if (AllowedKeySet.Contains(kv.Key)) {
+                        return true;
+                    }
+                }
+            }
+
+            if (!desiredByKey.ContainsKey(ExpertModeKey) && (backup == null || !backup.ContainsKey(ExpertModeKey))) {
+                RegistryValueSnapshot curExp;
+                if (store.TryGetValue(ExpertModeKey, out curExp) && IsTargetMatched(curExp, "True")) {
+                    return true;
+                }
+            }
+
+            return false;
+        }
+
         public int ApplyGroups(IEnumerable<OptimizationGroupId> selectedGroups)
         {
             if (selectedGroups == null) return 0;
-            EnsureIstaNotRunning();
-
             HashSet<OptimizationGroupId> targetGroups = new HashSet<OptimizationGroupId>(selectedGroups);
             if (targetGroups.Count == 0) return 0;
 
-            List<OptimizationEntry> toApply = new List<OptimizationEntry>();
-            for (int i = 0; i < Entries.Length; i++) {
-                if (targetGroups.Contains(Entries[i].GroupId)) {
-                    toApply.Add(Entries[i]);
+            return WithOptimizerMutex(delegate {
+                EnsureIstaNotRunning();
+
+                List<OptimizationEntry> toApply = new List<OptimizationEntry>();
+                for (int i = 0; i < Entries.Length; i++) {
+                    if (targetGroups.Contains(Entries[i].GroupId)) {
+                        toApply.Add(Entries[i]);
+                    }
                 }
-            }
-            if (toApply.Count == 0) return 0;
+                if (toApply.Count == 0) return 0;
 
-            using (PathGuard guard = new PathGuard()) {
-                EnsureBackupDirectorySafe(guard);
+                using (PathGuard guard = new PathGuard()) {
+                    EnsureBackupDirectorySafe(guard);
 
-                Dictionary<string, BackupRecord> backup = LoadBackupStrict(guard);
-                bool backupModified = false;
+                    BackupState state = LoadBackupStateStrict(guard);
+                    Dictionary<string, BackupRecord> backup = state.Records;
+                    bool? subkeyExisted = ResolveSubkeyExisted(state.SubkeyExisted);
+                    bool backupModified = false;
 
-                for (int i = 0; i < toApply.Count; i++) {
-                    OptimizationEntry entry = toApply[i];
-                    if (!backup.ContainsKey(entry.KeyName)) {
-                        RegistryValueSnapshot current;
-                        store.TryGetValue(entry.KeyName, out current);
-                        backup[entry.KeyName] = BackupRecord.FromSnapshot(entry.KeyName, current);
-                        backupModified = true;
+                    if (targetGroups.Contains(OptimizationGroupId.BenchLowVoltage) &&
+                        !targetGroups.Contains(OptimizationGroupId.EnetProgramming)) {
+                        IList<OptimizationEntry> enetEntries = GetEntriesForGroup(OptimizationGroupId.EnetProgramming);
+                        for (int i = 0; i < enetEntries.Count; i++) {
+                            OptimizationEntry coEntry = enetEntries[i];
+                            RegistryValueSnapshot curSnap;
+                            bool alreadyActiveAndBacked = backup.ContainsKey(coEntry.KeyName) &&
+                                store.TryGetValue(coEntry.KeyName, out curSnap) &&
+                                IsTargetMatched(curSnap, coEntry.TargetValue);
+                            if (!alreadyActiveAndBacked) {
+                                toApply.Add(coEntry);
+                            }
+                        }
+                    }
+
+                    for (int i = 0; i < toApply.Count; i++) {
+                        OptimizationEntry entry = toApply[i];
+                        if (!backup.ContainsKey(entry.KeyName)) {
+                            RegistryValueSnapshot current;
+                            store.TryGetValue(entry.KeyName, out current);
+                            backup[entry.KeyName] = BackupRecord.FromSnapshot(entry.KeyName, current);
+                            backupModified = true;
+                        }
+                    }
+
+                    if (backupModified) {
+                        SaveBackupAtomic(guard, backup, subkeyExisted);
                     }
                 }
 
-                if (backupModified) {
-                    SaveBackupAtomic(guard, backup);
+                int written = 0;
+                for (int i = 0; i < toApply.Count; i++) {
+                    OptimizationEntry entry = toApply[i];
+                    store.SetStringValue(entry.KeyName, entry.TargetValue);
+                    written++;
                 }
-            }
+                return written;
+            });
+        }
 
-            int written = 0;
-            for (int i = 0; i < toApply.Count; i++) {
-                OptimizationEntry entry = toApply[i];
-                store.SetStringValue(entry.KeyName, entry.TargetValue);
-                written++;
-            }
-            return written;
+        public int SyncGroups(IEnumerable<OptimizationGroupId> selectedGroups)
+        {
+            if (selectedGroups == null) return 0;
+            HashSet<OptimizationGroupId> targetGroups = new HashSet<OptimizationGroupId>(selectedGroups);
+
+            return WithOptimizerMutex(delegate {
+                EnsureIstaNotRunning();
+
+                List<OptimizationEntry> desiredEntries = BuildDesiredEntries(targetGroups);
+                Dictionary<string, string> desiredByKey = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+                for (int i = 0; i < desiredEntries.Count; i++) {
+                    desiredByKey[desiredEntries[i].KeyName] = desiredEntries[i].TargetValue;
+                }
+
+                using (PathGuard guard = new PathGuard()) {
+                    bool backupFileExisted = File.Exists(backupPath);
+                    BackupState state;
+                    if (backupFileExisted) {
+                        EnsureBackupDirectorySafe(guard);
+                        state = LoadBackupStateStrict(guard);
+                        if (state.Records.Count == 0) {
+                            throw new OptimizationBackupCorruptException("Optimization backup JSON contains no records.");
+                        }
+                    } else {
+                        state = new BackupState(new Dictionary<string, BackupRecord>(StringComparer.OrdinalIgnoreCase), null);
+                    }
+
+                    Dictionary<string, BackupRecord> backup = state.Records;
+                    bool? subkeyExisted = state.SubkeyExisted;
+
+                    List<OptimizationEntry> writesToPerform = new List<OptimizationEntry>();
+                    bool restoreExpertToOriginalTrue = false;
+                    bool forceExpertFalse = false;
+                    bool backupAdded = false;
+
+                    for (int i = 0; i < desiredEntries.Count; i++) {
+                        OptimizationEntry entry = desiredEntries[i];
+                        if (String.Equals(entry.KeyName, ExpertModeKey, StringComparison.OrdinalIgnoreCase)) {
+                            if (backup.ContainsKey(ExpertModeKey) && IsTargetMatched(backup[ExpertModeKey].ToSnapshot(), entry.TargetValue)) {
+                                restoreExpertToOriginalTrue = true;
+                                continue;
+                            }
+                            if (!backup.ContainsKey(ExpertModeKey)) {
+                                RegistryValueSnapshot curExp;
+                                if (store.TryGetValue(ExpertModeKey, out curExp) && IsTargetMatched(curExp, entry.TargetValue)) {
+                                    continue;
+                                }
+                            }
+                        }
+
+                        if (!backup.ContainsKey(entry.KeyName)) {
+                            RegistryValueSnapshot current;
+                            store.TryGetValue(entry.KeyName, out current);
+                            backup[entry.KeyName] = BackupRecord.FromSnapshot(entry.KeyName, current);
+                            backupAdded = true;
+                        }
+                        writesToPerform.Add(entry);
+                    }
+
+                    if (!desiredByKey.ContainsKey(ExpertModeKey)) {
+                        if (backup.ContainsKey(ExpertModeKey) && IsTargetMatched(backup[ExpertModeKey].ToSnapshot(), "True")) {
+                            forceExpertFalse = true;
+                        } else if (!backup.ContainsKey(ExpertModeKey)) {
+                            RegistryValueSnapshot curExp;
+                            if (store.TryGetValue(ExpertModeKey, out curExp) && IsTargetMatched(curExp, "True")) {
+                                backup[ExpertModeKey] = BackupRecord.FromSnapshot(ExpertModeKey, curExp);
+                                backupAdded = true;
+                                forceExpertFalse = true;
+                            }
+                        }
+                    }
+
+                    List<BackupRecord> toRestore = new List<BackupRecord>();
+                    List<string> staleIgnoredKeys = new List<string>();
+                    foreach (KeyValuePair<string, BackupRecord> kv in backup) {
+                        if (desiredByKey.ContainsKey(kv.Key)) continue;
+                        if (String.Equals(kv.Key, ExpertModeKey, StringComparison.OrdinalIgnoreCase) && forceExpertFalse) {
+                            continue;
+                        }
+                        if (AllowedKeySet.Contains(kv.Key)) {
+                            toRestore.Add(kv.Value);
+                        } else {
+                            staleIgnoredKeys.Add(kv.Key);
+                        }
+                    }
+
+                    bool hasMutations = backupAdded ||
+                                        writesToPerform.Count > 0 ||
+                                        restoreExpertToOriginalTrue ||
+                                        forceExpertFalse ||
+                                        toRestore.Count > 0;
+                    if (!hasMutations) {
+                        return desiredEntries.Count;
+                    }
+
+                    if (!backupFileExisted) {
+                        EnsureBackupDirectorySafe(guard);
+                        subkeyExisted = ResolveSubkeyExisted(subkeyExisted);
+                    }
+
+                    if (backupAdded) {
+                        SaveBackupAtomic(guard, backup, subkeyExisted);
+                    }
+
+                    int mutatedCount = 0;
+                    for (int i = 0; i < writesToPerform.Count; i++) {
+                        OptimizationEntry entry = writesToPerform[i];
+                        store.SetStringValue(entry.KeyName, entry.TargetValue);
+                        mutatedCount++;
+                    }
+
+                    bool backupShrank = false;
+                    if (restoreExpertToOriginalTrue && backup.ContainsKey(ExpertModeKey)) {
+                        BackupRecord expRec = backup[ExpertModeKey];
+                        store.RestoreValue(ExpertModeKey, expRec.ToSnapshot());
+                        backup.Remove(ExpertModeKey);
+                        backupShrank = true;
+                        mutatedCount++;
+                    }
+
+                    if (forceExpertFalse) {
+                        RegistryValueSnapshot curExp;
+                        if (!store.TryGetValue(ExpertModeKey, out curExp) || !IsTargetMatched(curExp, "False")) {
+                            store.SetStringValue(ExpertModeKey, "False");
+                        }
+                        mutatedCount++;
+                    }
+
+                    for (int i = 0; i < toRestore.Count; i++) {
+                        BackupRecord rec = toRestore[i];
+                        store.RestoreValue(rec.KeyName, rec.ToSnapshot());
+                        backup.Remove(rec.KeyName);
+                        backupShrank = true;
+                        mutatedCount++;
+                    }
+
+                    for (int i = 0; i < staleIgnoredKeys.Count; i++) {
+                        backup.Remove(staleIgnoredKeys[i]);
+                        backupShrank = true;
+                    }
+
+                    if (backupShrank) {
+                        if (backup.Count == 0) {
+                            DeleteBackupAndCleanSubkey(guard, subkeyExisted);
+                        } else {
+                            SaveBackupAtomic(guard, backup, subkeyExisted);
+                        }
+                    }
+
+                    return desiredEntries.Count > 0 ? desiredEntries.Count : mutatedCount;
+                }
+            });
         }
 
         public int RestoreAll()
@@ -338,46 +623,121 @@ namespace Bridge.SfaPatch
 
         public int RestoreAll(bool resetToDefaultsIfCorrupt)
         {
-            EnsureIstaNotRunning();
-            if (!File.Exists(backupPath)) return 0;
+            return WithOptimizerMutex(delegate {
+                EnsureIstaNotRunning();
+                if (!File.Exists(backupPath)) return 0;
 
-            using (PathGuard guard = new PathGuard()) {
-                EnsureBackupDirectorySafe(guard);
+                using (PathGuard guard = new PathGuard()) {
+                    EnsureBackupDirectorySafe(guard);
 
-                Dictionary<string, BackupRecord> backup = null;
-                bool corrupt = false;
+                    BackupState state = null;
+                    bool corrupt = false;
+                    try {
+                        state = LoadBackupStateStrict(guard);
+                        if (state.Records.Count == 0) corrupt = true;
+                    }
+                    catch (OptimizationBackupCorruptException) {
+                        if (!resetToDefaultsIfCorrupt) throw;
+                        corrupt = true;
+                    }
+
+                    if (corrupt) {
+                        if (!resetToDefaultsIfCorrupt) {
+                            throw new OptimizationBackupCorruptException("Optimization backup JSON contains no records.");
+                        }
+                        for (int i = 0; i < Entries.Length; i++) {
+                            store.RestoreValue(Entries[i].KeyName, RegistryValueSnapshot.Absent());
+                        }
+                        int legacyCleared = 0;
+                        for (int i = 0; i < LegacyRestoreKeys.Length; i++) {
+                            RegistryValueSnapshot existingLegacy;
+                            if (store.TryGetValue(LegacyRestoreKeys[i], out existingLegacy) && existingLegacy.Existed) {
+                                store.RestoreValue(LegacyRestoreKeys[i], RegistryValueSnapshot.Absent());
+                                legacyCleared++;
+                            }
+                        }
+                        DeleteBackupAndCleanSubkey(guard, null);
+                        return Entries.Length + legacyCleared;
+                    }
+
+                    Dictionary<string, BackupRecord> backup = state.Records;
+                    int restored = 0;
+                    List<string> keys = new List<string>(backup.Keys);
+                    for (int i = 0; i < keys.Count; i++) {
+                        string keyName = keys[i];
+                        if (!AllowedKeySet.Contains(keyName)) continue;
+                        BackupRecord record = backup[keyName];
+                        store.RestoreValue(keyName, record.ToSnapshot());
+                        restored++;
+                    }
+
+                    DeleteBackupAndCleanSubkey(guard, state.SubkeyExisted);
+                    return restored;
+                }
+            });
+        }
+
+        private static T WithOptimizerMutex<T>(Func<T> action)
+        {
+            using (Mutex gate = new Mutex(false, OptimizerMutexName)) {
+                bool acquired = false;
                 try {
-                    backup = LoadBackupStrict(guard);
-                    if (backup.Count == 0) corrupt = true;
-                }
-                catch (OptimizationBackupCorruptException) {
-                    if (!resetToDefaultsIfCorrupt) throw;
-                    corrupt = true;
-                }
-
-                if (corrupt) {
-                    if (!resetToDefaultsIfCorrupt) {
-                        throw new OptimizationBackupCorruptException("Optimization backup JSON contains no records.");
+                    try {
+                        acquired = gate.WaitOne(10000);
                     }
-                    for (int i = 0; i < Entries.Length; i++) {
-                        store.RestoreValue(Entries[i].KeyName, RegistryValueSnapshot.Absent());
+                    catch (AbandonedMutexException) {
+                        acquired = true;
                     }
-                    DeleteBackupFile(guard);
-                    return Entries.Length;
+                    if (!acquired) {
+                        throw new IOException("Another optimization operation is already in progress.");
+                    }
+                    return action();
                 }
-
-                int restored = 0;
-                List<string> keys = new List<string>(backup.Keys);
-                for (int i = 0; i < keys.Count; i++) {
-                    string keyName = keys[i];
-                    if (!AllowedKeySet.Contains(keyName)) continue;
-                    BackupRecord record = backup[keyName];
-                    store.RestoreValue(keyName, record.ToSnapshot());
-                    restored++;
+                finally {
+                    if (acquired) {
+                        gate.ReleaseMutex();
+                    }
                 }
+            }
+        }
 
-                DeleteBackupFile(guard);
-                return restored;
+        private static List<OptimizationEntry> BuildDesiredEntries(HashSet<OptimizationGroupId> targetGroups)
+        {
+            List<OptimizationEntry> list = new List<OptimizationEntry>();
+            if (targetGroups == null || targetGroups.Count == 0) return list;
+
+            bool needBenchCoRequisites = targetGroups.Contains(OptimizationGroupId.BenchLowVoltage) &&
+                                        !targetGroups.Contains(OptimizationGroupId.EnetProgramming);
+
+            for (int i = 0; i < Entries.Length; i++) {
+                OptimizationEntry entry = Entries[i];
+                if (targetGroups.Contains(entry.GroupId)) {
+                    list.Add(entry);
+                } else if (needBenchCoRequisites &&
+                           (String.Equals(entry.KeyName, CircumventProhibitionPlusKey, StringComparison.OrdinalIgnoreCase) ||
+                            String.Equals(entry.KeyName, CircumventProhibitionKey, StringComparison.OrdinalIgnoreCase))) {
+                    list.Add(entry);
+                }
+            }
+            return list;
+        }
+
+        private bool? ResolveSubkeyExisted(bool? existing)
+        {
+            if (existing.HasValue) return existing;
+            HklmRheingoldRegistryStore hklm = store as HklmRheingoldRegistryStore;
+            if (hklm != null) {
+                return hklm.SubkeyExists();
+            }
+            return null;
+        }
+
+        private void DeleteBackupAndCleanSubkey(PathGuard guard, bool? subkeyExisted)
+        {
+            DeleteBackupFile(guard);
+            HklmRheingoldRegistryStore hklm = store as HklmRheingoldRegistryStore;
+            if (hklm != null && subkeyExisted.HasValue && !subkeyExisted.Value) {
+                hklm.DeleteSubkeyIfEmpty();
             }
         }
 
@@ -390,7 +750,12 @@ namespace Bridge.SfaPatch
 
         private static bool DefaultIsIstaRunning()
         {
-            return IsProcessRunning("ISTAGUI") || IsProcessRunning("IstaOperation");
+            for (int i = 0; i < ActiveIstaProcessNames.Length; i++) {
+                if (IsProcessRunning(ActiveIstaProcessNames[i])) {
+                    return true;
+                }
+            }
+            return false;
         }
 
         private static bool IsProcessRunning(string processName)
@@ -446,20 +811,38 @@ namespace Bridge.SfaPatch
             }
         }
 
-        private Dictionary<string, BackupRecord> LoadBackupStrict(PathGuard guard)
+        private sealed class BackupState
+        {
+            internal readonly Dictionary<string, BackupRecord> Records;
+            internal readonly bool? SubkeyExisted;
+
+            internal BackupState(Dictionary<string, BackupRecord> records, bool? subkeyExisted)
+            {
+                Records = records;
+                SubkeyExisted = subkeyExisted;
+            }
+        }
+
+        private BackupState LoadBackupStateStrict(PathGuard guard)
         {
             Dictionary<string, BackupRecord> map = new Dictionary<string, BackupRecord>(StringComparer.OrdinalIgnoreCase);
-            if (!File.Exists(backupPath)) return map;
+            if (!File.Exists(backupPath)) return new BackupState(map, null);
 
             string json = guard.ReadText(backupPath);
             if (String.IsNullOrWhiteSpace(json)) {
                 throw new OptimizationBackupCorruptException("Optimization backup JSON is empty.");
             }
 
+            bool? subkeyExisted = null;
             try {
                 JavaScriptSerializer ser = new JavaScriptSerializer();
                 Dictionary<string, object> root = ser.DeserializeObject(json) as Dictionary<string, object>;
                 if (root == null) throw new OptimizationBackupCorruptException("Invalid optimization backup JSON.");
+
+                object subkeyObj;
+                if (root.TryGetValue("subkeyExisted", out subkeyObj) && subkeyObj is bool) {
+                    subkeyExisted = (bool)subkeyObj;
+                }
 
                 object recordsObj;
                 if (!root.TryGetValue("records", out recordsObj)) {
@@ -488,10 +871,10 @@ namespace Bridge.SfaPatch
             catch (Exception ex) {
                 throw new OptimizationBackupCorruptException("Invalid optimization backup JSON.", ex);
             }
-            return map;
+            return new BackupState(map, subkeyExisted);
         }
 
-        private void SaveBackupAtomic(PathGuard guard, Dictionary<string, BackupRecord> map)
+        private void SaveBackupAtomic(PathGuard guard, Dictionary<string, BackupRecord> map, bool? subkeyExisted)
         {
             string dir = Path.GetDirectoryName(backupPath);
             string tempPath = Path.Combine(dir, "registry-optimization-backup." + Guid.NewGuid().ToString("N") + ".tmp");
@@ -504,6 +887,9 @@ namespace Bridge.SfaPatch
             Dictionary<string, object> root = new Dictionary<string, object>();
             root["version"] = 1;
             root["subkey"] = HklmRheingoldRegistryStore.SubkeyPath;
+            if (subkeyExisted.HasValue) {
+                root["subkeyExisted"] = subkeyExisted.Value;
+            }
             root["records"] = records;
 
             JavaScriptSerializer ser = new JavaScriptSerializer();
@@ -627,8 +1013,8 @@ namespace Bridge.SfaPatch
         private static OptimizationEntry[] BuildCatalog()
         {
             return new OptimizationEntry[] {
-                new OptimizationEntry(OptimizationGroupId.EnetProgramming, "BMW.Rheingold.RheingoldSessionController.CircumventProgramingProhibitionPlus", "True"),
-                new OptimizationEntry(OptimizationGroupId.EnetProgramming, "BMW.Rheingold.RheingoldSessionController.CircumventProgramingProhibition", "True"),
+                new OptimizationEntry(OptimizationGroupId.EnetProgramming, CircumventProhibitionPlusKey, "True"),
+                new OptimizationEntry(OptimizationGroupId.EnetProgramming, CircumventProhibitionKey, "True"),
 
                 new OptimizationEntry(OptimizationGroupId.OfflineQuickActions, "BMW.Rheingold.Programming.Security.SFA.DisplaySofortaktion", "True"),
                 new OptimizationEntry(OptimizationGroupId.OfflineQuickActions, "BMW.Rheingold.Programming.Security.SFA.DisplaySofortaktionManualActivation", "True"),
@@ -672,7 +1058,7 @@ namespace Bridge.SfaPatch
                 new OptimizationEntry(OptimizationGroupId.OfflineHygiene, "BMW.Rheingold.NtpTimeServer.Enabled", "False"),
                 new OptimizationEntry(OptimizationGroupId.OfflineHygiene, "BMW.Rheingold.Logging.HouseKeeping.Enabled", "True"),
 
-                new OptimizationEntry(OptimizationGroupId.SingleModuleProgramming, "BMW.Rheingold.Programming.ExpertMode", "True"),
+                new OptimizationEntry(OptimizationGroupId.SingleModuleProgramming, ExpertModeKey, "True"),
 
                 new OptimizationEntry(OptimizationGroupId.BenchLowVoltage, "BMW.Rheingold.Clamp30.Voltage.Min.Error.Pb", "0.0"),
                 new OptimizationEntry(OptimizationGroupId.BenchLowVoltage, "BMW.Rheingold.Clamp30.Voltage.Min.Warning.Pb", "0.0"),
@@ -687,11 +1073,33 @@ namespace Bridge.SfaPatch
             };
         }
 
+        private static string[] BuildLegacyRestoreKeys()
+        {
+            return new string[] {
+                "BMW.Rheingold.ISTAGUI.enableENETprogramming",
+                "BMW.Rheingold.Programming.Enabled",
+                "BMW.Rheingold.Programming.DisableCheckSystemRequirements",
+                "BMW.Rheingold.ISTAGUI.disableCheckSystemRequirements",
+                "BMW.Rheingold.Diagnostics.DisableCheckSystemRequirements",
+                "BMW.Rheingold.Programming.FASTATransferMode",
+                "FASTATransferMode",
+                "BMW.Rheingold.Printing.Type",
+                "BMW.Rheingold.CoreFramework.PUK.SkipFetch",
+                "BMW.Rheingold.ISTAGUI.Dialogs.AdministrationDialog.ShowPTTSelection",
+                "BMW.Rheingold.OperationalMode",
+                "BMW.Rheingold.Programming.CoapiBase.UseAif",
+                "BMW.Rheingold.Diagnostics.EnableRsuProcessHandling"
+            };
+        }
+
         private static HashSet<string> BuildAllowedKeySet()
         {
             HashSet<string> set = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             for (int i = 0; i < Entries.Length; i++) {
                 set.Add(Entries[i].KeyName);
+            }
+            for (int i = 0; i < LegacyRestoreKeys.Length; i++) {
+                set.Add(LegacyRestoreKeys[i]);
             }
             return set;
         }
