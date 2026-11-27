@@ -28,6 +28,7 @@ internal static class CoreTests
     {
         string root = Path.Combine(Path.GetTempPath(), "IstaManualAuthTests-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(root);
+        WorkbenchStorage.OverrideRootForTest = Path.Combine(root, "workbench");
         try {
             count += NativeRequestTest.Run();
             string json = "{\"VIN17\":\"TEST0000000000000\",\"request\":\"synthetic\"}\r\n";
@@ -297,8 +298,239 @@ internal static class CoreTests
                     "WatchFolderMonitor deduplicates KdsOffline replies by parsed numeric KdsId across distinct filenames");
             }
 
+            RunWorkbenchAndBagTests(root);
+
             Console.WriteLine("Passed " + count + " core checks. Synthetic sessions: " + root);
             return 0;
         } catch(Exception error) { Console.Error.WriteLine(error); return 1; }
+        finally { WorkbenchStorage.OverrideRootForTest = null; }
+    }
+
+    private static void RunWorkbenchAndBagTests(string root)
+    {
+        Check(WorkbenchStorage.TryEnsureSharedProtectedRoot(), "WorkbenchStorage initializes isolated test root");
+        Throws<IOException>(delegate {
+            WorkbenchStorage.EnsureChildPathSafe(WorkbenchStorage.VehicleBagsRoot, Path.Combine(root, "outside.txt"));
+        }, "WorkbenchStorage rejects path traversal outside root");
+
+        const string vin = "WBA12345678901234";
+        WorkbenchRuntimeStatus.RecordAutoFeedForProcess(4242, vin, "SfaToken");
+        WorkbenchRuntimeStatus.RecordAutoFeedForProcess(4242, vin, "Sec4Diag");
+        WorkbenchProcessStatus st = WorkbenchRuntimeStatus.ReadForProcess(4242);
+        Check(st != null && st.Pid == 4242 && st.Vin == vin && st.AutoFeedCount == 2 && st.LastKind == "Sec4Diag",
+            "WorkbenchRuntimeStatus tracks per-process VIN and auto-feed count");
+        WorkbenchRuntimeStatus.CleanupForProcess(4242);
+        Check(WorkbenchRuntimeStatus.ReadForProcess(4242) == null, "WorkbenchRuntimeStatus cleanup deletes process file");
+
+        string bagInputs = Path.Combine(root, "bag-inputs");
+        Directory.CreateDirectory(bagInputs);
+        string certB64 = Convert.ToBase64String(BuildValidCertDer(DateTime.UtcNow.AddDays(-5), DateTime.UtcNow.AddDays(90)));
+        string sec4File = Path.Combine(bagInputs, "sec4.json");
+        string sec4Reply = "{\"vin17\":\"" + vin + "\",\"certificate\":\"" + certB64 + "\",\"certificateChain\":[\"" + certB64 + "\"]}";
+        File.WriteAllText(sec4File, sec4Reply, new UTF8Encoding(false));
+        string sfaFile = Path.Combine(bagInputs, "sfa.json");
+        string sfaReply = "{\"VIN17\":\"" + vin + "\",\"MessageFormatVersion\":2,\"Status\":{\"Overall\":0,\"Detailed\":[]},\"TokenPackage\":[{\"Feature\":\"0x001A\",\"DiagnosisAddress\":\"0x12\",\"TokenId\":\"1\",\"TokenRaw\":\"0xAA\",\"SigningCert\":\"0xBB\"}]}";
+        File.WriteAllText(sfaFile, sfaReply, new UTF8Encoding(false));
+        string zipFile = Path.Combine(bagInputs, "multi.zip");
+        using (ZipArchive za = ZipFile.Open(zipFile, ZipArchiveMode.Create)) {
+            ZipArchiveEntry e1 = za.CreateEntry("zip_sfa.json");
+            using (StreamWriter sw = new StreamWriter(e1.Open(), new UTF8Encoding(false))) sw.Write(sfaReply);
+            ZipArchiveEntry e2 = za.CreateEntry("zip_sec4.json");
+            using (StreamWriter sw = new StreamWriter(e2.Open(), new UTF8Encoding(false))) sw.Write(sec4Reply);
+        }
+
+        string nestedInnerZip = Path.Combine(bagInputs, "inner_sfa.zip");
+        using (ZipArchive innerZa = ZipFile.Open(nestedInnerZip, ZipArchiveMode.Create)) {
+            ZipArchiveEntry ie = innerZa.CreateEntry("inner.json");
+            using (StreamWriter sw = new StreamWriter(ie.Open(), new UTF8Encoding(false))) sw.Write(sfaReply);
+        }
+        string nestedOuterZip = Path.Combine(bagInputs, "nested_bundle.zip");
+        using (ZipArchive outerZa = ZipFile.Open(nestedOuterZip, ZipArchiveMode.Create)) {
+            outerZa.CreateEntryFromFile(nestedInnerZip, "inner_sfa.zip");
+        }
+
+        VehicleBagImportResult r1 = VehicleBagStore.ImportFiles(new[] { sec4File, sfaFile, zipFile, nestedOuterZip }, "");
+        Check(r1.Ok && r1.Vin == vin && r1.Summary != null && r1.Summary.Items.Count == 4,
+            "VehicleBagStore imports JSON and composite ZIP into shared VIN bag");
+
+        string foreignFile = Path.Combine(bagInputs, "foreign.json");
+        File.WriteAllText(foreignFile, sec4Reply.Replace(vin, "WBA99999999999999"), new UTF8Encoding(false));
+        VehicleBagImportResult rForeign = VehicleBagStore.ImportFiles(new[] { foreignFile }, vin);
+        Check(!rForeign.Ok && rForeign.ErrorCode == "ErrPkgVinMismatch",
+            "VehicleBagStore rejects mismatched VIN payload");
+
+        byte[] standaloneCert = BuildValidCertDer(DateTime.UtcNow.AddDays(-5), DateTime.UtcNow.AddDays(90));
+        string noVinCertFile = Path.Combine(bagInputs, "standalone.cer");
+        File.WriteAllBytes(noVinCertFile, standaloneCert);
+        VehicleBagImportResult rNoVin = VehicleBagStore.ImportFiles(new[] { noVinCertFile }, "");
+        Check(!rNoVin.Ok && rNoVin.ErrorCode == "ErrBagNeedVin",
+            "VehicleBagStore requires explicit 17-char VIN when valid payload omits VIN");
+        VehicleBagImportResult rExplicitVin = VehicleBagStore.ImportFiles(new[] { noVinCertFile }, vin);
+        Check(rExplicitVin.Ok && rExplicitVin.Vin == vin && rExplicitVin.Summary != null && rExplicitVin.Summary.Items.Count == 5,
+            "VehicleBagStore accepts valid VIN-less certificate when explicit VIN is supplied");
+
+        Check(VehicleBagStore.ListBags().Count == 1 && VehicleBagStore.ListBagFiles(vin).Length == 5,
+            "VehicleBagStore lists stored VIN bags and payload files");
+
+        string reqJson = "{\"vin17\":\"" + vin + "\",\"publicKey\":\"AA==\",\"certReqProfile\":\"crp_subCA_4ISTA\",\"request\":\"auto-feed\"}";
+        AuthRequest secReq = AuthRequest.Create("Sec4Diag", reqJson, Encoding.UTF8.GetBytes(reqJson), vin, "req.json");
+        CaptureStore autoStore = new CaptureStore(Path.Combine(root, "bag-sessions"));
+        int curPid = System.Diagnostics.Process.GetCurrentProcess().Id;
+        try {
+            CaptureOutcome autoOutcome = EntryPoints.Show(secReq, autoStore,
+                delegate(string text) { return new PreparedReply { CertificatePayload = ReplyAdapter.ParseSec4DiagPayload(secReq, text, "CaSubCa") }; },
+                System.Threading.CancellationToken.None);
+            WorkbenchProcessStatus fedStatus = WorkbenchRuntimeStatus.ReadForProcess(curPid);
+            Check(autoOutcome != null && autoOutcome.Action == CaptureAction.Saved &&
+                  autoOutcome.Reply != null && autoOutcome.Reply.CertificatePayload != null &&
+                  autoStore.ReadReply(secReq, autoOutcome.SessionDirectory) == sec4Reply &&
+                  fedStatus != null && fedStatus.Vin == vin && fedStatus.AutoFeedCount >= 1,
+                "EntryPoints.Show auto-feeds from VehicleBag without popup and records runtime status");
+        }
+        finally {
+            WorkbenchRuntimeStatus.CleanupForProcess(curPid);
+        }
+
+        string kdsFile = Path.Combine(bagInputs, "KdsId_0x12_response.json");
+        string kdsReply = "{\"VIN17\":\"" + vin + "\",\"MessageFormatVersion\":2,\"Token\":\"kdspass\"}";
+        File.WriteAllText(kdsFile, kdsReply, new UTF8Encoding(false));
+        VehicleBagImportResult rKds = VehicleBagStore.ImportFiles(new[] { kdsFile }, vin);
+        Check(rKds.Ok, "VehicleBagStore adds KdsOffline reply alongside Sec4Diag in same VIN bag");
+
+        string kdsReqJson = "{\"vin17\":\"" + vin + "\",\"flow\":\"KdsOffline\"}";
+        AuthRequest kdsReq = AuthRequest.Create("KdsOffline", kdsReqJson, Encoding.UTF8.GetBytes(kdsReqJson), vin, "KdsRequest.json");
+        try {
+            CaptureOutcome kdsAuto = EntryPoints.Show(kdsReq, autoStore,
+                delegate(string text) { return new PreparedReply { KdsOfflineZipBytes = ReplyAdapter.ParseKdsOfflineArchive(kdsReq, text) }; },
+                System.Threading.CancellationToken.None);
+            Check(kdsAuto != null && kdsAuto.Action == CaptureAction.Saved &&
+                  kdsAuto.Reply != null && kdsAuto.Reply.KdsOfflineZipBytes != null,
+                "KdsOffline auto-feeds from VehicleBag cleanly when non-KDS Sec4Diag JSON shares same bag");
+        }
+        finally {
+            WorkbenchRuntimeStatus.CleanupForProcess(curPid);
+        }
+
+        byte[] collideFscZip = CreatePairedCollideFscZip(bagInputs, vin);
+        string collideZipPath = Path.Combine(bagInputs, "fsc_collide.zip");
+        File.WriteAllBytes(collideZipPath, collideFscZip);
+        string collideCertPath = Path.Combine(bagInputs, "fsc_companion.der");
+        File.WriteAllBytes(collideCertPath, collidePairCert);
+        VehicleBagImportResult rCollide = VehicleBagStore.ImportFiles(new[] { collideZipPath, collideCertPath }, vin);
+        Check(rCollide.Ok && rCollide.Summary != null &&
+              System.Linq.Enumerable.Any(rCollide.Summary.Items, it => it.FileName == "ecu1_shared.fsc") &&
+              System.Linq.Enumerable.Any(rCollide.Summary.Items, it => it.FileName == "ecu2_shared.fsc"),
+            "VehicleBagStore composite ZIP disambiguates same-basename entries in distinct subdirectories");
+
+        string nestedSub = Path.Combine(WorkbenchStorage.VehicleBagsRoot, vin, "nested");
+        Directory.CreateDirectory(nestedSub);
+        File.WriteAllText(Path.Combine(nestedSub, "dummy.txt"), "x");
+        Check(VehicleBagStore.ClearBag(vin) && VehicleBagStore.GetBag(vin) == null && VehicleBagStore.ClearAllBags() == 0,
+            "VehicleBagStore ClearBag removes nested directories and clears all bags");
+    }
+
+    private static byte[] collidePairCert;
+
+    private static byte[] CreatePairedCollideFscZip(string dir, string vin)
+    {
+        using (RSACryptoServiceProvider rsa = new RSACryptoServiceProvider(1024)) {
+            RSAParameters p = rsa.ExportParameters(false);
+            byte[] mod = TrimCertInt(p.Modulus);
+            byte[] exp = TrimCertInt(p.Exponent);
+            byte[] spki = DerSeq(DerSeq(DerTag(0x06, new byte[] { 0x2A, 0x86, 0x48, 0x86, 0xF7, 0x0D, 0x01, 0x01, 0x01 }), new byte[] { 0x05, 0x00 }),
+                DerTag(0x03, ConcatBytes(new byte[] { 0x00 }, DerSeq(DerTag(0x02, mod), DerTag(0x02, exp)))));
+            byte[] alg = DerSeq(DerTag(0x06, new byte[] { 0x2A, 0x86, 0x48, 0x86, 0xF7, 0x0D, 0x01, 0x01, 0x04 }), new byte[] { 0x05, 0x00 });
+            byte[] name = DerSeq(DerTag(0x31, DerSeq(DerTag(0x06, new byte[] { 0x55, 0x04, 0x03 }), DerTag(0x0C, Encoding.UTF8.GetBytes("FscPairCert")))));
+            DateTime nb = DateTime.UtcNow.AddDays(-5);
+            DateTime na = DateTime.UtcNow.AddDays(90);
+            byte[] val = DerSeq(
+                DerTag(0x17, Encoding.ASCII.GetBytes(nb.ToString("yyMMddHHmmss", System.Globalization.CultureInfo.InvariantCulture) + "Z")),
+                DerTag(0x17, Encoding.ASCII.GetBytes(na.ToString("yyMMddHHmmss", System.Globalization.CultureInfo.InvariantCulture) + "Z")));
+            byte[] tbs = DerSeq(DerTag(0x02, new byte[] { 0x01 }), alg, name, val, name, spki);
+            byte[] cSig = rsa.SignData(tbs, CryptoConfig.MapNameToOID("MD5"));
+            collidePairCert = DerSeq(tbs, alg, DerTag(0x03, ConcatBytes(new byte[] { 0x00 }, cSig)));
+
+            byte[] fsc1 = BuildBinaryFsc(0x009C, 0x0001, vin, rsa);
+            byte[] fsc2 = BuildBinaryFsc(0x00A0, 0x0001, vin, rsa);
+            using (MemoryStream ms = new MemoryStream()) {
+                using (ZipArchive za = new ZipArchive(ms, ZipArchiveMode.Create, true)) {
+                    ZipArchiveEntry e1 = za.CreateEntry("ecu1/shared.fsc");
+                    using (Stream s1 = e1.Open()) s1.Write(fsc1, 0, fsc1.Length);
+                    ZipArchiveEntry e2 = za.CreateEntry("ecu2/shared.fsc");
+                    using (Stream s2 = e2.Open()) s2.Write(fsc2, 0, fsc2.Length);
+                }
+                return ms.ToArray();
+            }
+        }
+    }
+
+    private static byte[] BuildBinaryFsc(int appNo, int upgIdx, string vin, RSACryptoServiceProvider rsa)
+    {
+        System.Collections.Generic.List<byte> body = new System.Collections.Generic.List<byte>();
+        body.Add(0x01); body.Add(0x04);
+        body.Add((byte)((appNo >> 8) & 0xFF)); body.Add((byte)(appNo & 0xFF));
+        body.Add((byte)((upgIdx >> 8) & 0xFF)); body.Add((byte)(upgIdx & 0xFF));
+        for (int i = 0; i < 8; i++) body.Add((byte)(0x30 + i));
+        body.Add(0x00);
+        for (int i = 0; i < 8; i++) body.Add((byte)(0x41 + i));
+        for (int i = 0; i < 4; i++) body.Add(0x01);
+        body.Add(2); body.AddRange(Encoding.ASCII.GetBytes(vin));
+        body.AddRange(new byte[] { 0x01, 0x04, 0x20, 0x26, 0x01, 0x01, 0x00, 0x00 });
+        for (int i = 0; i < 8; i++) body.Add((byte)(0x50 + i));
+        body.AddRange(Encoding.ASCII.GetBytes("202601011200Z "));
+        body.Add(0x00);
+        byte[] unsignedData = body.ToArray();
+        byte[] sig = rsa.SignData(unsignedData, CryptoConfig.MapNameToOID("MD5"));
+        byte[] full = new byte[unsignedData.Length + sig.Length];
+        Buffer.BlockCopy(unsignedData, 0, full, 0, unsignedData.Length);
+        Buffer.BlockCopy(sig, 0, full, unsignedData.Length, sig.Length);
+        return full;
+    }
+
+    private static byte[] BuildValidCertDer(DateTime notBeforeUtc, DateTime notAfterUtc)
+    {
+        using (RSACryptoServiceProvider rsa = new RSACryptoServiceProvider(1024)) {
+            RSAParameters p = rsa.ExportParameters(false);
+            byte[] mod = TrimCertInt(p.Modulus);
+            byte[] exp = TrimCertInt(p.Exponent);
+            byte[] spki = DerSeq(DerSeq(DerTag(0x06, new byte[] { 0x2A, 0x86, 0x48, 0x86, 0xF7, 0x0D, 0x01, 0x01, 0x01 }), new byte[] { 0x05, 0x00 }),
+                DerTag(0x03, ConcatBytes(new byte[] { 0x00 }, DerSeq(DerTag(0x02, mod), DerTag(0x02, exp)))));
+            byte[] alg = DerSeq(DerTag(0x06, new byte[] { 0x2A, 0x86, 0x48, 0x86, 0xF7, 0x0D, 0x01, 0x01, 0x04 }), new byte[] { 0x05, 0x00 });
+            byte[] name = DerSeq(DerTag(0x31, DerSeq(DerTag(0x06, new byte[] { 0x55, 0x04, 0x03 }), DerTag(0x0C, Encoding.UTF8.GetBytes("TestCert")))));
+            byte[] val = DerSeq(
+                DerTag(0x17, Encoding.ASCII.GetBytes(notBeforeUtc.ToString("yyMMddHHmmss", System.Globalization.CultureInfo.InvariantCulture) + "Z")),
+                DerTag(0x17, Encoding.ASCII.GetBytes(notAfterUtc.ToString("yyMMddHHmmss", System.Globalization.CultureInfo.InvariantCulture) + "Z")));
+            byte[] tbs = DerSeq(DerTag(0x02, new byte[] { 0x01 }), alg, name, val, name, spki);
+            byte[] sig = rsa.SignData(tbs, CryptoConfig.MapNameToOID("MD5"));
+            return DerSeq(tbs, alg, DerTag(0x03, ConcatBytes(new byte[] { 0x00 }, sig)));
+        }
+    }
+
+    private static byte[] TrimCertInt(byte[] raw)
+    {
+        int start = 0; while (start < raw.Length - 1 && raw[start] == 0) start++;
+        bool needZero = (raw[start] & 0x80) != 0;
+        byte[] outB = new byte[(raw.Length - start) + (needZero ? 1 : 0)];
+        Buffer.BlockCopy(raw, start, outB, needZero ? 1 : 0, raw.Length - start);
+        return outB;
+    }
+
+    private static byte[] DerSeq(params byte[][] items) { return DerTag(0x30, ConcatBytes(items)); }
+
+    private static byte[] DerTag(byte tag, byte[] content)
+    {
+        System.Collections.Generic.List<byte> len = new System.Collections.Generic.List<byte>(); int n = content.Length;
+        if (n < 128) len.Add((byte)n);
+        else { System.Collections.Generic.List<byte> t = new System.Collections.Generic.List<byte>(); while (n > 0) { t.Insert(0, (byte)(n & 0xFF)); n >>= 8; } len.Add((byte)(0x80 | t.Count)); len.AddRange(t); }
+        byte[] r = new byte[1 + len.Count + content.Length]; r[0] = tag; len.CopyTo(r, 1);
+        Buffer.BlockCopy(content, 0, r, 1 + len.Count, content.Length); return r;
+    }
+
+    private static byte[] ConcatBytes(params byte[][] parts)
+    {
+        int total = 0; foreach (byte[] pt in parts) total += pt.Length;
+        byte[] res = new byte[total]; int off = 0;
+        foreach (byte[] pt in parts) { Buffer.BlockCopy(pt, 0, res, off, pt.Length); off += pt.Length; }
+        return res;
     }
 }

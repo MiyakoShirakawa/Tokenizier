@@ -15,12 +15,7 @@ namespace Bridge.IstaManualAuth
 
         private static string SettingsPath
         {
-            get
-            {
-                return Path.Combine(
-                    Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-                    "BridgeMobility", "IstaManualAuth", "settings.json");
-            }
+            get { return WorkbenchStorage.SettingsPath; }
         }
 
         internal static UserSettings Load()
@@ -29,7 +24,7 @@ namespace Bridge.IstaManualAuth
             try {
                 string path = SettingsPath;
                 if (!File.Exists(path)) return settings;
-                OwnedFiles.CheckPath(Path.GetDirectoryName(path), path);
+                WorkbenchStorage.EnsureChildPathSafe(WorkbenchStorage.WorkbenchRoot, path);
                 JsonObject obj = StrictJson.ParseObject(File.ReadAllText(path, Encoding.UTF8));
                 JsonNode lang = obj["language"];
                 if (lang != null && lang.Kind == JsonKind.String) settings.Language = lang.AsString() ?? String.Empty;
@@ -56,10 +51,23 @@ namespace Bridge.IstaManualAuth
         internal void Save()
         {
             try {
+                if (WorkbenchStorage.IsAdministrator()) {
+                    WorkbenchStorage.EnsureSharedProtectedRootForAdminWrite();
+                } else if (!WorkbenchStorage.TryEnsureSharedProtectedRoot()) {
+                    return;
+                }
                 string path = SettingsPath;
-                string dir = Path.GetDirectoryName(path);
-                OwnedFiles.EnsureDirectory(dir, dir);
-                JsonObject obj = new JsonObject();
+                WorkbenchStorage.EnsureChildPathSafe(WorkbenchStorage.WorkbenchRoot, path);
+                JsonObject obj = null;
+                if (File.Exists(path)) {
+                    try {
+                        obj = StrictJson.ParseObject(File.ReadAllText(path, Encoding.UTF8));
+                    }
+                    catch (Exception) {
+                        obj = null;
+                    }
+                }
+                if (obj == null) obj = new JsonObject();
                 obj["language"] = JsonValue.FromString(Language ?? String.Empty);
                 obj["watchEnabled"] = JsonValue.FromBoolean(WatchEnabled);
                 obj["watchDirectory"] = JsonValue.FromString(WatchDirectory ?? String.Empty);
@@ -67,7 +75,10 @@ namespace Bridge.IstaManualAuth
                 int clamped = TimeoutSeconds < 60 ? 60 : (TimeoutSeconds > 3600 ? 3600 : TimeoutSeconds);
                 obj["timeoutSeconds"] = JsonValue.FromInt64(clamped);
                 obj["lastIstaPath"] = JsonValue.FromString(LastIstaPath ?? String.Empty);
-                File.WriteAllText(path, obj.ToIndentedString(), new UTF8Encoding(false));
+                WorkbenchStorage.WriteProtectedFileAtomic(
+                    WorkbenchStorage.WorkbenchRoot,
+                    path,
+                    new UTF8Encoding(false).GetBytes(obj.ToIndentedString()));
             }
             catch (Exception) { }
         }

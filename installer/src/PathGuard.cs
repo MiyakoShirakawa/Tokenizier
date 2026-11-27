@@ -7,7 +7,6 @@ using Microsoft.Win32.SafeHandles;
 
 namespace Bridge.SfaPatch
 {
-    // Resolve each component without following links and mutate only relative to retained directory handles.
     public sealed class PathGuard : IDisposable
     {
         private readonly Dictionary<string,SafeFileHandle> handles = new Dictionary<string,SafeFileHandle>(StringComparer.OrdinalIgnoreCase);

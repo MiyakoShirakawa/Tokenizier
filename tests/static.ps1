@@ -17,3 +17,6 @@ foreach ($original in @($originalVehicle, $originalSession, $originalProgramming
 }
 & $toolPath (Join-Path $projectPath 'dist') 'E:\ISTA\TesterGUI\bin\Release' (Join-Path $projectPath 'evidence\staged-methods.txt') $originalVehicle $originalSession $originalProgramming
 if ($LASTEXITCODE -ne 0) { throw 'Static route tests failed.' }
+& python (Join-Path $PSScriptRoot 'ui_code_gate.py') --check-comments $projectPath --check-cs-ui (Join-Path $projectPath 'src\Localization.cs') (Join-Path $projectPath 'installer\src\InstallerWindow.cs')
+if ($LASTEXITCODE -ne 0) { throw 'UI/code gate failed.' }
+Write-Output 'PASS ui_code_gate zero comments and customer UI copy'

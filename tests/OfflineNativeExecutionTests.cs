@@ -455,7 +455,7 @@ internal static class OfflineNativeExecutionTests
         Directory.CreateDirectory(semDir);
         Directory.CreateDirectory(kdsDir);
 
-        string settingsPath = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), @"BridgeMobility\IstaManualAuth\settings.json");
+        string settingsPath = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), @"BridgeMobility\IstaWorkbench\settings.json");
         bool hadSettings = File.Exists(settingsPath);
         byte[] oldSettings = hadSettings ? File.ReadAllBytes(settingsPath) : null;
 
@@ -730,6 +730,8 @@ internal static class OfflineNativeExecutionTests
             try {
                 if (hadSettings) File.WriteAllBytes(settingsPath, oldSettings);
                 else if (File.Exists(settingsPath)) File.Delete(settingsPath);
+                string statusPath = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), @"BridgeMobility\IstaWorkbench\Status\ista-" + System.Diagnostics.Process.GetCurrentProcess().Id + ".json");
+                if (File.Exists(statusPath)) File.Delete(statusPath);
             }
             catch (Exception) { }
             try { if (Directory.Exists(root)) Directory.Delete(root, true); } catch (Exception) { }
@@ -1246,6 +1248,22 @@ internal static class OfflineNativeExecutionTests
             foreach (string stale in Directory.GetFiles(watchDir)) { try { File.Delete(stale); } catch (Exception) { } }
             string refMiss = (string)Invoke(fscSvc, "RefreshRefurbishFscCodesInCache", "009C", "0001", "REF");
             verify(refMiss == "NOT_IN_WATCH", "RefreshRefurbishFscCodesInCache REF returns NOT_IN_WATCH without double prompting UI");
+
+            string vinBagDir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), @"BridgeMobility\IstaWorkbench\VehicleBags", Vin);
+            bool hadVinBagDir = Directory.Exists(vinBagDir);
+            string bagTestFile = Path.Combine(vinBagDir, "test_ref_9c.xml");
+            try {
+                Directory.CreateDirectory(vinBagDir);
+                File.WriteAllText(bagTestFile, xml9C1, new UTF8Encoding(false));
+                int cacheBeforeBag = cacheWrites;
+                string refBagRes = (string)Invoke(fscSvc, "RefreshRefurbishFscCodesInCache", "009C", "0001", "REF");
+                verify(String.IsNullOrEmpty(refBagRes) && cacheWrites > cacheBeforeBag && !backendSwtCalled,
+                    "RefreshRefurbishFscCodesInCache REF auto-feeds from VehicleBag even when WatchFolder is empty");
+            }
+            finally {
+                try { if (File.Exists(bagTestFile)) File.Delete(bagTestFile); } catch (Exception) { }
+                try { if (!hadVinBagDir && Directory.Exists(vinBagDir) && Directory.GetFiles(vinBagDir).Length == 0) Directory.Delete(vinBagDir, false); } catch (Exception) { }
+            }
 
             int cacheBeforeAll = cacheWrites;
             using (StartBinaryWatchDropper(watchDir, Path.Combine(watchDir, "hu_stage2.zip"),
