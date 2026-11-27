@@ -87,17 +87,20 @@ internal static class OptimizerTests
 
     private static void VerifyCatalogCounts()
     {
-        Check(IstaOptimizer.Entries.Length == 41, "Catalog contains exact 41 active keys");
+        Check(IstaOptimizer.Entries.Length == 52, "Catalog contains exact 52 active keys");
         Check(IstaOptimizer.GetEntriesForGroup(OptimizationGroupId.EnetProgramming).Count == 2, "Group 1 EnetProgramming has 2 keys");
         Check(IstaOptimizer.GetEntriesForGroup(OptimizationGroupId.OfflineQuickActions).Count == 15, "Group 2 OfflineQuickActions has 15 keys");
         Check(IstaOptimizer.GetEntriesForGroup(OptimizationGroupId.DiagnosticEnhancements).Count == 4, "Group 3 DiagnosticEnhancements has 4 keys");
         Check(IstaOptimizer.GetEntriesForGroup(OptimizationGroupId.OfflineHygiene).Count == 20, "Group 4 OfflineHygiene has 20 keys");
+        Check(IstaOptimizer.GetEntriesForGroup(OptimizationGroupId.SingleModuleProgramming).Count == 1, "Group 5 SingleModuleProgramming has 1 key");
+        Check(IstaOptimizer.GetEntriesForGroup(OptimizationGroupId.BenchLowVoltage).Count == 10, "Group 6 BenchLowVoltage has 10 keys");
+        Check(IstaOptimizer.StandardVehicleGroups.Length == 4, "StandardVehicleGroups exposes 4 vehicle-safe groups");
 
         HashSet<string> unique = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         for (int i = 0; i < IstaOptimizer.Entries.Length; i++) {
             unique.Add(IstaOptimizer.Entries[i].KeyName);
         }
-        Check(unique.Count == 41, "All 41 catalog key names are unique");
+        Check(unique.Count == 52, "All 52 catalog key names are unique");
     }
 
     private static void VerifyFirstTouchBackupIdempotentApplyAndLosslessRestore(string tempRoot)
@@ -192,6 +195,28 @@ internal static class OptimizerTests
             "2 of 2 case-insensitive ENET keys yields Enabled state");
         Check(statuses[1].State == OptimizationGroupState.Disabled,
             "Unmodified OfflineQuickActions yields Disabled state");
+
+        MockRegistryStore stage2Store = new MockRegistryStore();
+        stage2Store.Data["BMW.Rheingold.Clamp30.Voltage.Min.Error.Pb"] =
+            RegistryValueSnapshot.Present(RegistryValueKind.String, "9.95");
+        string stage2Backup = Path.Combine(tempRoot, "stage2", "backup.json");
+        IstaOptimizer stage2Opt = new IstaOptimizer(stage2Store, stage2Backup, delegate { return false; }, false);
+        int stdApplied = stage2Opt.ApplyGroups(IstaOptimizer.StandardVehicleGroups);
+        Check(stdApplied == 41, "StandardVehicleGroups applies exactly 41 standard keys");
+        int extraApplied = stage2Opt.ApplyGroups(new OptimizationGroupId[] {
+            OptimizationGroupId.SingleModuleProgramming,
+            OptimizationGroupId.BenchLowVoltage
+        });
+        Check(extraApplied == 11 && stage2Store.Data.Count == 52 &&
+              object.Equals(stage2Store.Data["BMW.Rheingold.Programming.ExpertMode"].Value, "True") &&
+              object.Equals(stage2Store.Data["BMW.Rheingold.Clamp30.Voltage.Min.Error.Pb"].Value, "0.0") &&
+              object.Equals(stage2Store.Data["BMW.Rheingold.Diagnostics.VehicleIdent.DoClampCheck"].Value, "False"),
+            "SingleModuleProgramming and BenchLowVoltage write all 11 bench/programming keys");
+        int stage2Restored = stage2Opt.RestoreAll();
+        Check(stage2Restored == 52 && stage2Store.Data.Count == 1 &&
+              object.Equals(stage2Store.Data["BMW.Rheingold.Clamp30.Voltage.Min.Error.Pb"].Value, "9.95") &&
+              !stage2Store.Data.ContainsKey("BMW.Rheingold.Programming.ExpertMode"),
+            "RestoreAll losslessly restores Stage 2 bench voltage and removes new keys");
     }
 
     private static void VerifyIstaRunningProcessGuard(string tempRoot)

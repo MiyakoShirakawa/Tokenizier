@@ -717,6 +717,7 @@ internal static class OfflineNativeExecutionTests
             finally {
                 RestoreRheingoldRegistry(regSnap);
             }
+            RunStage2NativeTests(progAsm);
 
             Console.WriteLine("Passed " + count + " offline native execution checks.");
             return 0;
@@ -732,6 +733,115 @@ internal static class OfflineNativeExecutionTests
             SetStaticField(typeof(ServiceLocator), "instance", originalLocator);
             try { overrideRootProp.SetValue(null, null, null); } catch (Exception) { }
             try { if (Directory.Exists(root)) Directory.Delete(root, true); } catch (Exception) { }
+        }
+    }
+
+    private static void RunStage2NativeTests(Assembly progAsm)
+    {
+        Assembly cfAsm = typeof(ConfigSettings).Assembly;
+        Type base32Type = cfAsm.GetType("BMW.Rheingold.CoreFramework.Base32", true);
+        MethodInfo fromBase32 = base32Type.GetMethod("FromBase32String", BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic);
+        Type ibacType = progAsm.GetType("BMW.Rheingold.Programming.Common.IBacVrf1", true);
+        MethodInfo verifyMethod = ibacType.GetMethod("Verify", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
+
+        DateTime validEnd = DateTime.Now.Date.AddDays(30);
+        string vin7 = Vin.Substring(10, 7);
+        for (byte ver = 1; ver <= 13; ver++) {
+            string code = Bridge.IstaManualAuth.IbacVerifier.GenerateCode("0084", Vin, validEnd, ver);
+            byte[] raw = (byte[])fromBase32.Invoke(null, new object[] { code });
+            object vrf = Activator.CreateInstance(ibacType);
+            object[] vArgs = new object[] { raw, "0084", vin7, DateTime.MinValue };
+            bool nativeOk = (bool)verifyMethod.Invoke(vrf, vArgs);
+            DateTime nativeEnd = (DateTime)vArgs[3];
+            Bridge.IstaManualAuth.IbacVerificationResult ours = Bridge.IstaManualAuth.IbacVerifier.Verify("0084:" + code, Vin, DateTime.Now);
+            Check(nativeOk && ours.IsValid && nativeEnd.Date == ours.EndDate.Date && ours.OrderCode == "0084" && ours.KeyVersion == ver,
+                "Native IBacVrf1.Verify matches IbacVerifier for key version " + ver);
+        }
+
+        string sampleCode = Bridge.IstaManualAuth.IbacVerifier.GenerateCode("0084", Vin, validEnd, 5);
+        byte[] sampleRaw = (byte[])fromBase32.Invoke(null, new object[] { sampleCode });
+        object wrongVinVrf = Activator.CreateInstance(ibacType);
+        object[] wrongVinArgs = new object[] { sampleRaw, "0084", "9999999", DateTime.MinValue };
+        bool wrongVinNative = (bool)verifyMethod.Invoke(wrongVinVrf, wrongVinArgs);
+        Bridge.IstaManualAuth.IbacVerificationResult wrongVinOurs = Bridge.IstaManualAuth.IbacVerifier.Verify(sampleCode, "WBS99999999999999", DateTime.Now);
+        Check(!wrongVinNative && !wrongVinOurs.IsValid && wrongVinOurs.ErrorCode == "ErrPkgIbacInvalid",
+            "Native IBacVrf1 and IbacVerifier both reject mismatched VIN");
+
+        object wrongOrderVrf = Activator.CreateInstance(ibacType);
+        object[] wrongOrderArgs = new object[] { sampleRaw, "0099", vin7, DateTime.MinValue };
+        bool wrongOrderNative = (bool)verifyMethod.Invoke(wrongOrderVrf, wrongOrderArgs);
+        Bridge.IstaManualAuth.IbacVerificationResult wrongOrderOurs = Bridge.IstaManualAuth.IbacVerifier.Verify("0099:" + sampleCode, Vin, DateTime.Now);
+        Check(!wrongOrderNative && !wrongOrderOurs.IsValid && wrongOrderOurs.ErrorCode == "ErrPkgIbacOrderMismatch",
+            "Native IBacVrf1 and IbacVerifier both reject mismatched order code");
+
+        string expiredCode = Bridge.IstaManualAuth.IbacVerifier.GenerateCode("0084", Vin, DateTime.Now.Date.AddDays(-2), 3);
+        byte[] expiredRaw = (byte[])fromBase32.Invoke(null, new object[] { expiredCode });
+        object expVrf = Activator.CreateInstance(ibacType);
+        object[] expArgs = new object[] { expiredRaw, "0084", vin7, DateTime.MinValue };
+        bool expNative = (bool)verifyMethod.Invoke(expVrf, expArgs);
+        Bridge.IstaManualAuth.IbacVerificationResult expOurs = Bridge.IstaManualAuth.IbacVerifier.Verify(expiredCode, Vin, DateTime.Now);
+        Check(!expNative && !expOurs.IsValid && expOurs.ErrorCode == "ErrPkgIbacExpired",
+            "Native IBacVrf1 and IbacVerifier both reject expired IBAC code");
+
+        FieldInfo isMasterField = typeof(ConfigSettings).GetField("isMaster", BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic);
+        bool prevIsMaster = (bool)isMasterField.GetValue(null);
+        FieldInfo mapField = typeof(ConfigSettings).GetField("currentConfigValues", BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic);
+        IDictionary map = (IDictionary)mapField.GetValue(null);
+        Dictionary<object, object> savedConfig = new Dictionary<object, object>();
+        foreach (DictionaryEntry de in map) {
+            savedConfig[de.Key] = de.Value;
+        }
+        try {
+            isMasterField.SetValue(null, false);
+            SetConfig("BMW.Rheingold.Programming.ExpertMode", "True");
+            Type progUtilsType = progAsm.GetType("BMW.Rheingold.Programming.Common.ProgrammingUtils", true);
+            PropertyInfo expertProp = progUtilsType.GetProperty("IsExpertModeEnabled", BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic);
+            bool expertOn = (bool)expertProp.GetValue(null, null);
+            SetConfig("BMW.Rheingold.Programming.ExpertMode", "False");
+            bool expertOff = (bool)expertProp.GetValue(null, null);
+            SetConfig("BMW.Rheingold.Programming.ExpertMode", "True");
+            Check(expertOn && !expertOff, "BMW.Rheingold.Programming.ExpertMode controls ProgrammingUtils.IsExpertModeEnabled");
+
+            SetConfig("BMW.Rheingold.Clamp30.Voltage.Min.Error.Pb", "0.0");
+            SetConfig("BMW.Rheingold.Clamp30.Voltage.Min.Warning.Pb", "0.0");
+            SetConfig("BMW.Rheingold.Clamp30.Voltage.Min.Error.PbNew", "0.0");
+            SetConfig("BMW.Rheingold.Clamp30.Voltage.Min.Warning.PbNew", "0.0");
+            SetConfig("BMW.Rheingold.Clamp30.Voltage.Min.Error.Lfp", "0.0");
+            SetConfig("BMW.Rheingold.Clamp30.Voltage.Min.Warning.Lfp", "0.0");
+            SetConfig("BMW.Rheingold.Clamp30.Voltage.Min.Error.LfpNcar", "0.0");
+            SetConfig("BMW.Rheingold.Clamp30.Voltage.Min.Warning.LfpNcar", "0.0");
+            SetConfig("BMW.Rheingold.ISTAGUI.Clamp15MinVoltage", "0.0");
+            SetConfig("BMW.Rheingold.Diagnostics.VehicleIdent.DoClampCheck", "False");
+
+            Type batteryEnumType = cfAsm.GetType("BMW.Rheingold.CoreFramework.Enums.BatteryEnum", true);
+            Type thresholdType = cfAsm.GetType("BMW.Rheingold.CoreFramework.Utility.VoltageThreshold", true);
+            PropertyInfo minErrProp = thresholdType.GetProperty("MinError", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
+            PropertyInfo minWarnProp = thresholdType.GetProperty("MinWarning", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
+            MethodInfo checkClampMethod = progUtilsType.GetMethod("CheckClamp30ForProgramming", BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic);
+            foreach (string batName in new[] { "Pb", "PbNew", "LFP", "LFP_NCAR" }) {
+                object batVal = Enum.Parse(batteryEnumType, batName);
+                object thresh = Activator.CreateInstance(thresholdType, new object[] { batVal });
+                double minErr = (double)minErrProp.GetValue(thresh, null);
+                double minWarn = (double)minWarnProp.GetValue(thresh, null);
+                bool zeroVoltOk = (bool)checkClampMethod.Invoke(null, new object[] { 0.0d, batVal });
+                Check(minErr == 0.0 && minWarn == 0.0 && zeroVoltOk,
+                    "Bench low-voltage thresholds zeroed and 0.0V CheckClamp30ForProgramming passes for BatteryEnum." + batName);
+            }
+
+            Vehicle benchVeh = new Vehicle();
+            object sessionInfo = GetProp(benchVeh, "SessionInfoForSerializationOnly");
+            double c15Min = (double)GetProp(sessionInfo, "Clamp15MinValue");
+            double c30Min = (double)GetProp(sessionInfo, "Clamp30MinValue");
+            bool doClampCheck = ConfigSettings.getConfigStringAsBoolean("BMW.Rheingold.Diagnostics.VehicleIdent.DoClampCheck", true);
+            Check(sessionInfo != null && c15Min == 0.0 && c30Min == 0.0 && !doClampCheck,
+                "Bench low-voltage config zeros Vehicle Clamp15MinValue/Clamp30MinValue and disables DoClampCheck");
+        }
+        finally {
+            isMasterField.SetValue(null, prevIsMaster);
+            map.Clear();
+            foreach (KeyValuePair<object, object> kv in savedConfig) {
+                map[kv.Key] = kv.Value;
+            }
         }
     }
 

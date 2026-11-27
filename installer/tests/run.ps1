@@ -1,4 +1,4 @@
-﻿[CmdletBinding()]
+[CmdletBinding()]
 param([string]$EvidencePath)
 $ErrorActionPreference='Stop'
 Set-StrictMode -Version Latest
@@ -15,9 +15,9 @@ $cecilPath=Join-Path $stagePath 'tools\Mono.Cecil.dll'
 $refs+='/reference:'+$cecilPath
 Copy-Item -LiteralPath $cecilPath -Destination (Join-Path $installerPath 'obj\Mono.Cecil.dll') -Force
 $testPath=Join-Path $installerPath 'obj\SfaPatch.Tests.exe'
-& (Join-Path $frameworkPath 'csc.exe') /nologo /target:exe /platform:x64 /warnaserror+ /main:InstallerTests ('/out:'+$testPath) @refs @embed (Join-Path $installerPath 'obj\PayloadCatalog.cs') (Join-Path $stagePath 'src\StrictJson.cs') (Join-Path $stagePath 'src\PackageInspector.cs') (Join-Path $stagePath 'src\WorkbenchStorage.cs') (Join-Path $stagePath 'src\VehicleBagStore.cs') (Join-Path $installerPath 'src\IstaOptimizer.cs') (Join-Path $installerPath 'src\InstallerEngine.cs') (Join-Path $installerPath 'src\PathGuard.cs') (Join-Path $installerPath 'src\CapsuleWindow.cs') (Join-Path $installerPath 'src\InstallerWindow.cs') (Join-Path $PSScriptRoot 'InstallerTests.cs') (Join-Path $PSScriptRoot 'InstallerSecurityTests.cs') (Join-Path $PSScriptRoot 'OptimizerTests.cs') (Join-Path $stagePath 'tests\MultiVersionPatchTests.cs')
+& (Join-Path $frameworkPath 'csc.exe') /nologo /target:exe /platform:x64 /warnaserror+ /main:InstallerTests ('/out:'+$testPath) @refs @embed (Join-Path $installerPath 'obj\PayloadCatalog.cs') (Join-Path $stagePath 'src\StrictJson.cs') (Join-Path $stagePath 'src\IbacVerifier.cs') (Join-Path $stagePath 'src\PackageInspector.cs') (Join-Path $stagePath 'src\WorkbenchStorage.cs') (Join-Path $stagePath 'src\VehicleBagStore.cs') (Join-Path $installerPath 'src\IstaOptimizer.cs') (Join-Path $installerPath 'src\InstallerEngine.cs') (Join-Path $installerPath 'src\PathGuard.cs') (Join-Path $installerPath 'src\CapsuleWindow.cs') (Join-Path $installerPath 'src\InstallerWindow.cs') (Join-Path $PSScriptRoot 'InstallerTests.cs') (Join-Path $PSScriptRoot 'InstallerSecurityTests.cs') (Join-Path $PSScriptRoot 'OptimizerTests.cs') (Join-Path $stagePath 'tests\MultiVersionPatchTests.cs')
 if ($LASTEXITCODE -ne 0) {throw 'Installer tests compilation failed.'}
 & $testPath $stagePath $fixturePath | Tee-Object -FilePath (Join-Path $evidencePath 'tests-final.txt')
 if ($LASTEXITCODE -ne 0) {throw 'Installer tests failed.'}
-foreach($name in @('installer-ready.png','installer-applied.png','installer-reverted.png','installer-tab-workbench.png','installer-tab-verify.png','installer-tab-deploy-patch.png','installer-tab-deploy-optimize.png','installer-capsule.png')) {Copy-Item -LiteralPath (Join-Path $fixturePath $name) -Destination (Join-Path $evidencePath $name) -Force}
+foreach($name in @('installer-ready.png','installer-applied.png','installer-reverted.png','installer-tab-workbench.png','installer-tab-verify.png','installer-tab-verify-ibac.png','installer-tab-deploy-patch.png','installer-tab-deploy-optimize.png','installer-capsule.png')) {Copy-Item -LiteralPath (Join-Path $fixturePath $name) -Destination (Join-Path $evidencePath $name) -Force}
 Write-Output ('Fixtures retained for review: '+$fixturePath)
