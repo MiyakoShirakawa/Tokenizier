@@ -18,9 +18,9 @@
   ```powershell
   python tests\ui_code_gate.py --check-comments . --check-cs-ui src\Localization.cs installer\src\InstallerWindow.cs
   ```
-- **文件编码规范**：
-  - `installer\build.ps1`、`installer\src\Runner.ps1`、`installer\tests\StartupTests.ps1` 须保持 **UTF-8 with BOM + LF**；
-  - 其余所有 `.cs`、`.md`、`.yml`、`.ps1` 文件使用 **UTF-8 无 BOM + LF**。
+- **文件编码与换行符规范（对齐 `.gitattributes`）**：
+  - 换行符：`*.ps1` 与 `*.cs` 按 `.gitattributes` 在工作区保持 **CRLF**（Git 索引自动存为 LF），`*.md` 及纯文本模板文件使用 **LF**；
+  - BOM 约定：所有含非 ASCII 字符的 `.ps1` 脚本须保留 **UTF-8 with BOM**（适配 Windows PowerShell 5.1），其余新建 `.cs`、`.md`、`.yml` 文件默认使用 **UTF-8 无 BOM**。
 - **严禁入库内容**：禁止提交任何 `.dll`、`.exe`、`.snk`、`.pfx`、证书私钥、真实车辆 VIN 或个人环境路径硬编码。
 
 ## 提交 PR 前的必跑验证 / Required Checks Before PR
