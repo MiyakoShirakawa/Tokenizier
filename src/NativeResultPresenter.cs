@@ -5,6 +5,7 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media;
+using Microsoft.Win32;
 
 namespace Bridge.IstaManualAuth
 {
@@ -173,7 +174,7 @@ namespace Bridge.IstaManualAuth
             ResizeMode = ResizeMode.NoResize;
             Width = 540; Height = 290; MinWidth = 540; MinHeight = 290;
             WindowStartupLocation = WindowStartupLocation.CenterOwner;
-            ShowInTaskbar = false;
+            ShowInTaskbar = true;
             Background = AuthStatus.Brush(0xf3f5f7);
             Foreground = AuthStatus.Brush(0x182b43);
             FontFamily = new FontFamily("Microsoft YaHei UI, Segoe UI");
@@ -299,7 +300,27 @@ namespace Bridge.IstaManualAuth
 
             ApplyLocalization();
             Strings.LanguageChanged += OnLanguageChanged;
-            Closed += delegate { closed = true; Strings.LanguageChanged -= OnLanguageChanged; };
+            Loaded += OnLoaded;
+            Closed += delegate {
+                closed = true;
+                SystemEvents.DisplaySettingsChanged -= OnDisplaySettingsChanged;
+                Strings.LanguageChanged -= OnLanguageChanged;
+            };
+        }
+
+        private void OnLoaded(object sender, RoutedEventArgs e)
+        {
+            Loaded -= OnLoaded;
+            AuthWindow.EnsureWindowVisibleOnScreen(this);
+            SystemEvents.DisplaySettingsChanged += OnDisplaySettingsChanged;
+            Activate();
+        }
+
+        private void OnDisplaySettingsChanged(object sender, EventArgs e)
+        {
+            if (closed) return;
+            if (Dispatcher.CheckAccess()) AuthWindow.EnsureWindowVisibleOnScreen(this);
+            else Dispatcher.BeginInvoke((Action)delegate { if (!closed) AuthWindow.EnsureWindowVisibleOnScreen(this); });
         }
 
         private void OnLanguageChanged(object sender, EventArgs e)
@@ -348,10 +369,16 @@ namespace Bridge.IstaManualAuth
 
         internal static void Show(AuthRequest request, NativeResultData result)
         {
+            UserSettings savedSettings = UserSettings.Load();
+            if (savedSettings != null && !String.IsNullOrEmpty(savedSettings.Language)) {
+                Strings.CurrentLanguage = Strings.ParseLanguage(savedSettings.Language);
+            }
             Application app = Application.Current;
             Action show = delegate {
                 NativeResultWindow window = new NativeResultWindow(request, result);
-                if (app != null && app.MainWindow != null && app.MainWindow.IsVisible) window.Owner = app.MainWindow;
+                if (app != null && app.MainWindow != null && app.MainWindow.IsVisible && app.MainWindow.WindowState != WindowState.Minimized) {
+                    window.Owner = app.MainWindow;
+                }
                 window.ShowDialog();
             };
             if (app != null && !app.Dispatcher.HasShutdownStarted) {

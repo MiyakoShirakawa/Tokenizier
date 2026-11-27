@@ -148,16 +148,39 @@ namespace Bridge.IstaManualAuth
 
     internal sealed class CaptureStore
     {
+        private const int MaxRetainedSessions = 64;
+        private static readonly TimeSpan DefaultMaxSessionAge = TimeSpan.FromHours(24);
+        private static readonly TimeSpan ActiveGraceWindow = TimeSpan.FromMinutes(30);
         private static readonly object discardGate = new object();
         private readonly string root;
+
+        internal static string OverrideRootForTest { get; set; }
+
         internal CaptureStore(string rootPath) { root = Path.GetFullPath(rootPath); }
 
         internal static string DefaultRoot
         {
             get
             {
+                if (!String.IsNullOrWhiteSpace(OverrideRootForTest)) {
+                    return Path.GetFullPath(OverrideRootForTest.Trim());
+                }
                 return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
                     "BridgeMobility", "IstaManualAuth", "Sessions");
+            }
+        }
+
+        internal static string DefaultWorkRoot
+        {
+            get
+            {
+                if (!String.IsNullOrWhiteSpace(OverrideRootForTest)) {
+                    string sessionsRoot = DefaultRoot;
+                    string parent = Path.GetDirectoryName(sessionsRoot);
+                    return Path.Combine(String.IsNullOrEmpty(parent) ? sessionsRoot : parent, "Work");
+                }
+                return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+                    "BridgeMobility", "IstaManualAuth", "Work");
             }
         }
 
@@ -183,6 +206,7 @@ namespace Bridge.IstaManualAuth
             finally { Array.Clear(replyBytes, 0, replyBytes.Length); }
 
             OwnedFiles.EnsureDirectory(root, root);
+            PruneStaleSessionsInternal(DefaultMaxSessionAge, MaxRetainedSessions, true);
             string directory = Path.Combine(root, id.ToString("N"));
             if (Directory.Exists(directory)) throw new IOException(Strings.Get("ErrDuplicateSave"));
             OwnedFiles.EnsureDirectory(root, directory);
@@ -213,6 +237,102 @@ namespace Bridge.IstaManualAuth
                 throw;
             }
             finally { Array.Clear(protectedReply, 0, protectedReply.Length); }
+        }
+
+        internal void PruneStaleSessions(TimeSpan maxAge, int maxCount)
+        {
+            PruneStaleSessionsInternal(maxAge, maxCount, false);
+        }
+
+        private void PruneStaleSessionsInternal(TimeSpan maxAge, int maxCount, bool respectGraceWindow)
+        {
+            if (!Directory.Exists(root)) return;
+            lock (discardGate) {
+                try {
+                    OwnedFiles.CheckPath(root, root);
+                    string[] subDirs = Directory.GetDirectories(root);
+                    DateTime nowUtc = DateTime.UtcNow;
+                    List<KeyValuePair<string, DateTime>> owned = new List<KeyValuePair<string, DateTime>>();
+                    for (int i = 0; i < subDirs.Length; i++) {
+                        string dir = subDirs[i];
+                        string leaf = Path.GetFileName(dir);
+                        Guid parsedId;
+                        if (!Guid.TryParseExact(leaf, "N", out parsedId)) continue;
+                        DateTime createdUtc;
+                        if (!IsOwnedCaptureSessionDirectory(dir, out createdUtc)) continue;
+                        owned.Add(new KeyValuePair<string, DateTime>(dir, createdUtc));
+                    }
+                    owned.Sort(delegate(KeyValuePair<string, DateTime> a, KeyValuePair<string, DateTime> b) {
+                        return b.Value.CompareTo(a.Value);
+                    });
+
+                    int effectiveMax = maxCount < 0 ? 0 : maxCount;
+                    for (int i = 0; i < owned.Count; i++) {
+                        TimeSpan age = nowUtc - owned[i].Value;
+                        if (respectGraceWindow && age < ActiveGraceWindow && age <= maxAge) {
+                            continue;
+                        }
+                        if (age > maxAge || i >= effectiveMax) {
+                            TryDeleteOwnedSessionDirectory(owned[i].Key);
+                        }
+                    }
+                }
+                catch (Exception) { }
+            }
+        }
+
+        private bool IsOwnedCaptureSessionDirectory(string dir, out DateTime createdUtc)
+        {
+            createdUtc = DateTime.MinValue;
+            try {
+                OwnedFiles.CheckPath(root, dir);
+                string metaPath = Path.Combine(dir, "session.json");
+                OwnedFiles.CheckPath(root, metaPath);
+                if (!File.Exists(metaPath)) return false;
+                FileInfo mfi = new FileInfo(metaPath);
+                if (!mfi.Exists || mfi.Length <= 0 || mfi.Length > 65536 || (mfi.Attributes & FileAttributes.ReparsePoint) != 0) {
+                    return false;
+                }
+                createdUtc = mfi.LastWriteTimeUtc;
+                JsonObject meta = StrictJson.ParseObject(File.ReadAllText(metaPath, Encoding.UTF8));
+                JsonNode protNode = meta["replyProtection"];
+                if (protNode == null || protNode.AsString() != "DPAPI.CurrentUser") return false;
+                JsonNode createdNode = meta["createdAtUtc"];
+                DateTime parsedCreated;
+                if (createdNode != null && createdNode.AsString() != null &&
+                    DateTime.TryParse(createdNode.AsString(), CultureInfo.InvariantCulture, DateTimeStyles.AdjustToUniversal, out parsedCreated)) {
+                    createdUtc = parsedCreated;
+                }
+                return true;
+            }
+            catch (Exception) {
+                return false;
+            }
+        }
+
+        private void TryDeleteOwnedSessionDirectory(string dir)
+        {
+            try {
+                OwnedFiles.CheckPath(root, dir);
+                if (!Directory.Exists(dir)) return;
+                string exports = Path.Combine(dir, "request-export");
+                if (Directory.Exists(exports)) {
+                    OwnedFiles.CheckPath(root, exports);
+                    if (Directory.GetFileSystemEntries(exports).Length > 0) return;
+                    Directory.Delete(exports, false);
+                }
+                foreach (string name in new[] { "session.json", "reply.dpapi", "request.json" }) {
+                    string file = Path.Combine(dir, name);
+                    if (File.Exists(file)) {
+                        OwnedFiles.CheckPath(root, file);
+                        File.Delete(file);
+                    }
+                }
+                if (Directory.GetFileSystemEntries(dir).Length == 0) {
+                    Directory.Delete(dir, false);
+                }
+            }
+            catch (Exception) { }
         }
 
         internal void Discard(AuthRequest request, string directory)
@@ -299,11 +419,19 @@ namespace Bridge.IstaManualAuth
         private sealed class AbortState { internal bool Aborted; }
         internal delegate CaptureOutcome CaptureHandler(AuthRequest request, CaptureStore store, Func<string, PreparedReply> prepare);
         private static readonly Lazy<TokenReplyRegistry> tokenRegistry = new Lazy<TokenReplyRegistry>(delegate {
-            TokenReplyRegistry registry = new TokenReplyRegistry(new CaptureStore(CaptureStore.DefaultRoot),
-                Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "BridgeMobility", "IstaManualAuth", "Work"));
+            TokenReplyRegistry registry = new TokenReplyRegistry(new CaptureStore(CaptureStore.DefaultRoot), CaptureStore.DefaultWorkRoot);
             AppDomain.CurrentDomain.ProcessExit += delegate { registry.Dispose(); };
             return registry;
         });
+
+        private static void DiscardQuietly(CaptureStore store, AuthRequest request, string sessionDirectory)
+        {
+            if (store == null || request == null || String.IsNullOrEmpty(sessionDirectory)) return;
+            try {
+                store.Discard(request, sessionDirectory);
+            }
+            catch (Exception) { }
+        }
 
         public static object ReceiveSec4Diag(object request, object handler, object deviceOrVin, string route, Type responseWrapperType)
         {
@@ -355,7 +483,13 @@ namespace Bridge.IstaManualAuth
                     catch (Exception) { }
                 };
             }
-            return ExchangeSec4Diag(captured, route, readVin, readKey, check, new CaptureStore(CaptureStore.DefaultRoot), Show, binder, responseWrapperType);
+            CaptureStore secStore = new CaptureStore(CaptureStore.DefaultRoot);
+            try {
+                return ExchangeSec4Diag(captured, route, readVin, readKey, check, secStore, Show, binder, responseWrapperType);
+            }
+            finally {
+                DiscardQuietly(secStore, captured, Path.Combine(CaptureStore.DefaultRoot, captured.RequestId));
+            }
         }
 
         private static string EncodeSubjectPublicKeyInfoBase64(object asymmetricKeyParameter)
@@ -434,12 +568,18 @@ namespace Bridge.IstaManualAuth
                 }
                 if (originalRequest != null && !String.Equals(request.Payload, originalRequest, StringComparison.Ordinal))
                     throw new InvalidOperationException(Strings.Get("ErrRequestChanged"));
-                string reply = ExchangeFileReply(request, requestFilePath, delegate { return SessionVin(session); }, cancellation,
-                    new CaptureStore(CaptureStore.DefaultRoot),
-                    delegate(AuthRequest value, CaptureStore store, Func<string, PreparedReply> prepare) { return Show(value, store, prepare, cancellation); },
-                    parse);
-                succeeded = true;
-                return reply;
+                CaptureStore directStore = new CaptureStore(CaptureStore.DefaultRoot);
+                try {
+                    string reply = ExchangeFileReply(request, requestFilePath, delegate { return SessionVin(session); }, cancellation,
+                        directStore,
+                        delegate(AuthRequest value, CaptureStore store, Func<string, PreparedReply> prepare) { return Show(value, store, prepare, cancellation); },
+                        parse);
+                    succeeded = true;
+                    return reply;
+                }
+                finally {
+                    DiscardQuietly(directStore, request, Path.Combine(CaptureStore.DefaultRoot, request.RequestId));
+                }
             }
             catch (TimeoutException ex) {
                 RecordDirectAbort(session);
@@ -531,9 +671,15 @@ namespace Bridge.IstaManualAuth
             AuthRequest request = AuthRequest.FromSfaFile(requestFilePath);
             if (!String.Equals(request.Payload, originalRequest, StringComparison.Ordinal))
                 throw new InvalidOperationException(Strings.Get("ErrRequestChanged"));
-            return ExchangeSfa(request, requestFilePath, delegate { return SessionVin(session); }, cancellation,
-                new CaptureStore(CaptureStore.DefaultRoot),
-                delegate(AuthRequest value, CaptureStore store, Func<string, PreparedReply> prepare) { return Show(value, store, prepare, cancellation); });
+            CaptureStore sfaStore = new CaptureStore(CaptureStore.DefaultRoot);
+            try {
+                return ExchangeSfa(request, requestFilePath, delegate { return SessionVin(session); }, cancellation,
+                    sfaStore,
+                    delegate(AuthRequest value, CaptureStore store, Func<string, PreparedReply> prepare) { return Show(value, store, prepare, cancellation); });
+            }
+            finally {
+                DiscardQuietly(sfaStore, request, Path.Combine(CaptureStore.DefaultRoot, request.RequestId));
+            }
         }
 
         public static object BeginProtectionCapture(object session) { return ProtectionCaptureScope.Begin(session); }
@@ -544,9 +690,15 @@ namespace Bridge.IstaManualAuth
             CancellationToken cancellation = SessionCancellation(session);
             cancellation.ThrowIfCancellationRequested();
             AuthRequest request = AuthRequest.FromProtectionFile(requestFilePath);
-            return ExchangeProtection(request, requestFilePath, delegate { return SessionVin(session); }, cancellation,
-                new CaptureStore(CaptureStore.DefaultRoot),
-                delegate(AuthRequest value, CaptureStore store, Func<string, PreparedReply> prepare) { return Show(value, store, prepare, cancellation); });
+            CaptureStore protStore = new CaptureStore(CaptureStore.DefaultRoot);
+            try {
+                return ExchangeProtection(request, requestFilePath, delegate { return SessionVin(session); }, cancellation,
+                    protStore,
+                    delegate(AuthRequest value, CaptureStore store, Func<string, PreparedReply> prepare) { return Show(value, store, prepare, cancellation); });
+            }
+            finally {
+                DiscardQuietly(protStore, request, Path.Combine(CaptureStore.DefaultRoot, request.RequestId));
+            }
         }
 
         public static object ReceiveSecureCodingReply(string requestJsonFilePath, object session, Type responseType, Type boolResultType)
@@ -589,6 +741,7 @@ namespace Bridge.IstaManualAuth
                     if (outcome.Reply == null || outcome.Reply.SecureCodingPayload == null)
                         throw new InvalidOperationException(Strings.Get("ErrReplyIncomplete"));
                     object responseObj = HydrateSecureCodingResponse(outcome.Reply.SecureCodingPayload, responseType);
+                    DiscardQuietly(store, request, outcome.SessionDirectory);
                     return BuildNativeBoolResult(boolResultType, true, responseObj, 200, null, 0, null);
                 }
                 catch {
@@ -646,6 +799,7 @@ namespace Bridge.IstaManualAuth
                     verify();
                     if (outcome.Reply == null || String.IsNullOrEmpty(outcome.Reply.EcuValidationJsonText))
                         throw new InvalidOperationException(Strings.Get("ErrReplyIncomplete"));
+                    DiscardQuietly(store, request, outcome.SessionDirectory);
                     return BuildNativeBoolResult(boolResultType, true, outcome.Reply.EcuValidationJsonText, 200, null, 0, null);
                 }
                 catch {
@@ -684,8 +838,8 @@ namespace Bridge.IstaManualAuth
             catch (Exception) { vin17 = null; }
 
             if (VehicleBagStore.IsValidVin17(vin17)) {
-                System.Collections.IList bagList = CollectRepFscFromDirectories(
-                    fscImportService, session, ifscProvidedType, VehicleBagStore.GetExistingBagDirectories(vin17));
+                System.Collections.IList bagList = CollectRepFscFromBagFiles(
+                    fscImportService, session, ifscProvidedType, vin17);
                 if (bagList.Count > 0) {
                     WorkbenchRuntimeStatus.RecordAutoFeed(vin17, "FscActivate");
                     return bagList;
@@ -884,6 +1038,7 @@ namespace Bridge.IstaManualAuth
                     FscImportReplyItem best = SelectHighestUpgradeCandidate(outcome.Reply != null ? outcome.Reply.FscItems : null, appId, upgradeIdx);
                     if (best == null) throw new InvalidOperationException(Strings.Get("ErrFscMismatch"));
                     AppendHydratedFscItems(resultList, new[] { AlignApplicationNoForNative(best, appId) }, ifscProvidedType);
+                    DiscardQuietly(store, request, outcome.SessionDirectory);
                     listObj = resultList;
                     return null;
                 }
@@ -1041,6 +1196,7 @@ namespace Bridge.IstaManualAuth
                         verify();
                         matched = SelectHighestUpgradeCandidate(outcome.Reply != null ? outcome.Reply.FscItems : null, appNr, uiNew);
                         if (matched == null) throw new InvalidOperationException(Strings.Get("ErrFscMismatch"));
+                        DiscardQuietly(store, request, outcome.SessionDirectory);
                     }
                     catch {
                         store.Discard(request, outcome.SessionDirectory);
@@ -1077,20 +1233,13 @@ namespace Bridge.IstaManualAuth
             if (String.IsNullOrWhiteSpace(effectiveVin))
                 return resultList;
 
-            List<FscImportReplyItem> dedupedBagItems = new List<FscImportReplyItem>();
-            Dictionary<string, int> bagIndexByKey = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
-            foreach (string bagDir in VehicleBagStore.GetExistingBagDirectories(vin17)) {
-                try {
-                    EnsureNoReparseAncestors(bagDir);
-                    FscImportReplyItem[] bagItems = CollectAllMatchingFscsFromDirectory(bagDir, effectiveVin, null, true);
-                    MergeDedupedFscItems(dedupedBagItems, bagIndexByKey, bagItems);
+            if (VehicleBagStore.IsValidVin17(vin17)) {
+                FscImportReplyItem[] bagItems = CollectAllMatchingFscsFromFileSet(VehicleBagStore.ListBagFiles(vin17), effectiveVin, null, true);
+                if (bagItems.Length > 0) {
+                    AppendHydratedFscItems(resultList, bagItems, ifscProvidedType);
+                    WorkbenchRuntimeStatus.RecordAutoFeed(vin17, "HddNavFsc");
+                    return resultList;
                 }
-                catch (Exception) { }
-            }
-            if (dedupedBagItems.Count > 0) {
-                AppendHydratedFscItems(resultList, dedupedBagItems.ToArray(), ifscProvidedType);
-                WorkbenchRuntimeStatus.RecordAutoFeed(vin17, "HddNavFsc");
-                return resultList;
             }
 
             if (String.IsNullOrWhiteSpace(watchDirectory) || !Directory.Exists(watchDirectory))
@@ -1189,6 +1338,7 @@ namespace Bridge.IstaManualAuth
                 verify();
                 FscImportReplyItem best = SelectHighestUpgradeCandidate(outcome.Reply != null ? outcome.Reply.FscItems : null, applicationNo, upgradeIndex);
                 if (best == null) throw new InvalidOperationException(Strings.Get("ErrFscMismatch"));
+                DiscardQuietly(store, request, outcome.SessionDirectory);
                 return best;
             }
             catch {
@@ -1199,14 +1349,135 @@ namespace Bridge.IstaManualAuth
 
         private static FscImportReplyItem TryCollectSingleFscFromBag(string vin, AuthRequest request, string applicationNo, string upgradeIndex)
         {
-            string[] dirs = VehicleBagStore.GetExistingBagDirectories(vin);
-            if (dirs.Length == 0) return null;
-            List<FscImportReplyItem> all = new List<FscImportReplyItem>();
-            for (int i = 0; i < dirs.Length; i++) {
-                FscImportReplyItem match = TryCollectSingleFscFromDirectory(dirs[i], request, applicationNo, upgradeIndex);
-                if (match != null) all.Add(match);
+            string[] bagFiles = VehicleBagStore.ListBagFiles(vin);
+            if (bagFiles.Length == 0) return null;
+            FscImportReplyItem[] candidates = CollectFscsMatchingRequestFromFileSet(bagFiles, request);
+            return SelectHighestUpgradeCandidate(candidates, applicationNo, upgradeIndex);
+        }
+
+        private static System.Collections.IList CollectRepFscFromBagFiles(object fscImportService, object session, Type ifscProvidedType, string vin17)
+        {
+            System.Collections.IList resultList = CreateTypedFscList(ifscProvidedType);
+            string[] bagFiles = VehicleBagStore.ListBagFiles(vin17);
+            if (bagFiles.Length == 0) return resultList;
+
+            if (fscImportService == null) {
+                FscImportReplyItem[] items = CollectAllMatchingFscsFromFileSet(bagFiles, vin17, session, false);
+                AppendHydratedFscItems(resultList, items, ifscProvidedType);
+                return resultList;
             }
-            return SelectHighestUpgradeCandidate(all.ToArray(), applicationNo, upgradeIndex);
+
+            string requestJson;
+            string reqVin;
+            System.Collections.Generic.Dictionary<string, string> neededDiagByKey;
+            BuildFscRequestPayload(fscImportService, session, false, out requestJson, out reqVin, out neededDiagByKey);
+            if (neededDiagByKey.Count == 0) return resultList;
+
+            AuthRequest request = AuthRequest.FromFscRequest(requestJson, reqVin);
+            if (request == null) return resultList;
+
+            FscImportReplyItem[] raw = CollectFscsMatchingRequestFromFileSet(bagFiles, request);
+            List<FscImportReplyItem> collected = new List<FscImportReplyItem>();
+            HashSet<string> matchedKeys = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            for (int k = 0; k < raw.Length; k++) {
+                string id = raw[k].ApplicationNoHex + raw[k].UpgradeIndexHex;
+                if (!neededDiagByKey.ContainsKey(id) || !matchedKeys.Add(id)) continue;
+                ApplyNeededDiagAddress(raw[k], neededDiagByKey[id]);
+                collected.Add(raw[k]);
+            }
+            AppendHydratedFscItems(resultList, collected.ToArray(), ifscProvidedType);
+            return resultList;
+        }
+
+        private static FscImportReplyItem[] CollectAllMatchingFscsFromFileSet(string[] files, string vin, object session, bool requireCert)
+        {
+            if (files == null || files.Length == 0) return new FscImportReplyItem[0];
+            string payloadJson = requireCert
+                ? ("{\"vin\":\"" + EscapeJsonText(vin ?? string.Empty) + "\",\"requireCert\":true}")
+                : ("{\"vin\":\"" + EscapeJsonText(vin ?? string.Empty) + "\"}");
+            AuthRequest request = AuthRequest.FromFscRequest(payloadJson, vin);
+            if (request == null) return new FscImportReplyItem[0];
+            FscImportReplyItem[] items = CollectFscsMatchingRequestFromFileSet(files, request);
+            List<FscImportReplyItem> deduped = new List<FscImportReplyItem>();
+            Dictionary<string, int> indexByKey = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+            for (int i = 0; i < items.Length; i++) {
+                if (requireCert && (items[i].CertBytes == null || items[i].CertBytes.Length == 0)) continue;
+                string key = items[i].ApplicationNoHex + items[i].UpgradeIndexHex;
+                if (session != null && (String.IsNullOrEmpty(items[i].DiagnoseAddr) || String.Equals(items[i].DiagnoseAddr, "00", StringComparison.Ordinal))) {
+                    string resolvedDiag = TryResolveSwtDiagAddr(null, session, items[i].ApplicationNumber, items[i].UpgradeIndex);
+                    ApplyNeededDiagAddress(items[i], resolvedDiag);
+                }
+                int prevIdx;
+                if (!indexByKey.TryGetValue(key, out prevIdx)) {
+                    indexByKey[key] = deduped.Count;
+                    deduped.Add(items[i]);
+                } else if ((deduped[prevIdx].CertBytes == null || deduped[prevIdx].CertBytes.Length == 0)
+                    && items[i].CertBytes != null && items[i].CertBytes.Length > 0) {
+                    deduped[prevIdx] = items[i];
+                }
+            }
+            return deduped.ToArray();
+        }
+
+        private static FscImportReplyItem[] CollectFscsMatchingRequestFromFileSet(string[] rawFiles, AuthRequest request)
+        {
+            List<FscImportReplyItem> collected = new List<FscImportReplyItem>();
+            if (rawFiles == null || rawFiles.Length == 0) return collected.ToArray();
+            List<KeyValuePair<string, DateTime>> ordered = new List<KeyValuePair<string, DateTime>>(rawFiles.Length);
+            List<string> certFiles = new List<string>();
+            for (int i = 0; i < rawFiles.Length; i++) {
+                try {
+                    FileInfo fi = new FileInfo(rawFiles[i]);
+                    if (!fi.Exists || (fi.Attributes & FileAttributes.ReparsePoint) != 0) continue;
+                    string ext = fi.Extension;
+                    if (String.Equals(ext, ".der", StringComparison.OrdinalIgnoreCase) ||
+                        String.Equals(ext, ".cer", StringComparison.OrdinalIgnoreCase) ||
+                        String.Equals(ext, ".crt", StringComparison.OrdinalIgnoreCase)) {
+                        certFiles.Add(fi.FullName);
+                    }
+                    ordered.Add(new KeyValuePair<string, DateTime>(fi.FullName, fi.LastWriteTimeUtc));
+                }
+                catch (Exception) { }
+            }
+            ordered.Sort(delegate(KeyValuePair<string, DateTime> a, KeyValuePair<string, DateTime> b) {
+                int cmp = b.Value.CompareTo(a.Value);
+                if (cmp != 0) return cmp;
+                return String.Compare(Path.GetFileName(a.Key), Path.GetFileName(b.Key), StringComparison.OrdinalIgnoreCase);
+            });
+
+            int scannedFsc = 0;
+            for (int i = 0; i < ordered.Count && scannedFsc < 256; i++) {
+                string path = ordered[i].Key;
+                string ext = Path.GetExtension(path);
+                bool isRawFsc = String.Equals(ext, ".fsc", StringComparison.OrdinalIgnoreCase);
+                if (!isRawFsc &&
+                    !String.Equals(ext, ".xml", StringComparison.OrdinalIgnoreCase) &&
+                    !String.Equals(ext, ".zip", StringComparison.OrdinalIgnoreCase)) {
+                    continue;
+                }
+                scannedFsc++;
+                try {
+                    string[] loadInputs;
+                    if (isRawFsc && certFiles.Count > 0) {
+                        List<string> group = new List<string>(1 + certFiles.Count);
+                        group.Add(path);
+                        group.AddRange(certFiles);
+                        loadInputs = group.ToArray();
+                    } else {
+                        loadInputs = new[] { path };
+                    }
+                    string[] payloads = ReplyFileLoader.LoadCandidatesForKind(loadInputs, "FscActivate");
+                    for (int p = 0; p < payloads.Length; p++) {
+                        try {
+                            FscImportReplyItem[] items = ReplyAdapter.ParseFscImport(request, payloads[p]);
+                            if (items != null && items.Length > 0) collected.AddRange(items);
+                        }
+                        catch (Exception) { }
+                    }
+                }
+                catch (Exception) { }
+            }
+            return collected.ToArray();
         }
 
         private static FscImportReplyItem TryCollectSingleFscFromDirectory(string watchDirectory, AuthRequest request, string applicationNo, string upgradeIndex)
@@ -1420,6 +1691,7 @@ namespace Bridge.IstaManualAuth
                             ApplyNeededDiagAddress(outcome.Reply.FscItems[i], diag);
                     }
                     AppendHydratedFscItems(resultList, outcome.Reply.FscItems, ifscProvidedType);
+                    DiscardQuietly(store, request, outcome.SessionDirectory);
                     return resultList;
                 }
                 catch {
@@ -2098,7 +2370,8 @@ namespace Bridge.IstaManualAuth
             if (app != null && !app.Dispatcher.HasShutdownStarted) {
                 Func<CaptureOutcome> show = delegate {
                     AuthWindow window = new AuthWindow(request, store, prepare, cancellation, timeout, settings);
-                    if (app.MainWindow != null && app.MainWindow.IsVisible) window.Owner = app.MainWindow;
+                    if (app.MainWindow != null && app.MainWindow.IsVisible && app.MainWindow.WindowState != WindowState.Minimized)
+                        window.Owner = app.MainWindow;
                     window.ShowDialog();
                     return window.Outcome;
                 };

@@ -460,7 +460,28 @@ internal static class OfflineNativeExecutionTests
         Type wbStorageType = typeof(Bridge.IstaManualAuth.EntryPoints).Assembly.GetType("Bridge.IstaManualAuth.WorkbenchStorage", true);
         PropertyInfo overrideRootProp = wbStorageType.GetProperty("OverrideRootForTest", BindingFlags.Static | BindingFlags.NonPublic | BindingFlags.Public);
         overrideRootProp.SetValue(null, wbRoot, null);
+        Type capStoreType = typeof(Bridge.IstaManualAuth.EntryPoints).Assembly.GetType("Bridge.IstaManualAuth.CaptureStore", true);
+        PropertyInfo capOverrideProp = capStoreType.GetProperty("OverrideRootForTest", BindingFlags.Static | BindingFlags.NonPublic | BindingFlags.Public);
+        string isolatedSessionsRoot = Path.Combine(root, "sessions");
+        Directory.CreateDirectory(isolatedSessionsRoot);
+        capOverrideProp.SetValue(null, isolatedSessionsRoot, null);
         string settingsPath = Path.Combine(wbRoot, "settings.json");
+
+        string realLocalSessionsDir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "BridgeMobility", "IstaManualAuth", "Sessions");
+        HashSet<string> realSessionsBefore = Directory.Exists(realLocalSessionsDir)
+            ? new HashSet<string>(Directory.GetDirectories(realLocalSessionsDir), StringComparer.OrdinalIgnoreCase)
+            : new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        Dictionary<string, string> hkcuBefore = ReadHkcuRheingoldValues();
+
+        FieldInfo outerIsMasterField = typeof(ConfigSettings).GetField("isMaster", BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic);
+        bool outerPrevIsMaster = (bool)outerIsMasterField.GetValue(null);
+        FieldInfo outerMapField = typeof(ConfigSettings).GetField("currentConfigValues", BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic);
+        IDictionary outerMap = (IDictionary)outerMapField.GetValue(null);
+        Dictionary<object, object> outerSavedConfig = new Dictionary<object, object>();
+        foreach (DictionaryEntry de in outerMap) {
+            outerSavedConfig[de.Key] = de.Value;
+        }
+        outerIsMasterField.SetValue(null, false);
 
         IServiceLocator originalLocator = ServiceLocator.Current;
         try {
@@ -702,22 +723,18 @@ internal static class OfflineNativeExecutionTests
 
             Check(GetField(sfaSvc, "session") == progSession, "native session context remained consistent across all calls");
 
-            string[] regKeys = {
-                "BMW.Rheingold.Programming.Security.SC.NCDDirectory",
-                "BMW.Rheingold.Programming.CertificateManagement.ECUValidationSavingPath",
-                "BMW.Rheingold.InfoProvider.SWTProcessor.SWTCacheDirectory",
-                "BMW.Rheingold.Programming.Security.KDS.SecureTokens.ManualRequestSavingPath",
-                "BMW.Rheingold.Programming.Security.KDS.SecureTokenLoadingPath"
-            };
-            RegistrySnapshot regSnap = SnapshotRheingoldRegistry(regKeys);
-            try {
-                count += RunPhase1NativeTests(root, watchDir, progAsm, progSession, sfaSvc, tokGen);
-                count += RunPhase2NativeTests(root, watchDir, progAsm, progSession);
-            }
-            finally {
-                RestoreRheingoldRegistry(regSnap);
-            }
+            count += RunPhase1NativeTests(root, watchDir, progAsm, progSession, sfaSvc, tokGen);
+            count += RunPhase2NativeTests(root, watchDir, progAsm, progSession);
             RunStage2NativeTests(progAsm);
+
+            Dictionary<string, string> hkcuAfter = ReadHkcuRheingoldValues();
+            Check(AreDictionariesEqual(hkcuBefore, hkcuAfter),
+                "OfflineNativeExecutionTests leaves HKCU\\SOFTWARE\\BMWGroup\\ISPI\\Rheingold completely untouched");
+            HashSet<string> realSessionsAfter = Directory.Exists(realLocalSessionsDir)
+                ? new HashSet<string>(Directory.GetDirectories(realLocalSessionsDir), StringComparer.OrdinalIgnoreCase)
+                : new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            Check(realSessionsAfter.SetEquals(realSessionsBefore),
+                "OfflineNativeExecutionTests leaves %LOCALAPPDATA%\\BridgeMobility\\IstaManualAuth\\Sessions untouched via CaptureStore.OverrideRootForTest");
 
             Console.WriteLine("Passed " + count + " offline native execution checks.");
             return 0;
@@ -730,7 +747,13 @@ internal static class OfflineNativeExecutionTests
             return 1;
         }
         finally {
+            outerIsMasterField.SetValue(null, outerPrevIsMaster);
+            outerMap.Clear();
+            foreach (KeyValuePair<object, object> kv in outerSavedConfig) {
+                outerMap[kv.Key] = kv.Value;
+            }
             SetStaticField(typeof(ServiceLocator), "instance", originalLocator);
+            try { capOverrideProp.SetValue(null, null, null); } catch (Exception) { }
             try { overrideRootProp.SetValue(null, null, null); } catch (Exception) { }
             try { if (Directory.Exists(root)) Directory.Delete(root, true); } catch (Exception) { }
         }
@@ -854,9 +877,9 @@ internal static class OfflineNativeExecutionTests
         string evBase = Path.Combine(root, "ev-dir");
         Directory.CreateDirectory(scBase);
         Directory.CreateDirectory(evBase);
-        ConfigSettings.putConfigString("BMW.Rheingold.Programming.Security.SC.NCDDirectory", scBase, false);
-        ConfigSettings.putConfigString("BMW.Rheingold.Programming.CertificateManagement.ECUValidationSavingPath", evBase, false);
-        ConfigSettings.putConfigString("BMW.Rheingold.InfoProvider.SWTProcessor.SWTCacheDirectory", Path.Combine(root, "swt-cache"), false);
+        SetConfig("BMW.Rheingold.Programming.Security.SC.NCDDirectory", scBase);
+        SetConfig("BMW.Rheingold.Programming.CertificateManagement.ECUValidationSavingPath", evBase);
+        SetConfig("BMW.Rheingold.InfoProvider.SWTProcessor.SWTCacheDirectory", Path.Combine(root, "swt-cache"));
 
         foreach (string stale in Directory.GetFiles(watchDir)) {
             try { File.Delete(stale); } catch (Exception) { }
@@ -1258,46 +1281,30 @@ internal static class OfflineNativeExecutionTests
         return added;
     }
 
-    private sealed class RegistrySnapshot
+    private static Dictionary<string, string> ReadHkcuRheingoldValues()
     {
-        internal bool SubKeyExisted;
-        internal Dictionary<string, KeyValuePair<object, RegistryValueKind>> Existing = new Dictionary<string, KeyValuePair<object, RegistryValueKind>>(StringComparer.Ordinal);
-        internal List<string> Missing = new List<string>();
-    }
-
-    private static RegistrySnapshot SnapshotRheingoldRegistry(string[] names)
-    {
-        const string subKey = @"SOFTWARE\BMWGroup\ISPI\Rheingold";
-        RegistrySnapshot snap = new RegistrySnapshot();
-        using (RegistryKey key = Registry.CurrentUser.OpenSubKey(subKey, false)) {
-            snap.SubKeyExisted = key != null;
+        Dictionary<string, string> snapshot = new Dictionary<string, string>(StringComparer.Ordinal);
+        using (RegistryKey key = Registry.CurrentUser.OpenSubKey(@"SOFTWARE\BMWGroup\ISPI\Rheingold", false)) {
+            if (key == null) return snapshot;
+            string[] names = key.GetValueNames();
             for (int i = 0; i < names.Length; i++) {
-                string n = names[i];
-                if (key == null) {
-                    snap.Missing.Add(n);
-                    continue;
-                }
-                object v = key.GetValue(n, null, RegistryValueOptions.DoNotExpandEnvironmentNames);
-                if (v == null) snap.Missing.Add(n);
-                else snap.Existing[n] = new KeyValuePair<object, RegistryValueKind>(v, key.GetValueKind(n));
+                object val = key.GetValue(names[i], null, RegistryValueOptions.DoNotExpandEnvironmentNames);
+                snapshot[names[i]] = val == null ? "<null>" : (key.GetValueKind(names[i]).ToString() + ":" + Convert.ToString(val));
             }
         }
-        return snap;
+        return snapshot;
     }
 
-    private static void RestoreRheingoldRegistry(RegistrySnapshot snap)
+    private static bool AreDictionariesEqual(Dictionary<string, string> a, Dictionary<string, string> b)
     {
-        if (snap == null) return;
-        const string subKey = @"SOFTWARE\BMWGroup\ISPI\Rheingold";
-        using (RegistryKey key = Registry.CurrentUser.OpenSubKey(subKey, true)) {
-            if (key == null) return;
-            foreach (KeyValuePair<string, KeyValuePair<object, RegistryValueKind>> kv in snap.Existing) {
-                key.SetValue(kv.Key, kv.Value.Key, kv.Value.Value);
-            }
-            foreach (string missing in snap.Missing) {
-                if (key.GetValue(missing) != null) key.DeleteValue(missing, false);
+        if (a.Count != b.Count) return false;
+        foreach (KeyValuePair<string, string> kv in a) {
+            string other;
+            if (!b.TryGetValue(kv.Key, out other) || !String.Equals(kv.Value, other, StringComparison.Ordinal)) {
+                return false;
             }
         }
+        return true;
     }
 
     private static int RunPhase2NativeTests(string root, string watchDir, Assembly progAsm, object progSession)
@@ -1309,9 +1316,9 @@ internal static class OfflineNativeExecutionTests
         string kdsSaveDir = Path.Combine(root, "kds-saving");
         Directory.CreateDirectory(swtCacheDir);
         Directory.CreateDirectory(kdsSaveDir);
-        ConfigSettings.putConfigString("BMW.Rheingold.InfoProvider.SWTProcessor.SWTCacheDirectory", swtCacheDir, false);
-        ConfigSettings.putConfigString("BMW.Rheingold.Programming.Security.KDS.SecureTokens.ManualRequestSavingPath", kdsSaveDir, false);
-        ConfigSettings.putConfigString("BMW.Rheingold.Programming.Security.KDS.SecureTokenLoadingPath", kdsSaveDir, false);
+        SetConfig("BMW.Rheingold.InfoProvider.SWTProcessor.SWTCacheDirectory", swtCacheDir);
+        SetConfig("BMW.Rheingold.Programming.Security.KDS.SecureTokens.ManualRequestSavingPath", kdsSaveDir);
+        SetConfig("BMW.Rheingold.Programming.Security.KDS.SecureTokenLoadingPath", kdsSaveDir);
 
         foreach (string stale in Directory.GetFiles(watchDir)) {
             try { File.Delete(stale); } catch (Exception) { }
@@ -1561,7 +1568,7 @@ internal static class OfflineNativeExecutionTests
             verify(emptyRepCodes != null && emptyRepCodes.Count == 0,
                 "RetrieveActualSwtEnablingCodesState.Handle returns empty RepEnablingCodes safely when WatchFolder empty");
 
-            string sessionsDir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "BridgeMobility", "IstaManualAuth", "Sessions");
+            string sessionsDir = Path.Combine(root, "sessions");
             HashSet<string> sessionsBeforeKds = Directory.Exists(sessionsDir)
                 ? new HashSet<string>(Directory.GetDirectories(sessionsDir), StringComparer.OrdinalIgnoreCase)
                 : new HashSet<string>(StringComparer.OrdinalIgnoreCase);

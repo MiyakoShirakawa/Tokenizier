@@ -3,7 +3,8 @@ param(
     [ValidateSet('DryRun', 'Apply', 'Status', 'Revert')]
     [string]$Action = 'DryRun',
     [string]$IstaPath = 'E:\ISTA',
-    [string]$PackagePath = (Join-Path $PSScriptRoot 'dist')
+    [string]$PackagePath = (Join-Path $PSScriptRoot 'dist'),
+    [switch]$PreserveWorkbenchDeploy
 )
 
 Set-StrictMode -Version Latest
@@ -225,7 +226,7 @@ function Assert-BmaInstallNotInUse {
             $modules = @($process.Modules)
             if ($modules.Count -eq 0) { throw 'The module list is empty.' }
             foreach ($module in $modules) {
-                if ($module.ModuleName -in @('RheingoldVehicleCommunication.dll', 'RheingoldProgramming.dll', 'RheingoldSessionController.dll')) {
+                if ($module.ModuleName -in @('RheingoldVehicleCommunication.dll', 'RheingoldProgramming.dll', 'RheingoldSessionController.dll', 'Bridge.IstaManualAuth.dll', 'QRCoder.dll')) {
                     throw "Target module is loaded: $($module.ModuleName)"
                 }
             }
@@ -377,12 +378,178 @@ function Get-BmaResult {
     return [pscustomobject]@{ Action = $Action; Status = $Status; IstaRoot = $Root; BackupRoot = $BackupRoot; Files = $rows }
 }
 
+function Assert-BmaNoReparsePath {
+    param([string]$Path)
+    $full = [IO.Path]::GetFullPath($Path)
+    $drive = [IO.Path]::GetPathRoot($full)
+    $cursor = $full
+    while (-not [string]::IsNullOrEmpty($cursor)) {
+        if (Test-Path -LiteralPath $cursor) {
+            $it = Get-Item -LiteralPath $cursor -Force -ErrorAction Stop
+            if ($it.Attributes -band [IO.FileAttributes]::ReparsePoint) {
+                throw "Reparse points are not allowed in managed paths: $cursor"
+            }
+        }
+        if ($cursor -ieq $drive) { break }
+        $cursor = Split-Path -Path $cursor -Parent
+    }
+}
+
+function Remove-BmaWorkbenchDeploy {
+    param([string]$Root, [string]$BackupRoot)
+    if (-not (Test-Path -LiteralPath $BackupRoot -PathType Container)) { return }
+    $wbSuffix = ([string][char]0x79BB) + [char]0x7EBF + [char]0x5DE5 + [char]0x4F5C + [char]0x53F0
+    $wbExeName = 'ISTA' + $wbSuffix + '.exe'
+    $wbProcName = 'ISTA' + $wbSuffix
+    $wbLnkName = 'ISTA ' + $wbSuffix + '.lnk'
+    $oldPatchName = 'SFA' + [char]0x5B89 + [char]0x5168 + [char]0x8BA4 + [char]0x8BC1 + [char]0x8865 + [char]0x4E01 + '.exe'
+    try {
+        $oldPatchExe = Join-BmaPath $Root $oldPatchName
+        if (Test-Path -LiteralPath $oldPatchExe -PathType Leaf) {
+            try { $bmaPathGuard.Delete($oldPatchExe) } catch { }
+        }
+    } catch { }
+    $deployManifest = Join-BmaPath $BackupRoot 'workbench-deploy.json'
+    if (-not (Test-Path -LiteralPath $deployManifest -PathType Leaf)) { return }
+    $deploy = $null
+    try {
+        $raw = $bmaPathGuard.ReadText($deployManifest)
+        if (-not [string]::IsNullOrWhiteSpace($raw)) {
+            $deploy = $raw | ConvertFrom-Json -ErrorAction Stop
+        }
+    } catch { }
+    if ($null -ne $deploy) {
+        if ($null -ne $deploy.PSObject.Properties['shortcutOwned'] -and $deploy.shortcutOwned -eq $true -and
+            $null -ne $deploy.PSObject.Properties['shortcutPath'] -and -not [string]::IsNullOrWhiteSpace([string]$deploy.shortcutPath)) {
+            try {
+                $lnk = [IO.Path]::GetFullPath([string]$deploy.shortcutPath)
+                if ([IO.Path]::GetFileName($lnk) -ieq $wbLnkName) {
+                    Assert-BmaNoReparsePath $lnk
+                    if (Test-Path -LiteralPath $lnk -PathType Leaf) {
+                        $allowDeleteLnk = $true
+                        try {
+                            $wsh = New-Object -ComObject WScript.Shell
+                            try {
+                                $sc = $wsh.CreateShortcut($lnk)
+                                $target = [string]$sc.TargetPath
+                                if (-not [string]::IsNullOrWhiteSpace($target)) {
+                                    $targetLeaf = [IO.Path]::GetFileName($target)
+                                    $expectedWbExe = Join-BmaPath $Root $wbExeName
+                                    if ($targetLeaf -ine $wbExeName -and $targetLeaf -ine $oldPatchName -and ([IO.Path]::GetFullPath($target) -ine $expectedWbExe)) {
+                                        $allowDeleteLnk = $false
+                                    }
+                                }
+                            } finally {
+                                [void][Runtime.InteropServices.Marshal]::ReleaseComObject($wsh)
+                            }
+                        } catch { }
+                        if ($allowDeleteLnk) {
+                            Remove-Item -LiteralPath $lnk -Force -ErrorAction SilentlyContinue
+                        }
+                    }
+                }
+            } catch { }
+        }
+        if ($null -ne $deploy.PSObject.Properties['deployedBinaryOwned'] -and $deploy.deployedBinaryOwned -eq $true -and
+            $null -ne $deploy.PSObject.Properties['deployedBinaryPath'] -and -not [string]::IsNullOrWhiteSpace([string]$deploy.deployedBinaryPath)) {
+            try {
+                $expectedExe = Join-BmaPath $Root $wbExeName
+                $recordedExe = [IO.Path]::GetFullPath([string]$deploy.deployedBinaryPath)
+                if ($recordedExe -ieq $expectedExe -and (Test-Path -LiteralPath $expectedExe -PathType Leaf)) {
+                    try {
+                        $bmaPathGuard.Delete($expectedExe)
+                    } catch {
+                        try {
+                            $runningWb = @(Get-Process -Name $wbProcName -ErrorAction SilentlyContinue | Where-Object {
+                                try { $_.MainModule.FileName -ieq $expectedExe } catch { $false }
+                            })
+                            if ($runningWb.Count -gt 0) {
+                                $cleanupScript = "`$ErrorActionPreference='SilentlyContinue';`$p=[int]`$env:BMA_CLEANUP_PID;`$e=`$env:BMA_CLEANUP_EXE;`$m=`$env:BMA_CLEANUP_MANIFEST;if(`$p -gt 0 -and `$e){Wait-Process -Id `$p -Timeout 86400 -ErrorAction SilentlyContinue;if(`$m -and (Test-Path -LiteralPath `$m)){exit 0};for(`$i=0;`$i -lt 20;`$i++){if(`$m -and (Test-Path -LiteralPath `$m)){break};if(-not(Test-Path -LiteralPath `$e)){break};`$it=Get-Item -LiteralPath `$e -Force -ErrorAction SilentlyContinue;if(`$null -ne `$it -and -not(`$it.Attributes -band [IO.FileAttributes]::ReparsePoint)){Remove-Item -LiteralPath `$e -Force -ErrorAction SilentlyContinue};Start-Sleep -Milliseconds 150}}"
+                                $psi = New-Object Diagnostics.ProcessStartInfo
+                                $psi.FileName = Join-Path ([Environment]::SystemDirectory) 'WindowsPowerShell\v1.0\powershell.exe'
+                                $psi.Arguments = '-NoLogo -NoProfile -NonInteractive -WindowStyle Hidden -EncodedCommand ' + [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($cleanupScript))
+                                $psi.UseShellExecute = $false
+                                $psi.CreateNoWindow = $true
+                                $psi.WindowStyle = [Diagnostics.ProcessWindowStyle]::Hidden
+                                $psi.WorkingDirectory = [Environment]::SystemDirectory
+                                $psi.EnvironmentVariables['BMA_CLEANUP_PID'] = [string]$runningWb[0].Id
+                                $psi.EnvironmentVariables['BMA_CLEANUP_EXE'] = $expectedExe
+                                $psi.EnvironmentVariables['BMA_CLEANUP_MANIFEST'] = $deployManifest
+                                $proc = [Diagnostics.Process]::Start($psi)
+                                if ($null -ne $proc) { $proc.Dispose() }
+                            }
+                        } catch { }
+                    }
+                }
+            } catch { }
+        }
+    }
+    try {
+        if (Test-Path -LiteralPath $deployManifest -PathType Leaf) {
+            $bmaPathGuard.Delete($deployManifest)
+        }
+    } catch { }
+}
+
+function Remove-BmaDirectoryTree {
+    param([string]$BackupRoot, [string]$DirectoryPath)
+    $rel = $DirectoryPath.Substring(($BackupRoot.TrimEnd([IO.Path]::DirectorySeparatorChar) + [IO.Path]::DirectorySeparatorChar).Length)
+    [void](Join-BmaPath $BackupRoot $rel)
+    $entries = @(Get-ChildItem -LiteralPath $DirectoryPath -Force -ErrorAction Stop)
+    foreach ($entry in $entries) {
+        if ($entry.Attributes -band [IO.FileAttributes]::ReparsePoint) {
+            throw "Reparse points are not allowed in managed paths: $($entry.FullName)"
+        }
+        if ($entry.PSIsContainer) {
+            Remove-BmaDirectoryTree $BackupRoot $entry.FullName
+        } else {
+            $bmaPathGuard.Delete($entry.FullName)
+        }
+    }
+    if ($null -ne $bmaPathGuard) { $bmaPathGuard.Release($DirectoryPath) }
+    [IO.Directory]::Delete($DirectoryPath, $false)
+}
+
+function Remove-BmaStaleSessions {
+    param([string]$BackupRoot, [string]$ActiveSessionId, [int]$RetainCompleted = 2)
+    if (-not (Test-Path -LiteralPath $BackupRoot -PathType Container)) { return }
+    try {
+        $dirs = @(Get-ChildItem -LiteralPath $BackupRoot -Directory -Force -ErrorAction Stop | Where-Object {
+            $_.Name -cmatch '^[a-f0-9]{32}$' -and $_.Name -ine $ActiveSessionId -and -not ($_.Attributes -band [IO.FileAttributes]::ReparsePoint)
+        })
+        if ($dirs.Count -le $RetainCompleted) { return }
+        $candidates = @()
+        foreach ($dir in $dirs) {
+            try {
+                $manifestPath = Join-BmaPath $BackupRoot ($dir.Name + '\manifest.json')
+                if (-not (Test-Path -LiteralPath $manifestPath -PathType Leaf)) { continue }
+                $manifest = $bmaPathGuard.ReadText($manifestPath) | ConvertFrom-Json -ErrorAction Stop
+                if ($null -eq $manifest.PSObject.Properties['status'] -or $manifest.status -cnotin @('Reverted', 'RolledBack')) { continue }
+                $stamp = $dir.LastWriteTimeUtc
+                if ($null -ne $manifest.PSObject.Properties['updatedUtc'] -and -not [string]::IsNullOrWhiteSpace([string]$manifest.updatedUtc)) {
+                    $parsed = [DateTimeOffset]::MinValue
+                    if ([DateTimeOffset]::TryParse([string]$manifest.updatedUtc, [Globalization.CultureInfo]::InvariantCulture, [Globalization.DateTimeStyles]::AssumeUniversal, [ref]$parsed)) {
+                        $stamp = $parsed.UtcDateTime
+                    }
+                }
+                $candidates += [pscustomobject]@{ FullName = $dir.FullName; UpdatedUtc = $stamp }
+            } catch { }
+        }
+        if ($candidates.Count -le $RetainCompleted) { return }
+        $toPrune = @($candidates | Sort-Object UpdatedUtc -Descending | Select-Object -Skip $RetainCompleted)
+        foreach ($old in $toPrune) {
+            try { Remove-BmaDirectoryTree $BackupRoot $old.FullName } catch { }
+        }
+    } catch { }
+}
+
 function Invoke-BmaManagementCore {
     [CmdletBinding()]
     param(
         [ValidateSet('DryRun', 'Apply', 'Status', 'Revert')][string]$Action = 'DryRun',
         [string]$IstaPath = 'E:\ISTA',
-        [string]$PackagePath = (Join-Path $PSScriptRoot 'dist')
+        [string]$PackagePath = (Join-Path $PSScriptRoot 'dist'),
+        [switch]$PreserveWorkbenchDeploy
     )
     $ErrorActionPreference = 'Stop'
     $root = Resolve-BmaRoot $IstaPath
@@ -399,9 +566,13 @@ function Invoke-BmaManagementCore {
         return Get-BmaResult $Action $status $root $backupRoot $state $bin
     }
     if ($Action -eq 'Revert') {
-        if ($null -eq $state) { return Get-BmaResult $Action 'NotInstalled' $root $backupRoot $null $bin }
+        if ($null -eq $state) {
+            if (-not $PreserveWorkbenchDeploy) { Remove-BmaWorkbenchDeploy $root $backupRoot }
+            return Get-BmaResult $Action 'NotInstalled' $root $backupRoot $null $bin
+        }
         if ($state.status -in @('Reverted', 'RolledBack')) {
             Assert-BmaTargetState $bin $state.files @('Original')
+            if (-not $PreserveWorkbenchDeploy) { Remove-BmaWorkbenchDeploy $root $backupRoot }
             return Get-BmaResult $Action 'AlreadyReverted' $root $backupRoot $state $bin
         }
         Assert-BmaBackup $backupRoot $state
@@ -434,6 +605,7 @@ function Invoke-BmaManagementCore {
             }
             throw "Revert failed; the complete prior state was restored. $failure"
         }
+        if (-not $PreserveWorkbenchDeploy) { Remove-BmaWorkbenchDeploy $root $backupRoot }
         return Get-BmaResult $Action 'Reverted' $root $backupRoot $state $bin
     }
     $package = Read-BmaPackage (Resolve-BmaRoot $PackagePath)
@@ -476,6 +648,7 @@ function Invoke-BmaManagementCore {
         }
         throw "Apply failed; all original files were restored. $failure"
     }
+    Remove-BmaStaleSessions $backupRoot $state.sessionId
     return Get-BmaResult $Action 'Applied' $root $backupRoot $state $bin
 }
 
@@ -484,15 +657,16 @@ function Invoke-IstaManualAuthManagement {
     param(
         [ValidateSet('DryRun', 'Apply', 'Status', 'Revert')][string]$Action = 'DryRun',
         [string]$IstaPath = 'E:\ISTA',
-        [string]$PackagePath = (Join-Path $PSScriptRoot 'dist')
+        [string]$PackagePath = (Join-Path $PSScriptRoot 'dist'),
+        [switch]$PreserveWorkbenchDeploy
     )
     $bmaPathGuard = New-Object Bridge.SfaPatch.PathGuard
     try {
         $bmaPathGuard.Pin($IstaPath)
-        Invoke-BmaManagementCore -Action $Action -IstaPath $IstaPath -PackagePath $PackagePath
+        Invoke-BmaManagementCore -Action $Action -IstaPath $IstaPath -PackagePath $PackagePath -PreserveWorkbenchDeploy:$PreserveWorkbenchDeploy
     } finally { $bmaPathGuard.Dispose() }
 }
 
 if ($MyInvocation.InvocationName -ne '.') {
-    Invoke-IstaManualAuthManagement -Action $Action -IstaPath $IstaPath -PackagePath $PackagePath
+    Invoke-IstaManualAuthManagement -Action $Action -IstaPath $IstaPath -PackagePath $PackagePath -PreserveWorkbenchDeploy:$PreserveWorkbenchDeploy
 }

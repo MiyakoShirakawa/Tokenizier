@@ -36,6 +36,7 @@ internal static class PackageInspectorTests
             RunFscAndXmlTests(tempRoot);
             RunIbacVerificationTests(tempRoot);
             RunSecurityBoundaryTests(tempRoot);
+            RunTextMaterializationAndEdgeTests(tempRoot);
             Console.WriteLine("Total PackageInspector checks passed: " + checks);
             return 0;
         }
@@ -577,6 +578,84 @@ internal static class PackageInspectorTests
         Check(rOrderFile.IsValid && rOrderFile.Kind == InspectedPackageKind.IbacActivationCode &&
               rOrderFile.TargetIds.Contains("Order 0084 (v5)"),
             "PackageInspector.InspectFile handles BOM-less UTF-8 order-prefixed IBAC (leading 0x30) before ASN.1 heuristic");
+
+        DateTime sameDayLate = new DateTime(2026, 6, 15, 23, 59, 59, DateTimeKind.Local);
+        string sameDayCode = IbacVerifier.GenerateCode("0084", TestVin, new DateTime(2026, 6, 15), 5);
+        IbacVerificationResult sameDayVerify = IbacVerifier.Verify("0084:" + sameDayCode, TestVin, sameDayLate);
+        Check(sameDayVerify.IsValid && sameDayVerify.EndDate.Date == new DateTime(2026, 6, 15),
+            "IbacVerifier accepts IBAC code on its expiration calendar date at 23:59:59 local time");
+        InspectedPackageReport sameDayRep = PackageInspector.InspectText("0084:" + sameDayCode, TestVin, "same-day.txt", sameDayLate);
+        Check(sameDayRep.IsValid && sameDayRep.CertValidity == CertValidityState.ExpiringSoon,
+            "PackageInspector marks same-day IBAC code valid (ExpiringSoon) rather than Expired");
+        InspectedPackageReport sameDayMismatchOrd = PackageInspector.InspectText("0099:" + sameDayCode, TestVin, "same-day-ord.txt", sameDayLate);
+        Check(!sameDayMismatchOrd.IsValid && sameDayMismatchOrd.CertValidity == CertValidityState.ExpiringSoon,
+            "PackageInspector order-mismatch on IBAC expiration day reports ExpiringSoon rather than Expired");
+        DateTime nextDayEarly = new DateTime(2026, 6, 16, 0, 0, 1, DateTimeKind.Local);
+        IbacVerificationResult nextDayVerify = IbacVerifier.Verify("0084:" + sameDayCode, TestVin, nextDayEarly);
+        Check(!nextDayVerify.IsValid && nextDayVerify.ErrorCode == "ErrPkgIbacExpired",
+            "IbacVerifier rejects IBAC code once calendar date advances past EndDate");
+    }
+
+    private static void RunTextMaterializationAndEdgeTests(string tempRoot)
+    {
+        string dec08Token = "{\"VIN17\":\"" + TestVin + "\",\"MessageFormatVersion\":2,\"Status\":{\"Overall\":0,\"Detailed\":[{\"Feature\":\"0019\",\"DiagnosisAddress\":\"08\",\"StatusCode\":0}]},\"TokenPackage\":[{\"Feature\":\"0019\",\"DiagnosisAddress\":\"08\",\"TokenId\":\"1\",\"TokenRaw\":\"0xAA\",\"SigningCert\":\"0xBB\"}]}";
+        InspectedPackageReport rDec08 = PackageInspector.InspectText(dec08Token, TestVin, "dec08.json", FixedNow);
+        Check(rDec08.IsValid && rDec08.Kind == InspectedPackageKind.SfaToken && rDec08.TargetIds.Contains("08:0019"),
+            "PackageInspector accepts leading-zero decimal 08 and 0019 in TokenPackage");
+
+        byte[] matBytes;
+        string matExt;
+        Check(PackageInspector.TryMaterializeTextPayload("  \ufeff" + dec08Token + "  ", out matBytes, out matExt) &&
+              matExt == ".json" && Encoding.UTF8.GetString(matBytes) == dec08Token,
+            "TryMaterializeTextPayload materializes raw JSON with .json extension");
+
+        RSACryptoServiceProvider rsa;
+        byte[] certDer = CreateSelfSignedCert("260101000000Z", "300101000000Z", out rsa);
+        byte[] fscRaw = BuildSignedFscBytes(0x001B, 0x0001, "8901234", rsa);
+        rsa.Dispose();
+
+        string xmlText = "<fscContainer><vinShort>8901234</vinShort><fsc>" + Convert.ToBase64String(fscRaw) + "</fsc></fscContainer>";
+        Check(PackageInspector.TryMaterializeTextPayload(xmlText, out matBytes, out matExt) &&
+              matExt == ".xml" && Encoding.UTF8.GetString(matBytes) == xmlText,
+            "TryMaterializeTextPayload materializes raw XML with .xml extension");
+
+        string pemText = "-----BEGIN CERTIFICATE-----\r\n" + Convert.ToBase64String(certDer) + "\r\n-----END CERTIFICATE-----";
+        Check(PackageInspector.TryMaterializeTextPayload(pemText, out matBytes, out matExt) &&
+              matExt == ".cer" && matBytes.SequenceEqual(certDer),
+            "TryMaterializeTextPayload decodes PEM certificate into DER bytes with .cer extension");
+
+        string zipFile = Path.Combine(tempRoot, "mat-sample.zip");
+        CreateZip(zipFile, new Dictionary<string, byte[]> { { "a.json", Encoding.UTF8.GetBytes(dec08Token) } });
+        byte[] zipBytes = File.ReadAllBytes(zipFile);
+        Check(PackageInspector.TryMaterializeTextPayload(Convert.ToBase64String(zipBytes), out matBytes, out matExt) &&
+              matExt == ".zip" && matBytes.SequenceEqual(zipBytes),
+            "TryMaterializeTextPayload decodes Base64 ZIP with .zip extension");
+
+        Check(PackageInspector.TryMaterializeTextPayload(Convert.ToBase64String(Encoding.UTF8.GetBytes(dec08Token)), out matBytes, out matExt) &&
+              matExt == ".json" && Encoding.UTF8.GetString(matBytes) == dec08Token,
+            "TryMaterializeTextPayload decodes Base64 JSON with .json extension");
+
+        Check(PackageInspector.TryMaterializeTextPayload(Convert.ToBase64String(Encoding.UTF8.GetBytes(xmlText)), out matBytes, out matExt) &&
+              matExt == ".xml" && Encoding.UTF8.GetString(matBytes) == xmlText,
+            "TryMaterializeTextPayload decodes Base64 XML with .xml extension");
+
+        Check(PackageInspector.TryMaterializeTextPayload(Convert.ToBase64String(Encoding.UTF8.GetBytes(pemText)), out matBytes, out matExt) &&
+              matExt == ".cer" && matBytes.SequenceEqual(certDer),
+            "TryMaterializeTextPayload decodes Base64 PEM with .cer extension");
+
+        Check(PackageInspector.TryMaterializeTextPayload(Convert.ToBase64String(certDer), out matBytes, out matExt) &&
+              matExt == ".der" && matBytes.SequenceEqual(certDer),
+            "TryMaterializeTextPayload decodes Base64 DER X.509 certificate with .der extension");
+
+        Check(PackageInspector.TryMaterializeTextPayload(Convert.ToBase64String(fscRaw), out matBytes, out matExt) &&
+              matExt == ".fsc" && matBytes.SequenceEqual(fscRaw),
+            "TryMaterializeTextPayload decodes Base64 binary FSC with .fsc extension");
+
+        string ibacSample = IbacVerifier.GenerateCode("0084", TestVin, new DateTime(2026, 7, 1), 5);
+        Check(!PackageInspector.TryMaterializeTextPayload(ibacSample, out matBytes, out matExt) &&
+              !PackageInspector.TryMaterializeTextPayload("0084:" + ibacSample, out matBytes, out matExt) &&
+              !PackageInspector.TryMaterializeTextPayload("plain-unrecognized-text", out matBytes, out matExt),
+            "TryMaterializeTextPayload rejects IBAC codes and unrecognized text");
     }
 
     private static void RunSecurityBoundaryTests(string tempRoot)

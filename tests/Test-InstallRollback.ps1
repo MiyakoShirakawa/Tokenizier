@@ -224,6 +224,10 @@ try {
         Assert-TestThrows { & $script:BmaTestOriginalProcessProbe } 'a service host with a target module blocks changes' 'Target module is loaded'
         $script:BmaTestProcesses[0].Modules = @([pscustomobject]@{ ModuleName = 'RheingoldSessionController.dll' })
         Assert-TestThrows { & $script:BmaTestOriginalProcessProbe } 'a service host with SessionController blocks changes' 'Target module is loaded'
+        $script:BmaTestProcesses[0].Modules = @([pscustomobject]@{ ModuleName = 'Bridge.IstaManualAuth.dll' })
+        Assert-TestThrows { & $script:BmaTestOriginalProcessProbe } 'a service host with Bridge.IstaManualAuth.dll blocks changes' 'Target module is loaded'
+        $script:BmaTestProcesses[0].Modules = @([pscustomobject]@{ ModuleName = 'QRCoder.dll' })
+        Assert-TestThrows { & $script:BmaTestOriginalProcessProbe } 'a service host with QRCoder.dll blocks changes' 'Target module is loaded'
         $script:BmaTestProcesses[0].Modules = @()
         Assert-TestThrows { & $script:BmaTestOriginalProcessProbe } 'an unreadable module list blocks changes' 'module list is empty'
         foreach ($name in @('ISTAGUI', 'IstaOperation', 'ISTAResizeHost')) {
@@ -232,6 +236,119 @@ try {
         }
     }
     finally { Remove-Item -LiteralPath Function:\Get-Process }
+    $checks++
+
+    $fixture = New-TestFixture
+    $sessionHistory = @()
+    for ($cycle = 1; $cycle -le 4; $cycle++) {
+        $null = Invoke-IstaManualAuthManagement -Action Apply -IstaPath $fixture.Install -PackagePath $fixture.Package
+        $st = Read-BmaState $fixture.Install $fixture.Backup
+        $sessionHistory += $st.sessionId
+        Start-Sleep -Milliseconds 20
+        $null = Invoke-IstaManualAuthManagement -Action Revert -IstaPath $fixture.Install
+    }
+    $null = Invoke-IstaManualAuthManagement -Action Apply -IstaPath $fixture.Install -PackagePath $fixture.Package
+    $activeState = Read-BmaState $fixture.Install $fixture.Backup
+    $remainingSessionDirs = @(Get-ChildItem -LiteralPath $fixture.Backup -Directory -Force | Where-Object { $_.Name -cmatch '^[a-f0-9]{32}$' })
+    Assert-Test ($remainingSessionDirs.Count -eq 3) 'historical session pruning retains active session plus 2 most recent completed sessions'
+    Assert-Test (Test-Path -LiteralPath (Join-Path $fixture.Backup $activeState.sessionId)) 'active session directory is retained'
+    Assert-Test (Test-Path -LiteralPath (Join-Path $fixture.Backup $sessionHistory[3])) 'most recent reverted session is retained'
+    Assert-Test (Test-Path -LiteralPath (Join-Path $fixture.Backup $sessionHistory[2])) 'second most recent reverted session is retained'
+    Assert-Test (-not (Test-Path -LiteralPath (Join-Path $fixture.Backup $sessionHistory[0]))) 'oldest reverted session is pruned'
+    $checks++
+
+    $fakeDesktop = Join-Path $fixture.Root 'desktop'
+    [void](New-Item -ItemType Directory -Path $fakeDesktop -ErrorAction Stop)
+    $wbSuffix = ([string][char]0x79BB) + [char]0x7EBF + [char]0x5DE5 + [char]0x4F5C + [char]0x53F0
+    $oldSuffix = ([string][char]0x5B89) + [char]0x5168 + [char]0x8BA4 + [char]0x8BC1 + [char]0x8865 + [char]0x4E01
+    $fakeWbExe = Join-Path $fixture.Install ('ISTA' + $wbSuffix + '.exe')
+    $fakeOldExe = Join-Path $fixture.Install ('SFA' + $oldSuffix + '.exe')
+    $fakeLnk = Join-Path $fakeDesktop ('ISTA ' + $wbSuffix + '.lnk')
+    [IO.File]::WriteAllText($fakeWbExe, 'deployed-workbench')
+    [IO.File]::WriteAllText($fakeOldExe, 'stale-old-exe')
+    [IO.File]::WriteAllText($fakeLnk, 'owned-shortcut')
+    $deployObj = [ordered]@{
+        schemaVersion = 1
+        istaRoot = $fixture.Install
+        deployedBinaryPath = $fakeWbExe
+        deployedBinaryOwned = $true
+        shortcutPath = $fakeLnk
+        shortcutOwned = $true
+        updatedUtc = [DateTime]::UtcNow.ToString('o')
+    }
+    $deployManifestPath = Join-Path $fixture.Backup 'workbench-deploy.json'
+    [IO.File]::WriteAllText($deployManifestPath, ($deployObj | ConvertTo-Json -Depth 4), (New-Object Text.UTF8Encoding($false)))
+    $null = Invoke-IstaManualAuthManagement -Action Revert -IstaPath $fixture.Install -PreserveWorkbenchDeploy
+    Assert-Test ((Test-Path -LiteralPath $fakeWbExe) -and (Test-Path -LiteralPath $fakeLnk) -and (Test-Path -LiteralPath $deployManifestPath)) 'Revert with -PreserveWorkbenchDeploy retains owned workbench artifacts during upgrade'
+    $null = Invoke-IstaManualAuthManagement -Action Apply -IstaPath $fixture.Install -PackagePath $fixture.Package
+    $null = Invoke-IstaManualAuthManagement -Action Revert -IstaPath $fixture.Install
+    Assert-Test ((-not (Test-Path -LiteralPath $fakeWbExe)) -and (-not (Test-Path -LiteralPath $fakeOldExe)) -and (-not (Test-Path -LiteralPath $fakeLnk)) -and (-not (Test-Path -LiteralPath $deployManifestPath))) 'CLI Revert cleans owned workbench binary, stale binary, shortcut, and deploy manifest'
+    $retargetedLnk = Join-Path $fakeDesktop ('ISTA ' + $wbSuffix + '.lnk')
+    $wshObj = New-Object -ComObject WScript.Shell
+    try {
+        $scObj = $wshObj.CreateShortcut($retargetedLnk)
+        $scObj.TargetPath = Join-Path ([Environment]::SystemDirectory) 'cmd.exe'
+        $scObj.Save()
+    } finally {
+        [void][Runtime.InteropServices.Marshal]::ReleaseComObject($wshObj)
+    }
+    $deployObj2 = [ordered]@{
+        schemaVersion = 1
+        istaRoot = $fixture.Install
+        deployedBinaryPath = ''
+        deployedBinaryOwned = $false
+        shortcutPath = $retargetedLnk
+        shortcutOwned = $true
+        updatedUtc = [DateTime]::UtcNow.ToString('o')
+    }
+    [IO.File]::WriteAllText($deployManifestPath, ($deployObj2 | ConvertTo-Json -Depth 4), (New-Object Text.UTF8Encoding($false)))
+    $null = Invoke-IstaManualAuthManagement -Action Revert -IstaPath $fixture.Install
+    Assert-Test ((Test-Path -LiteralPath $retargetedLnk) -and (-not (Test-Path -LiteralPath $deployManifestPath))) 'CLI Revert preserves user-retargeted shortcut while cleaning deploy manifest'
+    $checks++
+
+    $upgFixture = New-TestFixture
+    [IO.File]::WriteAllText((Join-Path $upgFixture.Bin 'ISTAGUI.exe'), 'synthetic istagui v1')
+    $upgFixture.Manifest.requirements = @([pscustomobject]@{ name = 'ISTAGUI.exe'; sha256 = (Get-BmaHash (Join-Path $upgFixture.Bin 'ISTAGUI.exe')) })
+    $upgFixture.Manifest | Add-Member -NotePropertyName patchId -NotePropertyValue ('1' * 64) -Force
+    [IO.File]::WriteAllText((Join-Path $upgFixture.Package 'package.json'), ($upgFixture.Manifest | ConvertTo-Json -Depth 6), (New-Object Text.UTF8Encoding($false)))
+    $null = Invoke-IstaManualAuthManagement -Action Apply -IstaPath $upgFixture.Install -PackagePath $upgFixture.Package
+    Assert-FixtureApplied $upgFixture
+    $v2Workspace = Join-Path $upgFixture.Root 'workspace-v2'
+    [void](New-Item -ItemType Directory -Path $v2Workspace -ErrorAction Stop)
+    [IO.File]::WriteAllBytes((Join-Path $v2Workspace 'Bridge.IstaManualAuth.dll'), [Text.Encoding]::UTF8.GetBytes("v2 Bridge.IstaManualAuth.dll`n"))
+    [IO.File]::WriteAllBytes((Join-Path $v2Workspace 'QRCoder.dll'), [Text.Encoding]::UTF8.GetBytes("v2 QRCoder.dll`n"))
+    $mockToolSrc = Join-Path $upgFixture.Root 'MockPatchTool.cs'
+    $mockToolCode = 'using System; using System.IO; using System.Text; internal static class MockPatchTool { private static int Main(string[] a) { string outDir = a[1]; string report = a[3]; string ws = Path.GetDirectoryName(a[2]); foreach (string n in new[] { "RheingoldVehicleCommunication.dll", "RheingoldProgramming.dll", "RheingoldSessionController.dll" }) { File.WriteAllBytes(Path.Combine(outDir, n), Encoding.UTF8.GetBytes("v2 " + n + "\n")); } File.Copy(Path.Combine(ws, "Bridge.IstaManualAuth.dll"), Path.Combine(outDir, "Bridge.IstaManualAuth.dll"), true); File.Copy(Path.Combine(ws, "QRCoder.dll"), Path.Combine(outDir, "QRCoder.dll"), true); File.WriteAllText(report, "{\"patchedAssemblies\":[\"RheingoldVehicleCommunication.dll\",\"RheingoldProgramming.dll\",\"RheingoldSessionController.dll\"],\"modules\":[]}", new UTF8Encoding(false)); return 0; } }'
+    [IO.File]::WriteAllText($mockToolSrc, $mockToolCode, (New-Object Text.UTF8Encoding($false)))
+    $cscPath = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
+    & $cscPath /nologo /target:exe ('/out:' + (Join-Path $v2Workspace 'NativePatchTool.exe')) $mockToolSrc
+    Assert-Test ($LASTEXITCODE -eq 0) 'compiled synthetic NativePatchTool for upgrade rollback test'
+    $v2ProgBytes = [Text.Encoding]::UTF8.GetBytes("v2 RheingoldProgramming.dll`n")
+    $sha = [Security.Cryptography.SHA256]::Create()
+    try { $v2ProgHash = [BitConverter]::ToString($sha.ComputeHash($v2ProgBytes)).Replace('-', '').ToLowerInvariant() } finally { $sha.Dispose() }
+    $runnerPath = Join-Path (Split-Path $PSScriptRoot -Parent) 'installer\src\Runner.ps1'
+    $runnerBlock = [ScriptBlock]::Create([IO.File]::ReadAllText($runnerPath, [Text.Encoding]::UTF8))
+    $prevPatchEnv = $env:SFA_PATCH_ID
+    $env:SFA_PATCH_ID = ('2' * 64)
+    Set-Item -Path Function:\Copy-BmaTargetFile -Value {
+        param([string]$Source, [string]$Target, [string]$Expected, [string]$Bin)
+        if ($Target -like '*RheingoldProgramming.dll' -and $Expected -eq $v2ProgHash) {
+            throw 'Injected v2 upgrade write failure'
+        }
+        & $script:BmaTestOriginalCopy $Source $Target $Expected $Bin
+    }
+    try {
+        $runnerJson = & $runnerBlock -Root $upgFixture.Install -PackagePath $v2Workspace -Action 'Apply'
+        $runnerObj = $runnerJson | ConvertFrom-Json
+        Assert-Test (-not $runnerObj.ok) "failed upgrade returns ok=false ($runnerJson)"
+        Assert-Test ($runnerObj.status -eq 'Applied' -and $runnerObj.canRestore) "failed upgrade automatically restores previous Applied v1 patch ($runnerJson)"
+        Assert-Test ($runnerObj.messageKey -eq 'ErrUpgradeRestored') "failed upgrade maps to ErrUpgradeRestored ($runnerJson)"
+        Assert-FixtureApplied $upgFixture
+    }
+    finally {
+        $env:SFA_PATCH_ID = $prevPatchEnv
+        Set-Item -Path Function:\Copy-BmaTargetFile -Value $script:BmaTestOriginalCopy
+    }
     $checks++
     $passed = $true
     Write-Output "PASS: $checks rollback test groups (all fixtures used dummy files under $script:BmaTestRoot)."

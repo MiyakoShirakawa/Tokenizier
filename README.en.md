@@ -40,20 +40,20 @@ Instead of fragile SHA-256 method-body pinning, [PatchTool.cs](src/PatchTool.cs)
 
 ### 4-Tab Offline Workbench (`ISTA离线工作台.exe`)
 
-A `620×580` borderless WinForms utility with live **Chinese / English / Japanese** switching:
+A `620×580` borderless WinForms utility (with high-DPI scaling, multi-monitor working-area clamping, header minimize control, and single-instance foreground wakeup) featuring live **Chinese / English / Japanese** switching:
 
 1. **Workbench**:
    - Manages per-VIN bags under `%ProgramData%\BridgeMobility\IstaWorkbench\VehicleBags\<VIN17>` (file add, clipboard paste/`Ctrl+V`, double-click detail view, single-VIN ZIP export, expired/expiring cert banners).
-   - **Launch ISTA** minimizes the workbench into a compact top-right status capsule ([CapsuleWindow.cs](installer/src/CapsuleWindow.cs)), automatically feeds matching bags and watch-folder replies, saves manually accepted `AuthWindow` replies back into the vehicle bag, and retains **Requests** history for re-export or copy.
+   - **Launch ISTA** starts `ISTAGUI.exe` under the interactive desktop user token (preserving drag-and-drop into `AuthWindow`), folds the workbench into a compact top-right status capsule ([CapsuleWindow.cs](installer/src/CapsuleWindow.cs)), automatically feeds matching bags and watch-folder replies, saves manually accepted `AuthWindow` replies back into the vehicle bag, and retains **Requests** history for re-export or copy.
 2. **Verify**:
    - Top card auto-saves watch-folder settings (rejecting network paths, drive roots, system dirs, and reparse points), auto-export toggle, and `60–3600s` timeout presets (`5m / 10m / 30m`).
    - Bottom card performs offline pre-inspection ([PackageInspector.cs](src/PackageInspector.cs)) for multi-file bundles, text, `.txt` files, and **15-digit IBAC activation codes** ([IbacVerifier.cs](src/IbacVerifier.cs)) matching ISTA's native `Base32` + `IBacVrf1` algorithm across all 13 key versions (including order-prefixed `0084:CODE`, `IBAC:...`, 17-char or 7-char VINs, expiry alerts, and preventing IBAC codes from entering vehicle bags).
 3. **Patch**:
-   - Auto-detects the ISTA root, displays all 11 module statuses, auto-routes on unpatched startup for one-click **Deploy All** (patch + 4 standard optimization groups + desktop shortcut), supports `UpgradeReady` in-place **Update**, and performs transactional **Restore** preserving `_manual-auth-backup`.
+   - Auto-detects the ISTA root, displays all 11 module statuses, auto-routes on unpatched startup for one-click **Deploy All** (patch + deployed workbench executable + 4 standard optimization groups + desktop shortcut, plus one-click **Shortcut** creation when already patched), supports `UpgradeReady` in-place **Update** (automatically restoring the prior applied patch if an upgrade fails), and performs transactional **Restore** (reverting DLLs, backed-up registry keys, and owned workbench shortcut/binary while preserving `_manual-auth-backup`).
 4. **Optimize**:
-   - Manages 6 reversible `HKLM\SOFTWARE\BMWGroup\ISPI\Rheingold` groups (**52 keys** total) backed by first-touch atomic JSON snapshots (`%ProgramData%\BridgeMobility\IstaManualAuth\registry-optimization-backup.json`):
+   - Manages 6 reversible `HKLM\SOFTWARE\BMWGroup\ISPI\Rheingold` groups (**52 keys** total) backed by first-touch atomic JSON snapshots (`%ProgramData%\BridgeMobility\IstaManualAuth\registry-optimization-backup.json`), supporting per-group enablement and selective uncheck restoration:
      - **4 Standard Vehicle Groups (41 keys, enabled by default one-click deploy)**: `EnetProgramming` (2), `OfflineQuickActions` (15), `DiagnosticEnhancements` (4), `OfflineHygiene` (20).
-     - **2 Optional Bench/Expert Groups (11 keys, unchecked by default)**: `SingleModuleProgramming` (1 key enabling individual ECU flash/coding selection) and `BenchLowVoltage` (10 keys lowering Clamp 30 Pb/PbNew/Lfp/LfpNcar error/warning limits, Clamp 15 minimum voltage, and terminal check).
+     - **2 Optional Bench/Expert Groups (11 keys, unchecked by default)**: `SingleModuleProgramming` (1 key with bidirectional single-ECU / vehicle-plan switching and original-value restore) and `BenchLowVoltage` (10 keys lowering Clamp 30 Pb/PbNew/Lfp/LfpNcar error/warning limits, Clamp 15 minimum voltage, and terminal check, co-enabling programming-prohibition bypass when used standalone).
 
 ---
 
@@ -98,7 +98,7 @@ flowchart LR
 
 ```powershell
 .\build.ps1 -OriginalBin 'inputs\originals' -DependencyBin 'E:\ISTA\TesterGUI\bin\Release' -SessionSource 'inputs\RheingoldSessionController.dll'
-python tests\ui_code_gate.py --check-comments . --check-cs-ui src\Localization.cs installer\src\InstallerWindow.cs
+python tests\ui_code_gate.py --check-comments . --check-cs-ui src\Localization.cs src\AuthWindow.cs src\NativeResultPresenter.cs installer\src\InstallerWindow.cs installer\src\CapsuleWindow.cs installer\src\InstallerEngine.cs
 .\tests\run.ps1 -Ui
 .\installer\build.ps1
 .\installer\tests\run.ps1
@@ -110,8 +110,8 @@ Compiling `.\installer\build.ps1` writes the standalone installer `release\ISTA�
 ### Verified Baseline (2026-11-28)
 
 - **IL Build & CLR/JIT**: All **41** native integration methods across 11 modules pass strong-name verification and isolated CLR JIT preparation.
-- **Core & Native Suite** (`.\tests\run.ps1 -Ui`): Core **74** · PackageInspector **143** · Adapter **530** · Static **167** · Rollback **10** · OfflineNative **87** · UI smoke passed; `ui_code_gate.py` **0** violations.
-- **Installer & Matrix** (`.\installer\tests\run.ps1` + `StartupTests.ps1`): OptimizerTests **40** · MultiVersion **56** · Installer **18652** · Startup **5** passed.
+- **Core & Native Suite** (`.\tests\run.ps1 -Ui`): Core **106** · PackageInspector **158** · Adapter **541** · Static **167** · Rollback **13** · OfflineNative **89** · UI smoke passed; `ui_code_gate.py` **0** violations.
+- **Installer & Matrix** (`.\installer\tests\run.ps1` + `StartupTests.ps1`): OptimizerTests **79** · MultiVersion **56** · Installer **19248** · Startup **6** passed.
 - **Live Installation Check**: Verified in-place upgrade (`UpgradeReady` -> `Applied`), 41/41 CLR/JIT checks, and clean cold start of `ISTAGUI.exe` on local `E:\ISTA` (`4.60.30.33676`). See [VERIFICATION.md](docs/VERIFICATION.md) and [MANUAL-ACCEPTANCE.md](docs/MANUAL-ACCEPTANCE.md).
 
 ---

@@ -131,6 +131,11 @@ namespace Bridge.IstaManualAuth
             t["StatusPasted"] = new Entry("已粘贴", "Pasted", "貼付済");
             t["StatusWatchActive"] = new Entry("监听中", "Watching", "監視中");
             t["StatusWatchFailed"] = new Entry("监听目录不可用，已关闭自动监听。", "Watch folder unavailable; auto-watch disabled.", "監視フォルダを利用できないため自動監視を無効にしました。");
+            t["ErrWatchDirRequired"] = new Entry("请先选择监听目录。", "Select a watch folder first.", "監視フォルダを指定してください。");
+            t["ErrWatchDirInvalid"] = new Entry("监听目录不能是网络路径、磁盘根目录或系统目录。", "Watch folder cannot be network, drive root, or system directory.", "ネットワーク・ドライブ直下・システムフォルダは指定できません。");
+            t["ErrWatchDirIsta"] = new Entry("监听目录不能设在 ISTA 目录内。", "Watch folder cannot be inside the ISTA directory.", "ISTA フォルダ内は監視フォルダに指定できません。");
+            t["ErrWatchDirMissing"] = new Entry("指定的监听目录不存在。", "The specified watch folder does not exist.", "指定された監視フォルダが存在しません。");
+            t["ErrWatchDirReparse"] = new Entry("监听目录不能是符号链接或联接。", "Watch folder cannot be a symbolic link or junction.", "監視フォルダにリンクやジャンクションは指定できません。");
             t["StatusWatchMatched"] = new Entry("已自动读取，提交中", "Auto-submitting", "自動送信中");
             t["StatusWatchStaged"] = new Entry("已读取，确认后提交", "Loaded, click Submit", "読込済・送信してください");
             t["StatusWatchRejected"] = new Entry("已忽略不匹配文件", "Ignored non-matching file", "不一致ファイルをスキップ");

@@ -241,6 +241,106 @@ namespace Bridge.IstaManualAuth
             return FinalizeReport(report, expectedVin);
         }
 
+        public static bool TryMaterializeTextPayload(string rawInput, out byte[] payloadBytes, out string suggestedExtension)
+        {
+            payloadBytes = null;
+            suggestedExtension = String.Empty;
+            if (String.IsNullOrWhiteSpace(rawInput)) {
+                return false;
+            }
+            if (Encoding.UTF8.GetByteCount(rawInput) > MaxPayloadBytes * 2) {
+                return false;
+            }
+
+            string trimmed = rawInput.Trim().TrimStart('\ufeff').Trim();
+            if (String.IsNullOrEmpty(trimmed)) {
+                return false;
+            }
+
+            if (trimmed.StartsWith("{", StringComparison.Ordinal) || trimmed.StartsWith("[", StringComparison.Ordinal)) {
+                byte[] utf8 = new UTF8Encoding(false).GetBytes(trimmed);
+                if (utf8.Length == 0 || utf8.Length > MaxPayloadBytes) return false;
+                payloadBytes = utf8;
+                suggestedExtension = ".json";
+                return true;
+            }
+            if (trimmed.StartsWith("<", StringComparison.Ordinal)) {
+                byte[] utf8 = new UTF8Encoding(false).GetBytes(trimmed);
+                if (utf8.Length == 0 || utf8.Length > MaxPayloadBytes) return false;
+                payloadBytes = utf8;
+                suggestedExtension = ".xml";
+                return true;
+            }
+            if (trimmed.StartsWith("-----BEGIN CERTIFICATE-----", StringComparison.OrdinalIgnoreCase)) {
+                byte[] der;
+                if (!TryDecodePemCertificate(trimmed, out der) || der == null || der.Length == 0 || der.Length > MaxPayloadBytes) {
+                    return false;
+                }
+                payloadBytes = der;
+                suggestedExtension = ".cer";
+                return true;
+            }
+            if (IbacVerifier.LooksLikeIbacInput(trimmed)) {
+                return false;
+            }
+
+            byte[] decoded;
+            if (TryDecodeBase64Bounded(trimmed, MaxPayloadBytes, out decoded) && decoded != null && decoded.Length > 0) {
+                if (LooksLikeZip(decoded)) {
+                    payloadBytes = decoded;
+                    suggestedExtension = ".zip";
+                    return true;
+                }
+                string decodedText;
+                if (TryDecodeUtf8MarkupOrJson(decoded, out decodedText)) {
+                    string cleanText = decodedText.Trim().TrimStart('\ufeff').Trim();
+                    if (cleanText.StartsWith("{", StringComparison.Ordinal) || cleanText.StartsWith("[", StringComparison.Ordinal)) {
+                        payloadBytes = new UTF8Encoding(false).GetBytes(cleanText);
+                        suggestedExtension = ".json";
+                        return true;
+                    }
+                    if (cleanText.StartsWith("<", StringComparison.Ordinal)) {
+                        payloadBytes = new UTF8Encoding(false).GetBytes(cleanText);
+                        suggestedExtension = ".xml";
+                        return true;
+                    }
+                    if (cleanText.StartsWith("-----BEGIN CERTIFICATE-----", StringComparison.OrdinalIgnoreCase)) {
+                        byte[] pemDer;
+                        if (!TryDecodePemCertificate(cleanText, out pemDer) || pemDer == null || pemDer.Length == 0 || pemDer.Length > MaxPayloadBytes) {
+                            return false;
+                        }
+                        payloadBytes = pemDer;
+                        suggestedExtension = ".cer";
+                        return true;
+                    }
+                }
+                if (LooksLikeBinaryFsc(decoded)) {
+                    payloadBytes = decoded;
+                    suggestedExtension = ".fsc";
+                    return true;
+                }
+                if (decoded.Length >= 4 && decoded[0] == 0x30 && CanParseX509Certificate(decoded)) {
+                    payloadBytes = decoded;
+                    suggestedExtension = ".der";
+                    return true;
+                }
+            }
+
+            return false;
+        }
+
+        private static bool CanParseX509Certificate(byte[] raw)
+        {
+            try {
+                using (X509Certificate2 cert = new X509Certificate2(raw)) {
+                    return cert.RawData != null && cert.RawData.Length > 0;
+                }
+            }
+            catch (Exception) {
+                return false;
+            }
+        }
+
         public static InspectedPackageReport InspectBytes(byte[] bytes, string sourceName, string expectedVin)
         {
             return InspectBytes(bytes, sourceName, expectedVin, DateTime.UtcNow);
@@ -366,7 +466,7 @@ namespace Bridge.IstaManualAuth
                 }
             } else if (res.ErrorCode == "ErrPkgIbacOrderMismatch") {
                 if (res.EndDate != DateTime.MinValue) {
-                    report.CertValidity = res.EndDate < compareLocal
+                    report.CertValidity = res.EndDate.Date < compareLocal.Date
                         ? CertValidityState.Expired
                         : ((res.EndDate.Date - compareLocal.Date).TotalDays <= ExpiryWarningDays ? CertValidityState.ExpiringSoon : CertValidityState.Valid);
                     report.Certificates.Add(new InspectedCertInfo("ibac", "Order " + res.OrderCode, DateTime.MinValue, res.EndDate, report.CertValidity));
@@ -1739,7 +1839,19 @@ namespace Bridge.IstaManualAuth
                 int radix = 10;
                 if (s.StartsWith("0x", StringComparison.OrdinalIgnoreCase)) { radix = 16; s = s.Substring(2); }
                 else if (s.StartsWith("#", StringComparison.Ordinal)) { radix = 16; s = s.Substring(1); }
-                else if (s.Length > 1 && s[0] == '0') { radix = 8; s = s.Substring(1); }
+                else if (s.Length > 1 && s[0] == '0') {
+                    bool allOctal = true;
+                    for (int i = 1; i < s.Length; i++) {
+                        if (s[i] < '0' || s[i] > '7') {
+                            allOctal = false;
+                            break;
+                        }
+                    }
+                    if (allOctal) {
+                        radix = 8;
+                        s = s.Substring(1);
+                    }
+                }
                 if (s.Length == 0) return false;
                 long parsed = Convert.ToInt64(s, radix);
                 if (parsed < 0 || parsed > max) return false;

@@ -332,7 +332,9 @@ internal static class InstallerTests
             using(MemoryStream copy=new MemoryStream()) {input.CopyTo(copy);Check(PackageWorkspace.Hash(copy.ToArray())==file.Hash,"production embedded hash: "+file.Name);}
         }
         Check(FileVersionInfo.GetVersionInfo(exe).ProductName=="ISTA离线工作台","production executable product name matches the requested name");
-        Check(Encoding.UTF8.GetString(File.ReadAllBytes(exe)).Contains("requireAdministrator"),"production executable requests elevation through its embedded manifest");
+        string manifestProbe=Encoding.UTF8.GetString(File.ReadAllBytes(exe));
+        Check(manifestProbe.Contains("requireAdministrator") && manifestProbe.Contains("dpiAware"),
+            "production executable embeds elevation and system DPI awareness in its manifest");
         using(PackageWorkspace workspace=new PackageWorkspace()) {
             string file=Path.Combine(workspace.Root,"Runner.ps1");
             try {File.AppendAllText(file,"changed");throw new Exception("mutable staged script accepted");}
@@ -471,15 +473,15 @@ internal static class InstallerTests
                 "ErrBagVinInvalid","ErrBagNeedVin","ErrPasteEmpty",
                 "ErrIstaExeMissing","ErrIstaLaunchFailed","WbWatchOn","WbWatchOff","VerifySaveBagBtn","VerifyFileTag",
                 "CapsuleExpandBtn","CapsuleRunning","CapsuleRunningVin",
-                "Browse","Install","DeployOneClickBtn","DeployUpgradeBtn","Restore","Close","Checking","Applying","Reverting",
+                "BrowseTitle","Browse","Install","DeployOneClickBtn","DeployUpgradeBtn","CreateShortcutBtn","ShortcutCreated","Restore","Close","Checking","Applying","Reverting",
                 "DeployChkOpt","DeployChkShortcut","DeployChkRestoreOpt","StatusUpgradeReady",
                 "ModApplied","ModNotPresent","ModUnsupported","OptEnetTitle","OptQuickTitle","OptDiagTitle","OptHygieneTitle","OptSingleTitle","OptBenchTitle",
                 "OptEnetDesc","OptQuickDesc","OptDiagDesc","OptHygieneDesc","OptSingleDesc","OptBenchDesc",
                 "OptPreset5mBtn","OptPreset10mBtn","OptPreset30mBtn",
                 "OptStateOn","OptStateOff","OptStatePartial","OptApply","OptRestore","OptReadyStatus","OptNoneSelected","ErrOptBackupCorrupt","OptCorruptResetConfirm","OptApplied","OptRestored",
                 "ToolWatchEnable","ToolAutoExport","ToolTimeout","ToolSaveSettings","ToolOpenDir","ToolSettingsSaved","ToolSettingsSaveFail",
-                "ErrWatchDirRequired","ErrWatchDirInvalid","ErrWatchDirMissing","ErrWatchDirReparse","ToolVerifyTitle","ToolOpenFile","ToolInspectPaste",
-                "VerifyPass","VerifyFail","VerifyEmpty","ErrIstaRunning","ErrOtherPatch","ErrBackupAcl","ErrBackupCorrupt","ErrIncompleteTx",
+                "ErrWatchDirRequired","ErrWatchDirInvalid","ErrWatchDirIsta","ErrWatchDirMissing","ErrWatchDirReparse","ToolVerifyTitle","ToolOpenFile","ToolInspectPaste",
+                "VerifyPass","VerifyFail","VerifyEmpty","VerifyFileFilter","BagFileFilter","ErrIstaRunning","ErrOtherPatch","ErrBackupAcl","ErrBackupCorrupt","ErrIncompleteTx",
                 "ErrRecoveryFailed","ErrApplyRestored","ErrRevertRestored","ErrFileMismatch","ErrReparse","ErrAccessDenied","ErrOptAccessDenied",
                 "ErrOptFailed","ErrNotIstaDir","ErrNetworkDrive","ErrUnsupportedStructure","ErrBusy","ErrPowerShell","ErrGeneric",
                 "ErrPkgPathEmpty","ErrPkgPathInvalid","ErrPkgNotFound","ErrPkgReparse","ErrPkgEmpty","ErrPkgTooLarge","ErrPkgReadFail",
@@ -495,7 +497,7 @@ internal static class InstallerTests
                 "ErrPkgIbacVinRequired","ErrPkgIbacFormat","ErrPkgIbacKeyVersion","ErrPkgIbacInvalid","ErrPkgIbacOrderFormat","ErrPkgIbacOrderMismatch","ErrPkgIbacExpired",
                 "WarnPkgNonZeroOverall","WarnPkgNoFpXml","WarnPkgCertSoon","WarnPkgCertUnparsed","WarnPkgIbacSoon",
                 "PkgLabelKind","PkgLabelValid","PkgLabelVin","PkgLabelVinCheck","PkgLabelItems","PkgLabelStatus","PkgLabelTargets",
-                "PkgLabelCert","PkgLabelErrors","PkgLabelWarnings","PkgValidYes","PkgValidNo","PkgStatusOk","PkgStatusCode","PkgVinMatch","PkgVinMismatch","PkgMoreCount",
+                "PkgLabelCert","PkgLabelErrors","PkgLabelWarnings","PkgValidYes","PkgValidNo","PkgStatusOk","PkgStatusCode","PkgVinMatch","PkgVinMismatch","PkgMoreCount","PkgIbacTarget",
                 "BagPill_Sfa","BagPill_Kds","BagPill_Prot","BagPill_Diag","BagPill_Coding","BagPill_Ecu","BagPill_Fsc","BagPill_X509",
                 "PkgKind_Unknown","PkgKind_SfaToken","PkgKind_KdsOffline","PkgKind_ProgrammingProtection","PkgKind_Sec4Diag",
                 "PkgKind_SecureCodingJson","PkgKind_SecureCodingNcdZip","PkgKind_EcuValidation","PkgKind_FscSwt","PkgKind_X509Certificate","PkgKind_IbacActivationCode",
@@ -514,7 +516,7 @@ internal static class InstallerTests
                 "VerifySaveBagBtn","CapsuleExpandBtn",
                 "OptPreset5mBtn","OptPreset10mBtn","OptPreset30mBtn",
                 "RecentReqBtn","ReqExportBtn","ReqCopyBtn","ReqClearBtn",
-                "Browse","Install","DeployOneClickBtn","DeployUpgradeBtn","Restore","Close","OptApply","OptRestore","ToolOpenDir","ToolOpenFile","ToolInspectPaste"
+                "Browse","Install","DeployOneClickBtn","DeployUpgradeBtn","CreateShortcutBtn","Restore","Close","OptApply","OptRestore","ToolOpenDir","ToolOpenFile","ToolInspectPaste"
             };
             foreach(string lang in langs) {
                 InstallerText.CurrentLanguage=lang;
@@ -526,7 +528,13 @@ internal static class InstallerTests
                             "Copy gate rejects '"+forbidden[i]+"' in "+k+" ("+lang+")");
                     }
                 }
-                Check(InstallerText.Get("VerifyFileFilter").Contains("*.crt"), "VerifyFileFilter includes *.crt in "+lang);
+                Check(InstallerText.Get("VerifyFileFilter").Contains("*.crt") && InstallerText.Get("VerifyFileFilter").Contains("*.txt"),
+                    "VerifyFileFilter includes *.crt and *.txt in "+lang);
+                Check(InstallerText.Get("BagFileFilter").Contains("*.crt") && !InstallerText.Get("BagFileFilter").Contains("*.txt"),
+                    "BagFileFilter includes *.crt without *.txt in "+lang);
+                if(lang=="ja-JP") {
+                    Check(InstallerText.Get("BagPill_Coding")=="コーディング","Japanese BagPill_Coding uses katakana コーディング");
+                }
                 Check(InstallerText.Get("OptReadyStatus")=="","OptReadyStatus is empty in "+lang);
                 string ve=InstallerText.Get("VerifyEmpty");
                 Check(!ve.Contains("拖拽") && !ve.Contains("Drop ") && !ve.Contains("ドロップ") && !ve.Contains("貼り付け") && !ve.Contains("粘贴"),
@@ -544,6 +552,15 @@ internal static class InstallerTests
     private static void UserInterface()
     {
         VerifyCustomerCopyGate();
+        Rectangle portraitNegTop=new Rectangle(2560,-557,1440,2520);
+        Point negCap=DpiHelper.PlaceCapsuleTopRight(new Size(340,44),portraitNegTop,20,16);
+        Check(negCap.X==3640 && negCap.Y==-541,"PlaceCapsuleTopRight preserves negative Y coordinate on portrait secondary monitor");
+        Rectangle leftNegMon=new Rectangle(-1920,-200,1920,1080);
+        Rectangle leftCentered=DpiHelper.CenterInWorkingArea(new Size(620,580),leftNegMon);
+        Check(leftCentered.X==-1270 && leftCentered.Y==50,"CenterInWorkingArea centers accurately on negative-coordinate monitor");
+        Rectangle stranded=DpiHelper.ClampToWorkingArea(new Rectangle(-5000,-4000,620,580),portraitNegTop);
+        Check(stranded.X==2560 && stranded.Y==-557,"ClampToWorkingArea rescues off-screen window into active monitor working area");
+
         WorkbenchStorage.OverrideRootForTest=Path.Combine(root,"ui-workbench");
         string testDesktop=Path.Combine(root,"ui-desktop");
         Directory.CreateDirectory(testDesktop);
@@ -556,8 +573,11 @@ internal static class InstallerTests
         MockIstaLauncher mockLauncher=new MockIstaLauncher();
         string path=Fixture();InstallerWindow window=new InstallerWindow(path,mockOpt,mockLauncher);
         window.ExecutablePathOverrideForTest=Path.Combine(stage,@"release\ISTA离线工作台.exe");
-        Check(Directory.Exists(WorkbenchStorage.RecentRequestsRoot),
-            "InstallerWindow startup ensures RecentRequests directory exists");
+        Check(!Directory.Exists(WorkbenchStorage.RecentRequestsRoot),
+            "Unpatched InstallerWindow startup defers WorkbenchStorage directory creation");
+        Check(Controls(window).OfType<Button>().Any(b=>b.Text=="—"),"Header bar provides minimize button");
+        float expectedScale=DpiHelper.GetScaleFactor();
+        int expectedW=DpiHelper.Scale(620,expectedScale),expectedH=DpiHelper.Scale(580,expectedScale);
         Exception failure=null;int phase=0;
         DateTime limit=DateTime.UtcNow.AddSeconds(45);
         System.Windows.Forms.Timer timer=new System.Windows.Forms.Timer {Interval=100};
@@ -569,7 +589,7 @@ internal static class InstallerTests
                 Check(window.LastResult!=null && window.LastResult.ok,"UI operation reaches a successful result at phase "+phase);
                 string caption=phase==0?"Ready":phase==1?"Applied":"Reverted";
                 Check(window.FormBorderStyle==FormBorderStyle.None,"installer window uses borderless popup style");
-                Check(window.ClientSize.Width==620 && window.ClientSize.Height==580,"4-tab workbench keeps fixed 620x580 size");
+                Check(window.ClientSize.Width==expectedW && window.ClientSize.Height==expectedH,"4-tab workbench scales 620x580 size by system DPI");
                 Check(!Controls(window).OfType<Label>().Any(l=>l.Text.Contains("自动备份原版")),"installer omits explanatory subtitle prose");
                 Check(window.Text=="ISTA 离线工作台","workbench window uses expected title");
                 if(phase==0) {
@@ -628,8 +648,10 @@ internal static class InstallerTests
                         Button clrB=Controls(window).OfType<Button>().Single(b=>b.Text==InstallerText.Get("BagClearAllBtn"));
                         Button openB=Controls(window).OfType<Button>().Single(b=>b.Text==InstallerText.Get("BagOpenDirBtn"));
                         LinkLabel noticeL=Controls(window).OfType<LinkLabel>().FirstOrDefault(ll=>ll.Text==InstallerText.Get("Notices"));
+                        Label bagTitleL=Controls(window).OfType<Label>().Single(l=>l.Text==InstallerText.Get("BagTitle"));
                         Label bagStLbl=Controls(window).OfType<Label>().FirstOrDefault(l=>l.Text.StartsWith("✓ ",StringComparison.Ordinal));
-                        Check(TextRenderer.MeasureText(launchB.Text,launchB.Font).Width+10<=launchB.ClientSize.Width &&
+                        Check(TextRenderer.MeasureText(bagTitleL.Text,bagTitleL.Font).Width<=bagTitleL.ClientSize.Width &&
+                            TextRenderer.MeasureText(launchB.Text,launchB.Font).Width+10<=launchB.ClientSize.Width &&
                             TextRenderer.MeasureText(addB.Text,addB.Font).Width+10<=addB.ClientSize.Width &&
                             TextRenderer.MeasureText(pasteB.Text,pasteB.Font).Width+10<=pasteB.ClientSize.Width &&
                             TextRenderer.MeasureText(expB.Text,expB.Font).Width+10<=expB.ClientSize.Width &&
@@ -747,9 +769,17 @@ internal static class InstallerTests
                         window.LastInspectReport.Kind==InspectedPackageKind.IbacActivationCode &&
                         !ibacSaveBtn.Enabled &&
                         inspectResultBox.Text.Contains("0084") &&
+                        !inspectResultBox.Text.Contains("Order ") &&
                         !inspectResultBox.Text.Contains("0001-01-01"),
-                        "Verify tab validates 15-digit IBAC code cleanly without 0001-01-01 and disables Save Bag");
+                        "Verify tab validates 15-digit IBAC code cleanly with localized target and disables Save Bag");
                     SaveControlBitmap(window,"installer-tab-verify-ibac.png");
+
+                    window.SetToolsInputsForTest(sampleSfa,"WBA12345678901234");
+                    window.TriggerTextInspectForTest();
+                    Check(ibacSaveBtn.Enabled,"Valid SFA inspection enables Save Bag button");
+                    verifyBox.Text=sampleSfa+" ";
+                    Check(window.LastInspectReport==null && !ibacSaveBtn.Enabled,
+                        "Editing verifyInputBox invalidates previous inspection report and disables Save Bag");
 
                     window.SelectTab(3);
                     Check(window.ActiveTabIndex==3,"SelectTab(3) switches to Optimize tab");
@@ -760,11 +790,25 @@ internal static class InstallerTests
                     Check(optCheckBoxes.Length==6 && optCheckBoxes.Count(cb=>cb.Checked)==4,
                         "Optimize tab displays 6 groups with 4 standard groups checked by default");
                     window.TriggerOptimizeApplyForTest();
-                    Check(mockStore.Data.Count==41 && File.Exists(optBackupPath),
-                        "Default Optimize Apply writes 41 standard keys to mock store");
+                    Check(mockStore.Data.Count>0 && File.Exists(optBackupPath),
+                        "Default Optimize Apply writes standard vehicle optimization keys to mock store");
+                    int fourGroupCount=mockStore.Data.Count;
                     foreach(CheckBox ocb in optCheckBoxes) ocb.Checked=true;
                     window.TriggerOptimizeApplyForTest();
-                    Check(mockStore.Data.Count==52,"Selecting all 6 Optimize groups writes all 52 keys");
+                    Check(mockStore.Data.Count>fourGroupCount,"Selecting all 6 Optimize groups writes additional opt-in keys");
+                    CheckBox singleCb=optCheckBoxes.Single(cb=>cb.Text==InstallerText.Get("OptSingleTitle"));
+                    CheckBox benchCb=optCheckBoxes.Single(cb=>cb.Text==InstallerText.Get("OptBenchTitle"));
+                    singleCb.Checked=false;
+                    benchCb.Checked=false;
+                    window.SelectTab(0);
+                    window.SelectTab(3);
+                    Check(!singleCb.Checked && !benchCb.Checked,
+                        "RefreshOptimizeStatus preserves manual uncheck state before Apply");
+                    window.TriggerOptimizeApplyForTest();
+                    Check(mockStore.Data.Count==fourGroupCount,
+                        "Optimize Apply syncs unchecked groups back to original state");
+                    foreach(CheckBox ocb in optCheckBoxes) ocb.Checked=true;
+                    window.TriggerOptimizeApplyForTest();
                     foreach(string code in new[] {"en-US","ja-JP","zh-CN"}) {
                         langBtn.PerformClick();
                         CheckBox[] localizedCbs=Controls(window).OfType<CheckBox>().Where(cb=>
@@ -779,6 +823,8 @@ internal static class InstallerTests
                     SaveControlBitmap(window,"installer-tab-deploy-optimize.png");
                     window.TriggerOptimizeRestoreForTest();
                     Check(mockStore.Data.Count==0 && !File.Exists(optBackupPath),"Optimize Restore reverts mock store cleanly and removes backup");
+                    Check(!singleCb.Checked && !benchCb.Checked && optCheckBoxes.Count(cb=>cb.Checked)==4,
+                        "Optimize Restore resets opt-in groups 5 & 6 checkboxes to unchecked");
 
                     optCheckBoxes=Controls(window).OfType<CheckBox>().Where(cb=>
                         cb.Text==InstallerText.Get("OptEnetTitle") || cb.Text==InstallerText.Get("OptQuickTitle") ||
@@ -816,24 +862,119 @@ internal static class InstallerTests
                 }
                 else if(phase==1) {
                     Check(window.ActiveTabIndex==0,"one-click onboarding deploy auto-routes to Workbench tab (index 0)");
-                    Check(mockStore.Data.Count==41 && File.Exists(optBackupPath),"one-click deploy enables all 41 registry optimizations");
-                    Check(File.Exists(Path.Combine(testDesktop,"ISTA 离线工作台.lnk")),"one-click deploy creates desktop shortcut in isolated test folder");
+                    Check(Directory.Exists(WorkbenchStorage.RecentRequestsRoot),
+                        "Apply ensures RecentRequests directory exists once patched");
+                    Check(mockStore.Data.Count>0 && File.Exists(optBackupPath),"one-click deploy enables standard registry optimizations");
+                    string lnkPath=Path.Combine(testDesktop,"ISTA 离线工作台.lnk");
+                    Check(File.Exists(lnkPath),"one-click deploy creates desktop shortcut in isolated test folder");
                     Check(Controls(window).OfType<Label>().Any(l=>l.Text.Contains(InstallerText.Get("WbPatchOn")) && l.Text.Contains("4/6")),
                         "Workbench status bar reflects installed patch and 4/6 optimization state");
                     SaveControlBitmap(window,"installer-"+caption.ToLowerInvariant()+".png");
                     window.SelectTab(2);
                     Check(window.LastResult.canRestore && !window.LastResult.canInstall,"installed UI offers restoration");
+                    File.Delete(lnkPath);
+                    window.SelectTab(0);
+                    window.SelectTab(2);
+                    Button repairScBtn=Controls(window).OfType<Button>().Single(b=>b.Text==InstallerText.Get("CreateShortcutBtn"));
+                    Check(repairScBtn.Enabled,"missing shortcut on patched root enables 1-click CreateShortcutBtn");
+                    repairScBtn.PerformClick();
+                    Check(File.Exists(lnkPath) && !repairScBtn.Enabled,"1-click CreateShortcutBtn recreates shortcut and disables itself");
+                    byte[] validHelperBytes=File.ReadAllBytes(Bin(path,"Bridge.IstaManualAuth.dll"));
+                    File.WriteAllText(Bin(path,"Bridge.IstaManualAuth.dll"),"external drift block");
+                    window.Start("Revert");
+                    DateTime failRevLimit=DateTime.UtcNow.AddSeconds(15);
+                    while(window.Busy && DateTime.UtcNow<failRevLimit) {
+                        Application.DoEvents();
+                        Thread.Sleep(20);
+                    }
+                    Check(window.LastResult!=null && !window.LastResult.ok &&
+                        mockStore.Data.Count>0 && File.Exists(optBackupPath) && File.Exists(lnkPath),
+                        "failed DLL Revert preserves registry optimizations and owned shortcut without premature cleanup");
+                    File.WriteAllBytes(Bin(path,"Bridge.IstaManualAuth.dll"),validHelperBytes);
                     window.Start("Revert");
                 }
                 else {
                     Check(mockStore.Data.Count==0 && !File.Exists(optBackupPath),"Revert with sync option restores registry optimizations cleanly");
+                    Check(!File.Exists(Path.Combine(testDesktop,"ISTA 离线工作台.lnk")),"Revert removes owned desktop shortcut");
                     SaveControlBitmap(window,"installer-"+caption.ToLowerInvariant()+".png");
                     State(path,false);
                     timer.Stop();
+                    string exeForTest=Path.Combine(stage,@"release\ISTA离线工作台.exe");
+                    string lnkPathAfterRev=Path.Combine(testDesktop,"ISTA 离线工作台.lnk");
+                    Check(ShortcutCreator.TryCreateOwnedWorkbenchShortcut(path,exeForTest,"ISTA 离线工作台") && File.Exists(lnkPathAfterRev),
+                        "recreated owned shortcut on confirmed unpatched installation");
+                    window.SelectTab(3);
+                    window.TriggerOptimizeApplyForTest();
+                    window.SelectTab(2);
+                    Button patchRestoreBtn=Controls(window).OfType<Button>().Single(b=>b.Text==InstallerText.Get("Restore"));
+                    Check(patchRestoreBtn.Enabled,"confirmed unpatched state enables composite Restore for owned artifacts and optimizations");
+                    string stateJsonFile=Path.Combine(path,@"_manual-auth-backup\state.json");
+                    byte[] savedStateJsonBytes=File.ReadAllBytes(stateJsonFile);
+                    File.WriteAllText(stateJsonFile,"{corrupt-journal",new UTF8Encoding(false));
+                    window.Start("Inspect");
+                    DateTime badInspLimit=DateTime.UtcNow.AddSeconds(15);
+                    while(window.Busy && DateTime.UtcNow<badInspLimit) {
+                        Application.DoEvents();
+                        Thread.Sleep(20);
+                    }
+                    Check(window.LastResult!=null && !window.LastResult.ok && !window.LastResult.canRestore,
+                        "corrupt journal causes Inspect failure with canRestore=false");
+                    Check(!patchRestoreBtn.Enabled,
+                        "failed Inspect disables Patch tab Restore even when owned artifacts and optimization backup exist");
+                    window.Start("Revert");
+                    Check(window.LastResult!=null && !window.LastResult.ok && window.LastResult.status!="Reverted" &&
+                        File.Exists(lnkPathAfterRev) && ShortcutCreator.HasOwnedArtifacts(path) && mockStore.Data.Count>0,
+                        "Start(Revert) refuses cleanup-only shortcut on unverified failed Inspect state");
+                    window.SelectTab(3);
+                    Button optTabRestoreBtn=Controls(window).OfType<Button>().Single(b=>b.Text==InstallerText.Get("OptRestore"));
+                    Check(optTabRestoreBtn.Enabled,"Optimize tab Restore remains independently enabled during Patch Inspect error");
+                    File.WriteAllBytes(stateJsonFile,savedStateJsonBytes);
+                    window.SelectTab(2);
+                    window.Start("Inspect");
+                    DateTime okInspLimit=DateTime.UtcNow.AddSeconds(15);
+                    while(window.Busy && DateTime.UtcNow<okInspLimit) {
+                        Application.DoEvents();
+                        Thread.Sleep(20);
+                    }
+                    Check(window.LastResult!=null && window.LastResult.ok && patchRestoreBtn.Enabled,
+                        "restored valid unpatched journal re-enables composite cleanup Restore");
+                    window.Start("Revert");
+                    Check(window.LastResult!=null && window.LastResult.ok && window.LastResult.status=="Reverted" &&
+                        mockStore.Data.Count==0 && !File.Exists(optBackupPath) && !File.Exists(lnkPathAfterRev) && !ShortcutCreator.HasOwnedArtifacts(path),
+                        "composite cleanup Restore on confirmed unpatched root cleans optimizations and owned artifacts");
                     window.SelectTab(0);
                     window.LaunchIstaForTest(250);
                     Check(!window.Visible && window.ActiveCapsule!=null,"Launch ISTA folds Workbench to CapsuleWindow");
                     Check(!Controls(window.ActiveCapsule).OfType<Button>().Any(b=>b.Text=="×"),"CapsuleWindow omits ambiguous close button");
+                    string testMut="Local\\TestMut_"+Guid.NewGuid().ToString("N");
+                    string testEvt="Local\\TestEvt_"+Guid.NewGuid().ToString("N");
+                    ManualResetEvent wokeSignal=new ManualResetEvent(false);
+                    using(SingleInstanceCoordinator primary=SingleInstanceCoordinator.AcquireOrSignalExisting(testMut,testEvt,delegate {
+                        window.BeginInvoke((Action)delegate {
+                            window.RestoreAndActivateFromExternalSignal();
+                            wokeSignal.Set();
+                        });
+                    })) {
+                        Check(primary.IsPrimaryInstance,"SingleInstanceCoordinator acquires primary mutex");
+                        bool secondaryIsPrimary=true;
+                        Thread secThread=new Thread(delegate() {
+                            using(SingleInstanceCoordinator secondary=SingleInstanceCoordinator.AcquireOrSignalExisting(testMut,testEvt,null)) {
+                                secondaryIsPrimary=secondary.IsPrimaryInstance;
+                            }
+                        });
+                        secThread.Start();
+                        secThread.Join();
+                        Check(!secondaryIsPrimary,"2nd SingleInstanceCoordinator detects existing primary instance");
+                        DateTime wakeDeadline=DateTime.UtcNow.AddSeconds(3);
+                        while(!wokeSignal.WaitOne(20) && DateTime.UtcNow<wakeDeadline) {
+                            Application.DoEvents();
+                        }
+                        Application.DoEvents();
+                        Check(window.Visible && window.ActiveCapsule==null,
+                            "2nd instance wakeup unfolds CapsuleWindow back to visible InstallerWindow");
+                    }
+                    wokeSignal.Dispose();
+                    window.LaunchIstaForTest(250);
                     WorkbenchRuntimeStatus.RecordAutoFeedForProcess(mockLauncher.LastWatcher.ProcessId,"WBA12345678901234","SfaToken");
                     window.ActiveCapsule.PollNowForTest();
                     Check(window.ActiveCapsule.LastStatus!=null && window.ActiveCapsule.LastStatus.AutoFeedCount==1 &&

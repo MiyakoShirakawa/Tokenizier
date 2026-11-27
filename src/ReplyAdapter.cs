@@ -594,6 +594,7 @@ namespace Bridge.IstaManualAuth
             canonical["status"] = canonicalStatus;
 
             JsonArray canonicalNcds = new JsonArray();
+            List<KeyValuePair<string, string>> providedPairs = new List<KeyValuePair<string, string>>(ncds.Count);
             for (int i = 0; i < ncds.Count; i++) {
                 JsonObject item = ncds[i] as JsonObject;
                 if (item == null) throw new InvalidOperationException(Strings.Get("ErrReplyFormat"));
@@ -609,6 +610,7 @@ namespace Bridge.IstaManualAuth
                     !String.Equals(cleanCafd, cafd.Trim(), StringComparison.Ordinal))
                     throw new InvalidOperationException(Strings.Get("ErrReplyFormat"));
                 CheckBase64Bounded(ncd, WatchFolderMonitorMaxPayloadBytes());
+                providedPairs.Add(new KeyValuePair<string, string>(cleanBtld, cleanCafd));
 
                 JsonObject canonItem = new JsonObject();
                 canonItem["BTLD-SGBM-NO"] = JsonValue.FromString(cleanBtld);
@@ -616,6 +618,7 @@ namespace Bridge.IstaManualAuth
                 canonItem["ncd"] = JsonValue.FromString(ncd);
                 canonicalNcds.Add(canonItem);
             }
+            VerifySignedNcdsMatchRequest(request, providedPairs);
             canonical["signedNcd"] = canonicalNcds;
 
             string fp = RequestSummaryHelper.GetStringIgnoreCase(obj, "fp");
@@ -727,6 +730,105 @@ namespace Bridge.IstaManualAuth
             }
         }
 
+        private sealed class RequestedCodingEcu
+        {
+            internal string BtldBase;
+            internal List<string> CafdBases = new List<string>();
+        }
+
+        private static void VerifySignedNcdsMatchRequest(AuthRequest request, List<KeyValuePair<string, string>> providedPairs)
+        {
+            if (request == null || String.IsNullOrWhiteSpace(request.Payload)) return;
+            List<RequestedCodingEcu> requestedEcus = ExtractRequestedCodingEcus(request.Payload);
+            if (requestedEcus.Count == 0) return;
+
+            bool[] ecuCovered = new bool[requestedEcus.Count];
+            for (int p = 0; p < providedPairs.Count; p++) {
+                string provBtld = NormalizeSgbmBase(providedPairs[p].Key, "btld");
+                string provCafd = NormalizeSgbmBase(providedPairs[p].Value, "cafd");
+                bool matchedAnyEcu = false;
+                for (int e = 0; e < requestedEcus.Count; e++) {
+                    RequestedCodingEcu ecu = requestedEcus[e];
+                    bool btldOk = String.IsNullOrEmpty(ecu.BtldBase) ||
+                        String.Equals(ecu.BtldBase, provBtld, StringComparison.OrdinalIgnoreCase);
+                    if (!btldOk) continue;
+                    bool cafdOk = ecu.CafdBases.Count == 0;
+                    for (int c = 0; c < ecu.CafdBases.Count && !cafdOk; c++) {
+                        if (String.Equals(ecu.CafdBases[c], provCafd, StringComparison.OrdinalIgnoreCase)) {
+                            cafdOk = true;
+                        }
+                    }
+                    if (cafdOk) {
+                        matchedAnyEcu = true;
+                        ecuCovered[e] = true;
+                    }
+                }
+                if (!matchedAnyEcu) {
+                    throw new InvalidOperationException(Strings.Get("ErrReplyMismatch"));
+                }
+            }
+
+            for (int e = 0; e < ecuCovered.Length; e++) {
+                if (!ecuCovered[e]) {
+                    throw new InvalidOperationException(Strings.Get("ErrMissingTargets"));
+                }
+            }
+        }
+
+        private static List<RequestedCodingEcu> ExtractRequestedCodingEcus(string payload)
+        {
+            List<RequestedCodingEcu> list = new List<RequestedCodingEcu>();
+            try {
+                JsonObject obj = StrictJson.ParseObject(payload);
+                JsonObject calc = RequestSummaryHelper.GetValueIgnoreCase(obj, "calcEcuData") as JsonObject;
+                JsonArray ecuData = calc != null ? RequestSummaryHelper.GetValueIgnoreCase(calc, "ecuData") as JsonArray : null;
+                if (ecuData == null) ecuData = RequestSummaryHelper.GetValueIgnoreCase(obj, "ecuData") as JsonArray;
+                if (ecuData == null) return list;
+                for (int i = 0; i < ecuData.Count; i++) {
+                    JsonObject ecuObj = ecuData[i] as JsonObject;
+                    if (ecuObj == null) continue;
+                    string btld = RequestSummaryHelper.GetStringIgnoreCase(ecuObj, "BTLD-SGBM-NO") ??
+                        RequestSummaryHelper.GetStringIgnoreCase(ecuObj, "btld");
+                    RequestedCodingEcu entry = new RequestedCodingEcu {
+                        BtldBase = NormalizeSgbmBase(btld, "btld")
+                    };
+                    JsonNode cafdNode = RequestSummaryHelper.GetValueIgnoreCase(ecuObj, "CAFD-SGBM-ID") ??
+                        RequestSummaryHelper.GetValueIgnoreCase(ecuObj, "cafd");
+                    if (cafdNode is JsonArray) {
+                        JsonArray ca = (JsonArray)cafdNode;
+                        for (int j = 0; j < ca.Count; j++) {
+                            string s = ca[j] != null ? ca[j].AsString() : null;
+                            string norm = NormalizeSgbmBase(s, "cafd");
+                            if (!String.IsNullOrEmpty(norm)) entry.CafdBases.Add(norm);
+                        }
+                    } else if (cafdNode != null) {
+                        string norm = NormalizeSgbmBase(cafdNode.AsString(), "cafd");
+                        if (!String.IsNullOrEmpty(norm)) entry.CafdBases.Add(norm);
+                    }
+                    if (!String.IsNullOrEmpty(entry.BtldBase) || entry.CafdBases.Count > 0) {
+                        list.Add(entry);
+                    }
+                }
+            }
+            catch (Exception) { }
+            return list;
+        }
+
+        private static string NormalizeSgbmBase(string raw, string prefix)
+        {
+            if (String.IsNullOrWhiteSpace(raw)) return String.Empty;
+            string s = raw.Trim();
+            if (s.StartsWith(prefix + "_", StringComparison.OrdinalIgnoreCase) ||
+                s.StartsWith(prefix + "-", StringComparison.OrdinalIgnoreCase)) {
+                s = s.Substring(prefix.Length + 1);
+            }
+            int sep = s.IndexOfAny(new[] { '_', '-', '.' });
+            if (sep > 0) {
+                s = s.Substring(0, sep);
+            }
+            return s.ToLowerInvariant();
+        }
+
         private static void VerifyRequiredCafdsPresent(AuthRequest request, Dictionary<string, byte[]> ncdFiles)
         {
             if (request == null || String.IsNullOrWhiteSpace(request.Payload)) return;
@@ -796,12 +898,53 @@ namespace Bridge.IstaManualAuth
                 throw new InvalidOperationException(Strings.Get("ErrReplyFormat"));
 
             string vin = FindVinRecursive(obj);
-            if (!String.IsNullOrEmpty(vin) && request != null && !String.IsNullOrEmpty(request.Vin)
-                && !String.Equals(vin, request.Vin, StringComparison.OrdinalIgnoreCase))
-                throw new InvalidOperationException(Strings.Get("ErrVehicleMismatch"));
+            if (request != null && !String.IsNullOrEmpty(request.Vin)) {
+                if (String.IsNullOrWhiteSpace(vin))
+                    throw new InvalidOperationException(Strings.Get("ErrReplyIncomplete"));
+                if (!String.Equals(vin, request.Vin, StringComparison.OrdinalIgnoreCase))
+                    throw new InvalidOperationException(Strings.Get("ErrVehicleMismatch"));
+            }
 
             ValidateEcuValidationStatus(obj);
+            ValidateEcuValidationCertificates(obj);
             return text;
+        }
+
+        private static void ValidateEcuValidationCertificates(JsonObject root)
+        {
+            string[] containers = {
+                "bindings", "certificates", "ecuCertificates", "certificateBindings",
+                "ecuBindings", "certList", "validationResults", "ecuValidation", "keypacks"
+            };
+            ValidateEcuValidationCertContainer(root, containers);
+            JsonObject nested = RequestSummaryHelper.GetValueIgnoreCase(root, "ecuValidationResponse") as JsonObject;
+            if (nested != null) ValidateEcuValidationCertContainer(nested, containers);
+            JsonObject nestedAlt = RequestSummaryHelper.GetValueIgnoreCase(root, "ecuValidation") as JsonObject;
+            if (nestedAlt != null) ValidateEcuValidationCertContainer(nestedAlt, containers);
+        }
+
+        private static void ValidateEcuValidationCertContainer(JsonObject obj, string[] arrayKeys)
+        {
+            string[] certKeys = { "certificate", "cert", "x509", "certificateData" };
+            for (int k = 0; k < arrayKeys.Length; k++) {
+                JsonArray arr = RequestSummaryHelper.GetValueIgnoreCase(obj, arrayKeys[k]) as JsonArray;
+                if (arr == null) continue;
+                for (int i = 0; i < arr.Count; i++) {
+                    JsonObject item = arr[i] as JsonObject;
+                    if (item == null) continue;
+                    for (int c = 0; c < certKeys.Length; c++) {
+                        string b64 = RequestSummaryHelper.GetStringIgnoreCase(item, certKeys[c]);
+                        if (String.IsNullOrWhiteSpace(b64)) continue;
+                        byte[] raw;
+                        try { raw = Convert.FromBase64String(b64.Trim()); }
+                        catch (FormatException) { continue; }
+                        if (raw.Length >= 4 && raw[0] == 0x30) {
+                            ValidateDerX509TimeWindow(raw);
+                        }
+                        break;
+                    }
+                }
+            }
         }
 
         private static bool HasRecognizedEcuValidationKeys(JsonObject obj)
@@ -1958,7 +2101,19 @@ namespace Bridge.IstaManualAuth
                 int radix = 10;
                 if (value.StartsWith("0x", StringComparison.OrdinalIgnoreCase)) { radix = 16; value = value.Substring(2); }
                 else if (value.StartsWith("#", StringComparison.Ordinal)) { radix = 16; value = value.Substring(1); }
-                else if (value.Length > 1 && value[0] == '0') { radix = 8; value = value.Substring(1); }
+                else if (value.Length > 1 && value[0] == '0') {
+                    bool allOctal = true;
+                    for (int i = 1; i < value.Length; i++) {
+                        if (value[i] < '0' || value[i] > '7') {
+                            allOctal = false;
+                            break;
+                        }
+                    }
+                    if (allOctal) {
+                        radix = 8;
+                        value = value.Substring(1);
+                    }
+                }
                 long result = Convert.ToInt64(value, radix);
                 if (result < 0 || result > max || value.Length == 0) throw new FormatException();
                 return result;
@@ -1986,14 +2141,28 @@ namespace Bridge.IstaManualAuth
             JsonArray chainNode = model["certificateChain"] as JsonArray;
             if (chainNode == null || chainNode.Count < (route == "S29" ? 2 : 1))
                 throw new InvalidOperationException(Strings.Get("ErrReplyIncomplete"));
-            CheckBase64(cert);
+            byte[] certBytes = DecodeBase64Required(cert);
+            System.Security.Cryptography.X509Certificates.X509Certificate2 leafCert = null;
+            try {
+                if (certBytes.Length >= 4 && certBytes[0] == 0x30) {
+                    leafCert = ValidateDerX509TimeWindow(certBytes);
+                }
+                ValidateSec4DiagRequestPublicKeyBinding(request, leafCert);
+            }
+            finally {
+                if (leafCert != null) leafCert.Dispose();
+            }
+
             string[] chain = new string[chainNode.Count];
             for (int i = 0; i < chainNode.Count; i++) {
                 JsonNode item = chainNode[i];
                 if (item.Kind != JsonKind.String || String.IsNullOrWhiteSpace(item.AsString()))
                     throw new InvalidOperationException(Strings.Get("ErrReplyIncomplete"));
                 string entry = item.AsString();
-                CheckBase64(entry);
+                byte[] entryBytes = DecodeBase64Required(entry);
+                if (entryBytes.Length >= 4 && entryBytes[0] == 0x30) {
+                    using (ValidateDerX509TimeWindow(entryBytes)) { }
+                }
                 chain[i] = entry;
             }
             return new Sec4DiagReplyPayload {
@@ -2001,6 +2170,114 @@ namespace Bridge.IstaManualAuth
                 Certificate = cert,
                 CertificateChain = chain
             };
+        }
+
+        private static byte[] DecodeBase64Required(string value)
+        {
+            try {
+                byte[] decoded = Convert.FromBase64String(value);
+                if (decoded.Length == 0) throw new FormatException();
+                return decoded;
+            }
+            catch (FormatException) {
+                throw new InvalidOperationException(Strings.Get("ErrReplyFormat"));
+            }
+        }
+
+        private static System.Security.Cryptography.X509Certificates.X509Certificate2 ValidateDerX509TimeWindow(byte[] certBytes)
+        {
+            System.Security.Cryptography.X509Certificates.X509Certificate2 x509 = null;
+            try {
+                x509 = new System.Security.Cryptography.X509Certificates.X509Certificate2(certBytes);
+                DateTime utcNow = DateTime.UtcNow;
+                DateTime notBeforeUtc = x509.NotBefore.ToUniversalTime();
+                DateTime notAfterUtc = x509.NotAfter.ToUniversalTime();
+                if (utcNow.AddMinutes(5) < notBeforeUtc || utcNow > notAfterUtc) {
+                    throw new InvalidOperationException(Strings.Get("ErrReplyFormat"));
+                }
+                return x509;
+            }
+            catch (Exception ex) {
+                if (x509 != null) x509.Dispose();
+                if (ex is InvalidOperationException) throw;
+                throw new InvalidOperationException(Strings.Get("ErrReplyFormat"));
+            }
+        }
+
+        private static void ValidateSec4DiagRequestPublicKeyBinding(AuthRequest request, System.Security.Cryptography.X509Certificates.X509Certificate2 leafCert)
+        {
+            if (request == null || String.IsNullOrWhiteSpace(request.Payload)) return;
+            JsonObject reqObj;
+            try { reqObj = StrictJson.ParseObject(request.Payload); }
+            catch (Exception) { return; }
+            string reqPubB64 = RequestSummaryHelper.GetStringIgnoreCase(reqObj, "publicKey");
+            if (String.IsNullOrWhiteSpace(reqPubB64)) return;
+            byte[] reqSpki;
+            try { reqSpki = Convert.FromBase64String(reqPubB64.Trim()); }
+            catch (FormatException) { return; }
+            if (reqSpki.Length < 16 || reqSpki[0] != 0x30) return;
+
+            byte[] expectedKeyBytes;
+            if (!TryExtractSpkiSubjectPublicKey(reqSpki, out expectedKeyBytes)) return;
+            if (leafCert == null || leafCert.PublicKey == null || leafCert.PublicKey.EncodedKeyValue == null) {
+                throw new InvalidOperationException(Strings.Get("ErrReplyMismatch"));
+            }
+            byte[] actualKeyBytes = leafCert.PublicKey.EncodedKeyValue.RawData;
+            if (actualKeyBytes == null || actualKeyBytes.Length != expectedKeyBytes.Length) {
+                throw new InvalidOperationException(Strings.Get("ErrReplyMismatch"));
+            }
+            for (int i = 0; i < expectedKeyBytes.Length; i++) {
+                if (actualKeyBytes[i] != expectedKeyBytes[i]) {
+                    throw new InvalidOperationException(Strings.Get("ErrReplyMismatch"));
+                }
+            }
+        }
+
+        private static bool TryExtractSpkiSubjectPublicKey(byte[] spkiDer, out byte[] keyBytes)
+        {
+            keyBytes = null;
+            int seqContentPos;
+            int seqContentLen;
+            if (!TryReadDerElement(spkiDer, 0, 0x30, out seqContentPos, out seqContentLen)) return false;
+            int seqEnd = seqContentPos + seqContentLen;
+            if (seqEnd != spkiDer.Length) return false;
+
+            int algContentPos;
+            int algContentLen;
+            if (!TryReadDerElement(spkiDer, seqContentPos, 0x30, out algContentPos, out algContentLen)) return false;
+            int bitPos = algContentPos + algContentLen;
+
+            int bitContentPos;
+            int bitContentLen;
+            if (!TryReadDerElement(spkiDer, bitPos, 0x03, out bitContentPos, out bitContentLen)) return false;
+            if (bitContentPos + bitContentLen != seqEnd || bitContentLen < 2) return false;
+            if (spkiDer[bitContentPos] != 0x00) return false;
+
+            keyBytes = new byte[bitContentLen - 1];
+            Buffer.BlockCopy(spkiDer, bitContentPos + 1, keyBytes, 0, keyBytes.Length);
+            return true;
+        }
+
+        private static bool TryReadDerElement(byte[] data, int offset, byte expectedTag, out int contentOffset, out int contentLength)
+        {
+            contentOffset = 0;
+            contentLength = 0;
+            if (data == null || offset < 0 || offset + 2 > data.Length || data[offset] != expectedTag) return false;
+            int lenByte = data[offset + 1];
+            if ((lenByte & 0x80) == 0) {
+                contentLength = lenByte;
+                contentOffset = offset + 2;
+            } else {
+                int count = lenByte & 0x7F;
+                if (count < 1 || count > 4 || offset + 2 + count > data.Length) return false;
+                int acc = 0;
+                for (int i = 0; i < count; i++) {
+                    acc = (acc << 8) | data[offset + 2 + i];
+                }
+                contentLength = acc;
+                contentOffset = offset + 2 + count;
+            }
+            return contentLength >= 0 && contentOffset + contentLength <= data.Length;
         }
 
         internal static object HydrateSec4DiagResponse(Sec4DiagReplyPayload payload, Type responseWrapperType)
