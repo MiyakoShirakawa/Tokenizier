@@ -95,7 +95,8 @@ try {
   if($window.Text -notmatch 'ISTA'){throw 'Valid-root window mismatch: '+$window.Text}
   'PASS valid ISTA root constructs InstallerWindow'
  } finally {
-  if($window.Busy){Start-Sleep -Milliseconds 800}
+  $busyProp=$type.GetProperty('Busy',[Reflection.BindingFlags]'Instance,Public,NonPublic')
+  if($null -ne $busyProp -and [bool]$busyProp.GetValue($window,$null)){Start-Sleep -Milliseconds 800}
   $window.Dispose()
  }
  'Passed 6 focused startup checks.'
