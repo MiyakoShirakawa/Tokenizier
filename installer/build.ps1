@@ -48,9 +48,9 @@ $catalog+='}; } }'
 $catalogPath=Join-Path $objPath 'PayloadCatalog.cs'
 [IO.File]::WriteAllText($catalogPath,$catalog,(New-Object Text.UTF8Encoding($false)))
 $exePath=Join-Path $releasePath 'SFA安全认证补丁.exe'
-$refs=@('System.dll','System.Core.dll','System.Drawing.dll','System.Windows.Forms.dll','System.Web.Extensions.dll' | ForEach-Object {'/reference:'+(Join-Path $frameworkPath $_)})
+$refs=@('System.dll','System.Core.dll','System.Drawing.dll','System.Windows.Forms.dll','System.Web.Extensions.dll','System.Xml.dll','System.IO.Compression.dll','System.IO.Compression.FileSystem.dll' | ForEach-Object {'/reference:'+(Join-Path $frameworkPath $_)})
 $embed=@($resources | ForEach-Object {'/resource:'+$_.path+',SfaPayload.'+$_.name})
-& $compiler /nologo /target:winexe /platform:x64 /optimize+ /warnaserror+ ('/out:'+$exePath) ('/win32manifest:'+(Join-Path $installerPath 'src\installer.manifest')) @refs @embed $catalogPath (Join-Path $installerPath 'src\InstallerEngine.cs') (Join-Path $installerPath 'src\PathGuard.cs') (Join-Path $installerPath 'src\InstallerWindow.cs')
+& $compiler /nologo /target:winexe /platform:x64 /optimize+ /warnaserror+ ('/out:'+$exePath) ('/win32manifest:'+(Join-Path $installerPath 'src\installer.manifest')) @refs @embed $catalogPath (Join-Path $stagePath 'src\StrictJson.cs') (Join-Path $stagePath 'src\PackageInspector.cs') (Join-Path $installerPath 'src\IstaOptimizer.cs') (Join-Path $installerPath 'src\InstallerEngine.cs') (Join-Path $installerPath 'src\PathGuard.cs') (Join-Path $installerPath 'src\InstallerWindow.cs')
 if ($LASTEXITCODE -ne 0) {throw 'Installer compilation failed.'}
 $record=[ordered]@{name='SFA安全认证补丁';versionPolicy='structural-capability-matching';nativePayloadSource='generated-from-installed-files';patchId=$patchId;file='SFA安全认证补丁.exe';sha256=(Get-FileHash -LiteralPath $exePath).Hash.ToLowerInvariant();size=(Get-Item -LiteralPath $exePath).Length;resources=@($resources | Select-Object name,sha256);nativeServicesExecuted=$false;installed=$false}
 [IO.File]::WriteAllText((Join-Path $releasePath 'installer-package.json'),($record | ConvertTo-Json -Depth 7),(New-Object Text.UTF8Encoding($false)))

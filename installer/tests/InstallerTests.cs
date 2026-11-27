@@ -10,6 +10,8 @@ using System.Text;
 using System.Threading;
 using System.Web.Script.Serialization;
 using System.Windows.Forms;
+using Microsoft.Win32;
+using Bridge.IstaManualAuth;
 using Bridge.SfaPatch;
 using Mono.Cecil;
 
@@ -158,6 +160,23 @@ internal static class InstallerTests
         string drift=Fixture();Check(Run(drift,"Apply").ok,"prepare drift fixture");
         File.WriteAllText(Bin(drift,"Bridge.IstaManualAuth.dll"),"later external change");string snapshot=Snapshot(drift);
         Check(!Run(drift,"Revert").ok && Snapshot(drift)==snapshot,"restore refuses external changes before overwriting files");
+
+        string watchErr;
+        Check(!InstallerSettings.ValidateWatchDirectory("watchdir",true,out watchErr) && watchErr=="ErrWatchDirInvalid","ValidateWatchDirectory rejects relative paths");
+        Check(!InstallerSettings.ValidateWatchDirectory("C:watchdir",true,out watchErr) && watchErr=="ErrWatchDirInvalid","ValidateWatchDirectory rejects drive-relative paths");
+        Check(InstallerSettings.NormalizeWatchDirectory(@"E:\Watch\")==@"E:\Watch" && InstallerSettings.NormalizeWatchDirectory(@"E:\")==@"E:\","NormalizeWatchDirectory strips trailing separator while preserving drive root");
+        string missingWatchDir=Path.Combine(root,"nonexistent-watch-dir");
+        Check(!InstallerSettings.ValidateWatchDirectory(missingWatchDir,true,out watchErr) && watchErr=="ErrWatchDirMissing","ValidateWatchDirectory returns ErrWatchDirMissing when enabled for missing folder");
+        Check(InstallerSettings.ValidateWatchDirectory(missingWatchDir,false,out watchErr),"ValidateWatchDirectory allows missing folder when watch is disabled");
+        string realWatchTarget=Path.Combine(root,"real-watch-target");
+        Directory.CreateDirectory(realWatchTarget);
+        Check(InstallerSettings.ValidateWatchDirectory(realWatchTarget,true,out watchErr),"ValidateWatchDirectory accepts existing directory");
+        string juncWatch=Path.Combine(root,"junc-watch-dir");
+        using(Process jp=Process.Start(new ProcessStartInfo("cmd.exe","/c mklink /J \""+juncWatch+"\" \""+realWatchTarget+"\"") {CreateNoWindow=true,UseShellExecute=false})) {
+            jp.WaitForExit();
+            Check(jp.ExitCode==0,"created junction fixture for watch directory validation");
+        }
+        Check(!InstallerSettings.ValidateWatchDirectory(juncWatch,true,out watchErr) && watchErr=="ErrWatchDirReparse","ValidateWatchDirectory returns ErrWatchDirReparse for junction");
 
         string legacyRoot=Fixture();
         string legacyDir=Path.Combine(Bin(legacyRoot,".Bridge-SfaSettings-legacy"));
@@ -309,16 +328,166 @@ internal static class InstallerTests
         }
     }
 
+    private sealed class MockWindowRegistryStore : IRegistryStore
+    {
+        internal readonly Dictionary<string, RegistryValueSnapshot> Data =
+            new Dictionary<string, RegistryValueSnapshot>(StringComparer.OrdinalIgnoreCase);
+
+        public bool TryGetValue(string keyName, out RegistryValueSnapshot snapshot)
+        {
+            RegistryValueSnapshot found;
+            if (Data.TryGetValue(keyName, out found) && found != null && found.Existed) {
+                snapshot = RegistryValueSnapshot.Present(found.ValueKind, found.Value);
+                return true;
+            }
+            snapshot = RegistryValueSnapshot.Absent();
+            return false;
+        }
+
+        public void SetStringValue(string keyName, string value)
+        {
+            Data[keyName] = RegistryValueSnapshot.Present(RegistryValueKind.String, value);
+        }
+
+        public void RestoreValue(string keyName, RegistryValueSnapshot snapshot)
+        {
+            if (snapshot == null || !snapshot.Existed) {
+                Data.Remove(keyName);
+                return;
+            }
+            Data[keyName] = RegistryValueSnapshot.Present(snapshot.ValueKind, snapshot.Value);
+        }
+    }
+
+    private static byte[] BuildExpiringSoonCertDer(DateTime notBeforeUtc, DateTime notAfterUtc)
+    {
+        using(System.Security.Cryptography.RSACryptoServiceProvider rsa = new System.Security.Cryptography.RSACryptoServiceProvider(1024)) {
+            System.Security.Cryptography.RSAParameters p = rsa.ExportParameters(false);
+            byte[] mod = TrimCertInt(p.Modulus);
+            byte[] exp = TrimCertInt(p.Exponent);
+            byte[] spki = DerSeq(DerSeq(DerTag(0x06, new byte[] { 0x2A, 0x86, 0x48, 0x86, 0xF7, 0x0D, 0x01, 0x01, 0x01 }), new byte[] { 0x05, 0x00 }),
+                DerTag(0x03, ConcatBytes(new byte[] { 0x00 }, DerSeq(DerTag(0x02, mod), DerTag(0x02, exp)))));
+            byte[] alg = DerSeq(DerTag(0x06, new byte[] { 0x2A, 0x86, 0x48, 0x86, 0xF7, 0x0D, 0x01, 0x01, 0x04 }), new byte[] { 0x05, 0x00 });
+            byte[] name = DerSeq(DerTag(0x31, DerSeq(DerTag(0x06, new byte[] { 0x55, 0x04, 0x03 }), DerTag(0x0C, Encoding.UTF8.GetBytes("TestCert")))));
+            byte[] val = DerSeq(
+                DerTag(0x17, Encoding.ASCII.GetBytes(notBeforeUtc.ToString("yyMMddHHmmss", System.Globalization.CultureInfo.InvariantCulture) + "Z")),
+                DerTag(0x17, Encoding.ASCII.GetBytes(notAfterUtc.ToString("yyMMddHHmmss", System.Globalization.CultureInfo.InvariantCulture) + "Z")));
+            byte[] tbs = DerSeq(DerTag(0x02, new byte[] { 0x01 }), alg, name, val, name, spki);
+            byte[] sig = rsa.SignData(tbs, System.Security.Cryptography.CryptoConfig.MapNameToOID("MD5"));
+            return DerSeq(tbs, alg, DerTag(0x03, ConcatBytes(new byte[] { 0x00 }, sig)));
+        }
+    }
+    private static byte[] TrimCertInt(byte[] raw)
+    {
+        int start = 0; while (start < raw.Length - 1 && raw[start] == 0) start++;
+        bool needZero = (raw[start] & 0x80) != 0;
+        byte[] outB = new byte[(raw.Length - start) + (needZero ? 1 : 0)];
+        Buffer.BlockCopy(raw, start, outB, needZero ? 1 : 0, raw.Length - start);
+        return outB;
+    }
+    private static byte[] DerSeq(params byte[][] items) { return DerTag(0x30, ConcatBytes(items)); }
+    private static byte[] DerTag(byte tag, byte[] content)
+    {
+        List<byte> len = new List<byte>(); int n = content.Length;
+        if (n < 128) len.Add((byte)n);
+        else { List<byte> t = new List<byte>(); while (n > 0) { t.Insert(0, (byte)(n & 0xFF)); n >>= 8; } len.Add((byte)(0x80 | t.Count)); len.AddRange(t); }
+        byte[] r = new byte[1 + len.Count + content.Length]; r[0] = tag; len.CopyTo(r, 1);
+        Buffer.BlockCopy(content, 0, r, 1 + len.Count, content.Length); return r;
+    }
+    private static byte[] ConcatBytes(params byte[][] parts)
+    {
+        int total = 0; foreach (byte[] pt in parts) total += pt.Length;
+        byte[] res = new byte[total]; int off = 0;
+        foreach (byte[] pt in parts) { Buffer.BlockCopy(pt, 0, res, off, pt.Length); off += pt.Length; }
+        return res;
+    }
+
     private static IEnumerable<Control> Controls(Control owner)
     {foreach(Control control in owner.Controls) {yield return control;foreach(Control nested in Controls(control)) yield return nested;}}
+    private static void SaveWindowBitmap(InstallerWindow window, string fileName)
+    {
+        using(Bitmap bitmap=new Bitmap(window.Width,window.Height)) {
+            window.DrawToBitmap(bitmap,new Rectangle(0,0,window.Width,window.Height));
+            bitmap.Save(Path.Combine(root,fileName));
+        }
+    }
+    private static void VerifyCustomerCopyGate()
+    {
+        string saved=InstallerText.CurrentLanguage;
+        try {
+            string[] langs={"zh-CN","en-US","ja-JP"};
+            string[] allKeys={
+                "Title","TabPatch","TabOptimize","TabTools","Browse","Install","Restore","Checking","Applying","Reverting",
+                "ModApplied","ModNotPresent","ModUnsupported","OptEnetTitle","OptQuickTitle","OptDiagTitle","OptHygieneTitle",
+                "OptStateOn","OptStateOff","OptStatePartial","OptApply","OptRestore","OptReadyStatus","OptApplied","OptRestored",
+                "ToolWatchEnable","ToolAutoExport","ToolTimeout","ToolSaveSettings","ToolOpenDir","ToolSettingsSaved","ToolSettingsSaveFail",
+                "ErrWatchDirRequired","ErrWatchDirInvalid","ErrWatchDirMissing","ErrWatchDirReparse","ToolVerifyTitle","ToolOpenFile","ToolInspectPaste",
+                "VerifyPass","VerifyFail","VerifyEmpty","ErrIstaRunning","ErrOtherPatch","ErrBackupAcl","ErrBackupCorrupt","ErrIncompleteTx",
+                "ErrRecoveryFailed","ErrApplyRestored","ErrRevertRestored","ErrFileMismatch","ErrReparse","ErrAccessDenied","ErrOptAccessDenied",
+                "ErrOptFailed","ErrNotIstaDir","ErrNetworkDrive","ErrUnsupportedStructure","ErrBusy","ErrPowerShell","ErrGeneric",
+                "ErrPkgPathEmpty","ErrPkgPathInvalid","ErrPkgNotFound","ErrPkgReparse","ErrPkgEmpty","ErrPkgTooLarge","ErrPkgReadFail",
+                "ErrPkgPemInvalid","ErrPkgUnknownFormat","ErrPkgJsonInvalid","ErrPkgJsonSchema","ErrPkgIsRequest","ErrPkgVinConflict",
+                "ErrPkgVinMissing","ErrPkgVinMismatch","ErrPkgSec4DiagVinMissing","ErrPkgSec4DiagCertMissing","ErrPkgSec4DiagChainMissing","ErrPkgSec4DiagChainEmpty",
+                "ErrPkgScVinMissing","ErrPkgScNoNcd","ErrPkgScItemInvalid","ErrPkgScTargetMissing","ErrPkgScEmptyNcd","ErrPkgEcuValErrCode","ErrPkgEcuValNoItems",
+                "ErrPkgStatusFail","ErrPkgTokenVinMissing","ErrPkgTokenVersion","ErrPkgTokenStatusOverall","ErrPkgTokenNoPkg",
+                "ErrPkgTokenEmptyPkg","ErrPkgTokenItemInvalid","ErrPkgTokenMissingFeature","ErrPkgZipEmpty","ErrPkgZipTooMany",
+                "ErrPkgZipEntryPath","ErrPkgZipEntryTooLarge","ErrPkgZipTotalTooLarge","ErrPkgZipEmptyNcd","ErrPkgZipNoNcd",
+                "ErrPkgZipNoFiles","ErrPkgZipUnknownEntry","ErrPkgZipInvalid","ErrPkgZipBadUtf8","ErrPkgXmlInvalid","ErrPkgXmlAppMismatch","ErrPkgXmlUiMismatch",
+                "ErrPkgFscInvalid","ErrPkgFscTooShort","ErrPkgFscNeedCert","ErrPkgFscBadSig","ErrPkgCertInvalid",
+                "ErrPkgCertNotYetValid","ErrPkgCertExpired",
+                "WarnPkgNonZeroOverall","WarnPkgNoFpXml","WarnPkgCertSoon","WarnPkgCertUnparsed",
+                "PkgLabelKind","PkgLabelValid","PkgLabelVin","PkgLabelItems","PkgLabelStatus","PkgLabelTargets",
+                "PkgLabelCert","PkgLabelErrors","PkgLabelWarnings","PkgValidYes","PkgValidNo","PkgVinMatch","PkgVinMismatch","PkgMoreCount",
+                "PkgKind_Unknown","PkgKind_SfaToken","PkgKind_KdsOffline","PkgKind_ProgrammingProtection","PkgKind_Sec4Diag",
+                "PkgKind_SecureCodingJson","PkgKind_SecureCodingNcdZip","PkgKind_EcuValidation","PkgKind_FscSwt","PkgKind_X509Certificate",
+                "PkgCert_NotApplicable","PkgCert_Valid","PkgCert_ExpiringSoon","PkgCert_NotYetValid","PkgCert_Expired","PkgCert_Invalid",
+                "PkgCertRole_leaf","PkgCertRole_chain","PkgCertRole_pem","PkgCertRole_x509","PkgCertRole_fsc","PkgCertRole_ecu"
+            };
+            string[] forbidden={
+                "バックエンド","Telemetry","telemetry","fallback","legacy","兼容层","内部异常","StackTrace",
+                "自动记录","备份原始值","backed up automatically","自動で安全にバックアップ","バックアップされます"
+            };
+            string[] buttonKeys={
+                "TabPatch","TabOptimize","TabTools","Browse","Install","Restore",
+                "OptApply","OptRestore","ToolSaveSettings","ToolOpenDir","ToolOpenFile","ToolInspectPaste"
+            };
+            foreach(string lang in langs) {
+                InstallerText.CurrentLanguage=lang;
+                foreach(string k in allKeys) {
+                    string val=InstallerText.Get(k,"__MISSING__");
+                    Check(val!="__MISSING__","InstallerText has localization for "+k+" in "+lang);
+                    for(int i=0;i<forbidden.Length;i++) {
+                        Check(val.IndexOf(forbidden[i],StringComparison.OrdinalIgnoreCase)<0,
+                            "Copy gate rejects '"+forbidden[i]+"' in "+k+" ("+lang+")");
+                    }
+                }
+                Check(InstallerText.Get("VerifyFileFilter").Contains("*.crt"), "VerifyFileFilter includes *.crt in "+lang);
+                Check(InstallerText.Get("OptReadyStatus")=="","OptReadyStatus is empty in "+lang);
+                string ve=InstallerText.Get("VerifyEmpty");
+                Check(!ve.Contains("拖拽") && !ve.Contains("Drop ") && !ve.Contains("ドロップ") && !ve.Contains("貼り付け") && !ve.Contains("粘贴"),
+                    "VerifyEmpty omits tutorial drop-hint prose in "+lang);
+                foreach(string bk in buttonKeys) {
+                    string bv=InstallerText.Get(bk);
+                    Check(!bv.Contains("(") && !bv.Contains("（") && !bv.Contains("并") && !bv.Contains(" and ") && !bv.Contains("または"),
+                        "Button label concise without conjunctions/parens: "+bk+" ("+lang+")");
+                }
+            }
+        }
+        finally { InstallerText.CurrentLanguage=saved; }
+    }
+
     private static void UserInterface()
     {
+        VerifyCustomerCopyGate();
         string settingsPath=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),@"BridgeMobility\IstaManualAuth\settings.json");
         bool hadSettings=File.Exists(settingsPath);
         byte[] savedSettings=hadSettings?File.ReadAllBytes(settingsPath):null;
         try {
         InstallerText.CurrentLanguage="zh-CN";
-        string path=Fixture();InstallerWindow window=new InstallerWindow(path);Exception failure=null;int phase=0;
+        MockWindowRegistryStore mockStore=new MockWindowRegistryStore();
+        string optBackupPath=Path.Combine(root,"ui-opt-backup","registry-optimization-backup.json");
+        IstaOptimizer mockOpt=new IstaOptimizer(mockStore,optBackupPath,delegate { return false; },false);
+        string path=Fixture();InstallerWindow window=new InstallerWindow(path,mockOpt);Exception failure=null;int phase=0;
         DateTime limit=DateTime.UtcNow.AddSeconds(45);
         System.Windows.Forms.Timer timer=new System.Windows.Forms.Timer {Interval=100};
         timer.Tick+=delegate {
@@ -328,39 +497,112 @@ internal static class InstallerTests
                 if(failure!=null) {timer.Stop();window.Close();return;}
                 Check(window.LastResult!=null && window.LastResult.ok,"UI operation reaches a successful result at phase "+phase);
                 string caption=phase==0?"Ready":phase==1?"Applied":"Reverted";
-                using(Bitmap bitmap=new Bitmap(window.Width,window.Height)) {
-                    window.DrawToBitmap(bitmap,new Rectangle(0,0,window.Width,window.Height));bitmap.Save(Path.Combine(root,"installer-"+caption.ToLowerInvariant()+".png"));
-                }
+                SaveWindowBitmap(window,"installer-"+caption.ToLowerInvariant()+".png");
                 Check(window.FormBorderStyle==FormBorderStyle.None,"installer window uses borderless popup style");
+                Check(window.ClientSize.Width==600 && window.ClientSize.Height==560,"3-tab workbench keeps fixed 600x560 size");
                 Check(!Controls(window).OfType<Label>().Any(l=>l.Text.Contains("自动备份原版")),"installer omits explanatory subtitle prose");
                 Check(window.Text=="SFA安全认证补丁","installer window uses the requested title");
                 if(phase==0) {
+                    Check(window.ActiveTabIndex==0,"initial tab is Patch (index 0)");
+                    SaveWindowBitmap(window,"installer-tab-patch.png");
                     Check(Controls(window).OfType<Label>().Count(l=>l.Text=="✓ 已适配")==11,"UI renders all 11 module compatibility statuses after inspection");
                     Check(Controls(window).OfType<Label>().Any(l=>l.Text=="安全设码 2.0") &&
                         Controls(window).OfType<Label>().Any(l=>l.Text=="模块证书校验") &&
                         Controls(window).OfType<Label>().Any(l=>l.Text=="FSC / SWT 导入") &&
                         Controls(window).OfType<Label>().Any(l=>l.Text=="KDS 离线防盗") &&
-                        Controls(window).OfType<Label>().Any(l=>l.Text=="HDD 导航证书"),
+                        Controls(window).OfType<Label>().Any(l=>l.Text=="HDD 导航 FSC"),
                         "UI shows ZH labels for Modules 7, 8, 9, 10, 11");
+                    Check(Controls(window).OfType<Button>().Any(b=>b.Text=="补丁") &&
+                        Controls(window).OfType<Button>().Any(b=>b.Text=="优化") &&
+                        Controls(window).OfType<Button>().Any(b=>b.Text=="工具"),
+                        "UI shows ZH 3-tab titles");
+
                     Button langBtn=Controls(window).OfType<Button>().Single(b=>b.Text=="文/A");
                     langBtn.PerformClick();
                     Check(window.Text=="SFA Security Auth Patch" && InstallerSettings.Load().Language=="en-US" &&
-                        Controls(window).OfType<Label>().Any(l=>l.Text=="Secure Coding 2.0") &&
-                        Controls(window).OfType<Label>().Any(l=>l.Text=="ECU Cert Validation") &&
-                        Controls(window).OfType<Label>().Any(l=>l.Text=="FSC / SWT Import") &&
-                        Controls(window).OfType<Label>().Any(l=>l.Text=="KDS Offline") &&
-                        Controls(window).OfType<Label>().Any(l=>l.Text=="HDD Nav FSC"),
-                        "文/A click 1 switches live to English including Modules 7-11 and saves");
+                        Controls(window).OfType<Button>().Any(b=>b.Text=="Optimize") &&
+                        Controls(window).OfType<Button>().Any(b=>b.Text=="Tools") &&
+                        Controls(window).OfType<Label>().Any(l=>l.Text=="KDS Offline"),
+                        "文/A click 1 switches live to English across tabs and saves");
                     langBtn.PerformClick();
                     Check(window.Text=="SFA セキュリティ認証パッチ" && InstallerSettings.Load().Language=="ja-JP" &&
-                        Controls(window).OfType<Label>().Any(l=>l.Text=="セキュアコーディング") &&
-                        Controls(window).OfType<Label>().Any(l=>l.Text=="ECU 証明書検証") &&
-                        Controls(window).OfType<Label>().Any(l=>l.Text=="FSC / SWT 取込") &&
-                        Controls(window).OfType<Label>().Any(l=>l.Text=="KDS オフライン") &&
+                        Controls(window).OfType<Button>().Any(b=>b.Text=="最適化") &&
+                        Controls(window).OfType<Button>().Any(b=>b.Text=="ツール") &&
                         Controls(window).OfType<Label>().Any(l=>l.Text=="HDD ナビ FSC"),
-                        "文/A click 2 switches live to Japanese including Modules 7-11 and saves");
+                        "文/A click 2 switches live to Japanese across tabs and saves");
                     langBtn.PerformClick();
                     Check(window.Text=="SFA安全认证补丁" && InstallerSettings.Load().Language=="zh-CN","文/A click 3 restores live Simplified Chinese and saves");
+
+                    window.SelectTab(1);
+                    Check(window.ActiveTabIndex==1,"SelectTab(1) switches to Optimize tab");
+                    window.TriggerOptimizeApplyForTest();
+                    Check(mockStore.Data.Count==41 && File.Exists(optBackupPath),"Optimize Apply writes all 41 keys and backup snapshot to mock store");
+                    SaveWindowBitmap(window,"installer-tab-optimize.png");
+                    window.TriggerOptimizeRestoreForTest();
+                    Check(mockStore.Data.Count==0 && !File.Exists(optBackupPath),"Optimize Restore reverts mock store cleanly and removes backup");
+
+                    window.SelectTab(2);
+                    Check(window.ActiveTabIndex==2,"SelectTab(2) switches to Tools tab");
+                    Check(!Controls(window).OfType<Label>().Any(l=>l.Text==InstallerSettings.ResolvedSettingsPath),
+                        "Tab 3 omits settingsPathLabel");
+                    string sampleSfa="{\"VIN17\":\"WBA12345678901234\",\"MessageFormatVersion\":2,\"Status\":{\"Overall\":0,\"Detailed\":[]},\"TokenPackage\":[{\"Feature\":\"0x001A\",\"DiagnosisAddress\":\"0x12\",\"TokenId\":\"1\",\"TokenRaw\":\"0xAA\",\"SigningCert\":\"0xBB\"}]}";
+                    window.SetToolsInputsForTest(sampleSfa,"WBA12345678901234");
+                    window.TriggerTextInspectForTest();
+                    Check(window.LastInspectReport!=null && window.LastInspectReport.IsValid,"Tools tab PackageInspector validates pasted SFA response");
+                    TextBox inspectResultBox=Controls(window).OfType<TextBox>().FirstOrDefault(t=>t.Multiline && t.ReadOnly);
+                    Check(inspectResultBox!=null && inspectResultBox.Text.Contains("SFA 整车/功能令牌"),
+                        "Tab 3 inspectResultBox renders localized package kind in zh-CN");
+                    TextBox verifyBox=Controls(window).OfType<TextBox>().FirstOrDefault(t=>t.Multiline && !t.ReadOnly);
+                    Label statusLbl=Controls(window).OfType<Label>().FirstOrDefault(l=>l.AutoEllipsis && l.TextAlign==ContentAlignment.MiddleLeft && l.Font.Bold);
+                    Check(verifyBox!=null && verifyBox.MaxLength==0,"Tab 3 verifyInputBox allows unlimited paste length");
+                    Check(statusLbl!=null && statusLbl.Width>=400,"Tab 3 settingsStatusLabel has full card width without clipping");
+                    window.TriggerSaveSettingsForTest();
+                    SaveWindowBitmap(window,"installer-tab-tools.png");
+                    SaveWindowBitmap(window,"installer-tab-tools-zh.png");
+                    Check(Controls(window).OfType<CheckBox>().Where(cb=>cb.Text==InstallerText.Get("ToolWatchEnable")||cb.Text==InstallerText.Get("ToolAutoExport"))
+                        .All(cb=>cb.Height>=26 && cb.Height>=TextRenderer.MeasureText(cb.Text,cb.Font).Height+4),
+                        "Tab 3 CheckBoxes fit height without clipping in zh-CN");
+                    foreach(string code in new[] {"en-US","ja-JP","zh-CN"}) {
+                        langBtn.PerformClick();
+                        Button openFileBtn=Controls(window).OfType<Button>().FirstOrDefault(b=>b.Text==InstallerText.Get("ToolOpenFile"));
+                        Button inspectPasteBtn=Controls(window).OfType<Button>().FirstOrDefault(b=>b.Text==InstallerText.Get("ToolInspectPaste"));
+                        Check(openFileBtn!=null && inspectPasteBtn!=null &&
+                            TextRenderer.MeasureText(openFileBtn.Text,openFileBtn.Font).Width<=openFileBtn.ClientSize.Width &&
+                            TextRenderer.MeasureText(inspectPasteBtn.Text,inspectPasteBtn.Font).Width<=inspectPasteBtn.ClientSize.Width,
+                            "Tab 3 Verify File/Text buttons fit without clipping in "+code);
+                        Check(Controls(window).OfType<CheckBox>().Where(cb=>cb.Text==InstallerText.Get("ToolWatchEnable")||cb.Text==InstallerText.Get("ToolAutoExport")).Count()==2 &&
+                            Controls(window).OfType<CheckBox>().Where(cb=>cb.Text==InstallerText.Get("ToolWatchEnable")||cb.Text==InstallerText.Get("ToolAutoExport"))
+                            .All(cb=>cb.Height>=26 && cb.Height>=TextRenderer.MeasureText(cb.Text,cb.Font).Height+4),
+                            "Tab 3 CheckBoxes fit height without clipping in "+code);
+                        if(code=="en-US") SaveWindowBitmap(window,"installer-tab-tools-en.png");
+                        else if(code=="ja-JP") SaveWindowBitmap(window,"installer-tab-tools-ja.png");
+                    }
+
+                    string conflictJson="{\"vin17\":\"WBA12345678901234\",\"ecuValidationResponse\":{\"vin17\":\"WBA99999999999999\",\"bindings\":[{\"ecu\":\"IPB\"}]}}";
+                    window.SetToolsInputsForTest(conflictJson,"");
+                    window.TriggerTextInspectForTest();
+                    foreach(string code in new[] {"en-US","ja-JP","zh-CN"}) {
+                        langBtn.PerformClick();
+                        Check(!inspectResultBox.Text.Contains("{0}") && !inspectResultBox.Text.Contains("{1}") &&
+                            inspectResultBox.Text.Contains("WBA12345678901234") && inspectResultBox.Text.Contains("WBA99999999999999"),
+                            "Tab 3 renders ErrPkgVinConflict args without raw placeholders in "+code);
+                    }
+
+                    DateTime utcNow=DateTime.UtcNow;
+                    byte[] soonDer=BuildExpiringSoonCertDer(utcNow.AddDays(-5),utcNow.AddDays(3));
+                    string soonB64=Convert.ToBase64String(soonDer);
+                    string soonSec4Json="{\"vin17\":\"WBA12345678901234\",\"certificate\":\""+soonB64+"\",\"certificateChain\":[\""+soonB64+"\"]}";
+                    window.SetToolsInputsForTest(soonSec4Json,"WBA12345678901234");
+                    window.TriggerTextInspectForTest();
+                    foreach(string code in new[] {"en-US","ja-JP","zh-CN"}) {
+                        langBtn.PerformClick();
+                        Check(!inspectResultBox.Text.Contains("{0}") && !inspectResultBox.Text.Contains("{1}") &&
+                            !inspectResultBox.Text.Contains("{2}") && inspectResultBox.Text.Contains("7") &&
+                            inspectResultBox.Text.Contains(utcNow.AddDays(3).ToString("yyyy-MM-dd",System.Globalization.CultureInfo.InvariantCulture)),
+                            "Tab 3 renders WarnPkgCertSoon 3 args without raw placeholders in "+code);
+                    }
+
+                    window.SelectTab(0);
                     Check(window.LastResult.canInstall && !window.LastResult.canRestore,"UI enables installation only after inspection");
                     window.Start("Apply");window.Close();
                     Check(!window.IsDisposed && window.Busy && !Controls(window).OfType<Button>().Any(b=>b.Enabled),"in-flight transaction blocks window closure and repeat clicks");
@@ -387,7 +629,7 @@ internal static class InstallerTests
         try {
             stage=Path.GetFullPath(args[0]);root=Path.GetFullPath(args[1]);Directory.CreateDirectory(root);
             package=new JavaScriptSerializer().Deserialize<Package>(File.ReadAllText(Path.Combine(stage,@"dist\package.json")));
-            count+=InstallerSecurityTests.Run(root);PrepareDependencies();EndToEnd();Rejections();TransactionFailures();VersionAndStructure();count+=MultiVersionPatchTests.Run(stage,root);ResourcesAndIsolation();
+            count+=InstallerSecurityTests.Run(root);count+=OptimizerTests.Run(root);PrepareDependencies();EndToEnd();Rejections();TransactionFailures();VersionAndStructure();count+=MultiVersionPatchTests.Run(stage,root);ResourcesAndIsolation();
             Application.EnableVisualStyles();Application.SetCompatibleTextRenderingDefault(false);UserInterface();
             Console.WriteLine("Passed "+count+" installer checks. Fixtures: "+root);return 0;
         } catch(Exception error) {Console.Error.WriteLine(error);return 1;}

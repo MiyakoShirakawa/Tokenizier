@@ -1,6 +1,7 @@
 ﻿using System;
 using System.Collections.Generic;
 using System.ComponentModel;
+using System.Diagnostics;
 using System.Drawing;
 using System.Globalization;
 using System.IO;
@@ -8,6 +9,7 @@ using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Text;
 using System.Windows.Forms;
+using Bridge.IstaManualAuth;
 
 [assembly: AssemblyTitle("SFA安全认证补丁")]
 [assembly: AssemblyProduct("SFA安全认证补丁")]
@@ -64,6 +66,10 @@ namespace Bridge.SfaPatch
             string zh, en, ja;
             switch (key) {
                 case "Title": zh = "SFA安全认证补丁"; en = "SFA Security Auth Patch"; ja = "SFA セキュリティ認証パッチ"; break;
+                case "TabPatch": zh = "补丁"; en = "Patch"; ja = "パッチ"; break;
+                case "TabOptimize": zh = "优化"; en = "Optimize"; ja = "最適化"; break;
+                case "TabTools": zh = "工具"; en = "Tools"; ja = "ツール"; break;
+
                 case "DirLabel": zh = "ISTA"; en = "ISTA"; ja = "ISTA"; break;
                 case "NoDirSelected": zh = "未选择"; en = "Not set"; ja = "未選択"; break;
                 case "SelectFolderPrompt": zh = "请选择 ISTA 目录"; en = "Select ISTA folder"; ja = "ISTA フォルダを選択"; break;
@@ -89,7 +95,42 @@ namespace Bridge.SfaPatch
                 case "Mod_EcuValidation": zh = "模块证书校验"; en = "ECU Cert Validation"; ja = "ECU 証明書検証"; break;
                 case "Mod_FscImport": zh = "FSC / SWT 导入"; en = "FSC / SWT Import"; ja = "FSC / SWT 取込"; break;
                 case "Mod_KdsOffline": zh = "KDS 离线防盗"; en = "KDS Offline"; ja = "KDS オフライン"; break;
-                case "Mod_HddNavFsc": zh = "HDD 导航证书"; en = "HDD Nav FSC"; ja = "HDD ナビ FSC"; break;
+                case "Mod_HddNavFsc": zh = "HDD 导航 FSC"; en = "HDD Nav FSC"; ja = "HDD ナビ FSC"; break;
+
+                case "OptEnetTitle": zh = "ENET 网线编程解锁"; en = "Enable ENET Programming"; ja = "ENET ケーブルプログラミング有効化"; break;
+                case "OptQuickTitle": zh = "显示隐藏安全与 FSC 入口"; en = "Show Hidden Security & FSC Actions"; ja = "非表示の安全・FSC メニュー表示"; break;
+                case "OptDiagTitle": zh = "显示隐藏诊断与未知故障码"; en = "Show Hidden Diag & Unknown DTCs"; ja = "隠し診断項目・未知故障コード表示"; break;
+                case "OptHygieneTitle": zh = "纯离线提速与关闭诊断上报"; en = "Offline Speedup, Mute Reports"; ja = "オフライン高速化・送信抑止"; break;
+                case "OptStateOn": zh = "✓ 已启用"; en = "✓ Active"; ja = "✓ 有効"; break;
+                case "OptStateOff": zh = "— 未启用"; en = "— Inactive"; ja = "— 未適用"; break;
+                case "OptStatePartial": zh = "! 部分启用"; en = "! Partial"; ja = "! 一部適用"; break;
+                case "OptApply": zh = "应用优化"; en = "Apply Selected"; ja = "選択を適用"; break;
+                case "OptRestore": zh = "还原默认"; en = "Restore Original"; ja = "元に戻す"; break;
+                case "OptKeyCount": zh = "{0} 项"; en = "{0} keys"; ja = "{0} 項目"; break;
+                case "OptReadyStatus": zh = ""; en = ""; ja = ""; break;
+                case "OptApplied": zh = "已应用 {0} 项注册表优化。"; en = "Applied {0} registry optimizations."; ja = "{0} 件の最適化を適用しました。"; break;
+                case "OptRestored": zh = "已还原 {0} 项原始注册表设置。"; en = "Restored {0} original registry values."; ja = "{0} 件の元のレジストリ設定を復元しました。"; break;
+
+                case "ToolWatchEnable": zh = "启用本地监听目录自动交付"; en = "Enable Watch Folder Auto-Delivery"; ja = "監視フォルダ自動連携を有効化"; break;
+                case "ToolAutoExport": zh = "弹窗时自动导出请求文件"; en = "Auto-Export Requests on Prompt"; ja = "要求時にリクエストを自動出力"; break;
+                case "ToolTimeout": zh = "等待超时（秒）"; en = "Wait Timeout (sec)"; ja = "待機タイムアウト（秒）"; break;
+                case "ToolSaveSettings": zh = "保存设置"; en = "Save Settings"; ja = "設定を保存"; break;
+                case "ToolOpenDir": zh = "打开"; en = "Open"; ja = "開く"; break;
+                case "ToolWatchBrowseTitle": zh = "选择本地监听文件夹"; en = "Select Watch Folder"; ja = "監視フォルダを選択"; break;
+                case "ToolSettingsSaved": zh = "✓ 已保存"; en = "✓ Saved"; ja = "✓ 保存済"; break;
+                case "ToolSettingsSaveFail": zh = "✗ 保存失败"; en = "✗ Save failed"; ja = "✗ 保存失敗"; break;
+                case "ErrWatchDirRequired": zh = "启用自动交付时请先选择监听目录。"; en = "Select a watch folder before enabling."; ja = "有効化するには監視フォルダを指定してください。"; break;
+                case "ErrWatchDirInvalid": zh = "监听目录不能是网络路径、磁盘根目录或系统目录。"; en = "Watch folder cannot be network, drive root, or system directory."; ja = "ネットワーク・ドライブ直下・システムフォルダは指定できません。"; break;
+                case "ErrWatchDirMissing": zh = "指定的监听目录不存在，请先创建或重新选择。"; en = "The specified watch folder does not exist."; ja = "指定された監視フォルダが存在しません。"; break;
+                case "ErrWatchDirReparse": zh = "监听目录不能是符号链接或联接，请选择实际目录。"; en = "Watch folder cannot be a symbolic link or junction."; ja = "監視フォルダにリンクやジャンクションは指定できません。"; break;
+
+                case "ToolVerifyTitle": zh = "离线包事前校验"; en = "Offline Reply Pre-Validator"; ja = "応答パッケージ事前検証"; break;
+                case "ToolOpenFile": zh = "选择文件"; en = "Open File"; ja = "ファイル選択"; break;
+                case "ToolInspectPaste": zh = "校验文本"; en = "Validate Text"; ja = "テキスト検証"; break;
+                case "VerifyPass": zh = "✓ 校验通过"; en = "✓ VALID"; ja = "✓ 検証合格"; break;
+                case "VerifyFail": zh = "✗ 校验未通过"; en = "✗ INVALID"; ja = "✗ 検証エラー"; break;
+                case "VerifyEmpty": zh = "尚未选择验证内容"; en = "No package selected"; ja = "検証対象が未選択です"; break;
+                case "VerifyFileFilter": zh = "离线包文件 (*.json;*.zip;*.xml;*.fsc;*.der;*.cer;*.crt)|*.json;*.zip;*.xml;*.fsc;*.der;*.cer;*.crt|所有文件 (*.*)|*.*"; en = "Offline Packages (*.json;*.zip;*.xml;*.fsc;*.der;*.cer;*.crt)|*.json;*.zip;*.xml;*.fsc;*.der;*.cer;*.crt|All Files (*.*)|*.*"; ja = "応答パッケージ (*.json;*.zip;*.xml;*.fsc;*.der;*.cer;*.crt)|*.json;*.zip;*.xml;*.fsc;*.der;*.cer;*.crt|すべてのファイル (*.*)|*.*"; break;
 
                 case "StatusReady": zh = "就绪"; en = "Ready"; ja = "適用可能"; break;
                 case "StatusApplied": zh = "已安装"; en = "Installed"; ja = "適用済"; break;
@@ -109,13 +150,117 @@ namespace Bridge.SfaPatch
                 case "ErrRevertRestored": zh = "恢复失败，文件已还原至操作前状态。"; en = "Restore failed; prior state preserved."; ja = "復元に失敗したため操作前の状態を維持しました。"; break;
                 case "ErrFileMismatch": zh = "文件版本或内容不匹配，已停止操作。"; en = "File mismatch; operation stopped."; ja = "ファイルが一致しないため停止しました。"; break;
                 case "ErrReparse": zh = "安装路径包含不受支持的链接，请使用 ISTA 的实际目录。"; en = "Unsupported link in path; use actual ISTA folder."; ja = "パスにリンクが含まれています。実際のフォルダを指定してください。"; break;
-                case "ErrAccessDenied": zh = "无法写入 ISTA 目录，请检查目录权限。"; en = "Access denied to ISTA folder."; ja = "ISTA フォルダへの書き込み権限がありません。"; break;
+                case "ErrAccessDenied": zh = "无法写入目标位置，请以管理员身份运行并检查权限。"; en = "Access denied; check permissions."; ja = "書き込み権限がありません。管理者権限を確認してください。"; break;
+                case "ErrOptAccessDenied": zh = "没有注册表写入权限，请以管理员身份运行。"; en = "Registry write permission denied; run as administrator."; ja = "レジストリへの書き込み権限がありません。管理者権限で実行してください。"; break;
+                case "ErrOptFailed": zh = "未能写入或恢复系统配置。"; en = "Could not apply or restore system settings."; ja = "システム設定の適用または復元に失敗しました。"; break;
                 case "ErrNotIstaDir": zh = "请选择包含 TesterGUI 文件夹的 ISTA 根目录。"; en = "Please select an ISTA root folder containing TesterGUI."; ja = "TesterGUI を含む ISTA ルートを選択してください。"; break;
                 case "ErrNetworkDrive": zh = "不支持网络路径或映射盘，请选择本地磁盘上的 ISTA 目录。"; en = "Network paths are not supported. Select a local ISTA directory."; ja = "ネットワークパスは非対応です。ローカルディスクの ISTA フォルダを選択してください。"; break;
                 case "ErrUnsupportedStructure": zh = "无法识别此版本的认证接入点，文件未修改。"; en = "Unsupported ISTA version structure; no files changed."; ja = "このバージョンの構成に対応していません（ファイル未変更）。"; break;
                 case "ErrBusy": zh = "另一项补丁操作正在进行，请稍后重试。"; en = "Another patch operation is running."; ja = "別のパッチ処理が実行中です。"; break;
                 case "ErrPowerShell": zh = "无法运行安装检查，请确认 Windows PowerShell 可用。"; en = "Cannot run installer check; verify Windows PowerShell."; ja = "確認スクリプトを実行できません。"; break;
                 case "ErrGeneric": zh = "操作未完成。"; en = "Operation did not complete."; ja = "操作を完了できませんでした。"; break;
+
+                case "PkgKind_Unknown": zh = "未识别类型"; en = "Unknown"; ja = "不明な形式"; break;
+                case "PkgKind_SfaToken": zh = "SFA 整车/功能令牌"; en = "SFA Token Package"; ja = "SFA トークンパッケージ"; break;
+                case "PkgKind_ProgrammingProtection": zh = "编程保护令牌"; en = "Programming Protection"; ja = "保護トークン"; break;
+                case "PkgKind_Sec4Diag": zh = "Sec4Diag 诊断证书"; en = "Sec4Diag Certificate"; ja = "Sec4Diag 診断証明書"; break;
+                case "PkgKind_SecureCodingJson": zh = "安全设码 SCB 响应"; en = "Secure Coding SCB JSON"; ja = "セキュアコーディング SCB JSON"; break;
+                case "PkgKind_SecureCodingNcdZip": zh = "安全设码离线 NCD 包"; en = "Precomputed NCD ZIP"; ja = "事前計算 NCD ZIP"; break;
+                case "PkgKind_EcuValidation": zh = "ECU 模块证书响应"; en = "ECU Cert Validation"; ja = "ECU 証明書検証応答"; break;
+                case "PkgKind_FscSwt": zh = "FSC / SWT 激活码"; en = "FSC / SWT Activation"; ja = "FSC / SWT 有効化コード"; break;
+                case "PkgKind_KdsOffline": zh = "KDS 离线防盗响应"; en = "KDS Offline"; ja = "KDS オフライン応答"; break;
+                case "PkgKind_X509Certificate": zh = "X.509 数字证书"; en = "X.509 Certificate"; ja = "X.509 証明書"; break;
+
+                case "PkgCert_NotApplicable": zh = "无"; en = "None"; ja = "なし"; break;
+                case "PkgCert_Valid": zh = "有效"; en = "Valid"; ja = "有効"; break;
+                case "PkgCert_ExpiringSoon": zh = "即将过期"; en = "Expiring Soon"; ja = "期限間近"; break;
+                case "PkgCert_NotYetValid": zh = "尚未生效"; en = "Not Yet Valid"; ja = "有効期間前"; break;
+                case "PkgCert_Expired": zh = "已过期"; en = "Expired"; ja = "期限切れ"; break;
+                case "PkgCert_Invalid": zh = "格式无效"; en = "Invalid"; ja = "不正"; break;
+
+                case "PkgCertRole_leaf": zh = "终端证书"; en = "Device Cert"; ja = "本体証明書"; break;
+                case "PkgCertRole_chain": zh = "证书链 #{0}"; en = "Chain #{0}"; ja = "チェーン #{0}"; break;
+                case "PkgCertRole_pem": zh = "PEM 证书"; en = "PEM Cert"; ja = "PEM 証明書"; break;
+                case "PkgCertRole_x509": zh = "X.509 证书"; en = "X.509 Cert"; ja = "X.509 証明書"; break;
+                case "PkgCertRole_fsc": zh = "FSC 签名证书"; en = "FSC Cert"; ja = "FSC 証明書"; break;
+                case "PkgCertRole_ecu": zh = "ECU #{0}"; en = "ECU #{0}"; ja = "ECU #{0}"; break;
+
+                case "PkgLabelKind": zh = "类型"; en = "Type"; ja = "種別"; break;
+                case "PkgLabelValid": zh = "状态"; en = "Status"; ja = "判定"; break;
+                case "PkgLabelVin": zh = "VIN"; en = "VIN"; ja = "VIN"; break;
+                case "PkgLabelItems": zh = "条目数"; en = "Items"; ja = "件数"; break;
+                case "PkgLabelStatus": zh = "返回状态"; en = "Result"; ja = "結果"; break;
+                case "PkgLabelTargets": zh = "目标范围"; en = "Targets"; ja = "対象"; break;
+                case "PkgLabelCert": zh = "证书"; en = "Certificates"; ja = "証明書"; break;
+                case "PkgLabelErrors": zh = "错误"; en = "Errors"; ja = "エラー"; break;
+                case "PkgLabelWarnings": zh = "提示"; en = "Warnings"; ja = "注意"; break;
+                case "PkgValidYes": zh = "通过"; en = "Valid"; ja = "合格"; break;
+                case "PkgValidNo": zh = "未通过"; en = "Invalid"; ja = "不合格"; break;
+                case "PkgVinMatch": zh = "一致"; en = "Match"; ja = "一致"; break;
+                case "PkgVinMismatch": zh = "不匹配"; en = "Mismatch"; ja = "不一致"; break;
+                case "PkgMoreCount": zh = "（另 {0} 项）"; en = " (+{0} more)"; ja = "（他 {0} 件）"; break;
+
+                case "ErrPkgPathEmpty": zh = "未指定文件路径。"; en = "File path is empty."; ja = "ファイルパスが空です。"; break;
+                case "ErrPkgPathInvalid": zh = "文件路径无效。"; en = "File path is invalid."; ja = "ファイルパスが正しくありません。"; break;
+                case "ErrPkgNotFound": zh = "找不到指定文件。"; en = "File not found."; ja = "ファイルが見つかりません。"; break;
+                case "ErrPkgReparse": zh = "不支持通过符号链接或联接路径读取文件。"; en = "Cannot inspect files through symbolic links or junctions."; ja = "リンクやジャンクション経由のファイルは検証できません。"; break;
+                case "ErrPkgEmpty": zh = "输入内容为空。"; en = "Input content is empty."; ja = "入力内容が空です。"; break;
+                case "ErrPkgTooLarge": zh = "文件或文本超过 16 MB 上限。"; en = "Payload exceeds the 16 MB limit."; ja = "サイズが 16 MB 上限を超えています。"; break;
+                case "ErrPkgReadFail": zh = "无法读取文件，请检查占用或权限。"; en = "Could not read file; check permissions."; ja = "ファイルを読み取れません。権限やロック状態を確認してください。"; break;
+                case "ErrPkgPemInvalid": zh = "PEM 证书内容无效。"; en = "Invalid PEM certificate."; ja = "PEM 証明書の形式が正しくありません。"; break;
+                case "ErrPkgUnknownFormat": zh = "无法识别的内容格式，请提供有效响应文件。"; en = "Unrecognized format; provide a valid response file."; ja = "対応していない形式です。有効な応答データを指定してください。"; break;
+                case "ErrPkgJsonInvalid": zh = "文本格式无效，请确认内容完整无误。"; en = "Invalid syntax; verify full content."; ja = "データ形式が不正です。内容を確認してください。"; break;
+                case "ErrPkgJsonSchema": zh = "该文件不符合支持的离线响应格式。"; en = "Payload does not match any supported offline response format."; ja = "対応するオフライン応答形式ではありません。"; break;
+                case "ErrPkgIsRequest": zh = "这是请求文件，不是服务器下发的响应数据包。"; en = "This is a request file, not a response package."; ja = "これは応答データではなく要求ファイルです。"; break;
+                case "ErrPkgVinConflict": zh = "包内存在不一致的车架号：{0} 与 {1}。"; en = "Conflicting VIN17 values found: {0} vs {1}."; ja = "パッケージ内の車台番号が矛盾しています：{0} / {1}。"; break;
+                case "ErrPkgVinMissing": zh = "需要核对车架号 {0}，但数据包内未包含车架号。"; en = "Expected VIN {0}, but the package contains no VIN."; ja = "車台番号 {0} の確認が必要ですが、データ内に含まれていません。"; break;
+                case "ErrPkgVinMismatch": zh = "车架号不匹配：预期 {0}，包内为 {1}。"; en = "VIN mismatch: expected {0}, found {1}."; ja = "車台番号が一致しません（指定：{0}、データ内：{1}）。"; break;
+                case "ErrPkgSec4DiagVinMissing": zh = "诊断认证响应缺少车架号。"; en = "Diagnostic auth response is missing VIN."; ja = "診断認証応答に車台番号がありません。"; break;
+                case "ErrPkgSec4DiagCertMissing": zh = "诊断认证响应缺少主证书。"; en = "Diagnostic auth response is missing certificate data."; ja = "診断認証応答に証明書データがありません。"; break;
+                case "ErrPkgSec4DiagChainMissing": zh = "诊断认证响应缺少有效证书链。"; en = "Diagnostic auth response is missing certificate chain."; ja = "診断認証応答に証明書チェーンがありません。"; break;
+                case "ErrPkgSec4DiagChainEmpty": zh = "证书链第 {0} 项为空。"; en = "Certificate chain item #{0} is empty."; ja = "証明書チェーンの {0} 番目が空です。"; break;
+                case "ErrPkgScVinMissing": zh = "安全设码响应缺少车架号。"; en = "Secure coding response is missing VIN."; ja = "セキュアコーディング応答に車台番号がありません。"; break;
+                case "ErrPkgScNoNcd": zh = "安全设码响应缺少设码数据条目。"; en = "Secure coding response contains no coding entries."; ja = "セキュアコーディング応答にコーディングデータがありません。"; break;
+                case "ErrPkgScItemInvalid": zh = "设码数据第 {0} 项格式无效。"; en = "Coding entry #{0} is invalid."; ja = "コーディングデータ {0} 番目の形式が不正です。"; break;
+                case "ErrPkgScTargetMissing": zh = "设码数据第 {0} 项缺少完整模块识别码。"; en = "Coding entry #{0} lacks complete module identifiers."; ja = "コーディングデータ {0} 番目にモジュール識別子が不足しています。"; break;
+                case "ErrPkgScEmptyNcd": zh = "设码数据第 {0} 项数据内容为空。"; en = "Coding entry #{0} has empty payload."; ja = "コーディングデータ {0} 番目のデータが空です。"; break;
+                case "ErrPkgEcuValErrCode": zh = "模块证书响应返回错误码 {0}。"; en = "ECU validation returned error code {0}."; ja = "ECU 証明書応答がエラーコード {0} を返しました。"; break;
+                case "ErrPkgEcuValNoItems": zh = "模块证书响应内没有证书或绑定项。"; en = "ECU validation response contains no certificates or bindings."; ja = "ECU 証明書応答に証明書・バインディング情報がありません。"; break;
+                case "ErrPkgStatusFail": zh = "数据包状态标记为失败（{0}）。"; en = "Package status indicates failure ({0})."; ja = "パッケージ状態が失敗を示しています（{0}）。"; break;
+                case "ErrPkgTokenVinMissing": zh = "令牌响应缺少车架号。"; en = "Token response is missing VIN."; ja = "トークン応答に車台番号がありません。"; break;
+                case "ErrPkgTokenVersion": zh = "令牌响应版本号无效。"; en = "Token response format version is invalid."; ja = "トークン応答のバージョン番号が不正です。"; break;
+                case "ErrPkgTokenStatusOverall": zh = "令牌响应缺少有效的总体状态信息。"; en = "Token response is missing valid status information."; ja = "トークン応答に有効なステータス情報がありません。"; break;
+                case "ErrPkgTokenNoPkg": zh = "令牌响应缺少令牌列表。"; en = "Token response is missing token list."; ja = "トークン応答にトークン一覧がありません。"; break;
+                case "ErrPkgTokenEmptyPkg": zh = "令牌列表为空。"; en = "Token list is empty."; ja = "トークン一覧が空です。"; break;
+                case "ErrPkgTokenItemInvalid": zh = "令牌列表第 {0} 项格式或内容不完整。"; en = "Token item #{0} is invalid or incomplete."; ja = "トークン {0} 番目の形式または内容が不正です。"; break;
+                case "ErrPkgTokenMissingFeature": zh = "令牌列表第 {0} 项缺少功能编号。"; en = "Token item #{0} is missing feature identifier."; ja = "トークン {0} 番目に機能番号がありません。"; break;
+                case "ErrPkgZipEmpty": zh = "ZIP 压缩包内没有文件。"; en = "ZIP archive is empty."; ja = "ZIP アーカイブが空です。"; break;
+                case "ErrPkgZipTooMany": zh = "ZIP 压缩包条目数超出上限（最多 {0} 项）。"; en = "ZIP archive exceeds maximum entry count ({0})."; ja = "ZIP 内のファイル数が上限（{0} 件）を超えています。"; break;
+                case "ErrPkgZipEntryPath": zh = "压缩包内存在不安全或无效的路径名（{0}）。"; en = "ZIP archive contains an unsafe or invalid path ({0})."; ja = "ZIP 内に不正なパス（{0}）が含まれています。"; break;
+                case "ErrPkgZipEntryTooLarge": zh = "压缩包内单个文件超出 16 MB 上限（{0}）。"; en = "ZIP entry exceeds the 16 MB limit ({0})."; ja = "ZIP 内のファイル（{0}）が 16 MB 上限を超えています。"; break;
+                case "ErrPkgZipTotalTooLarge": zh = "压缩包解压总大小超出 16 MB 上限。"; en = "ZIP uncompressed total size exceeds the 16 MB limit."; ja = "ZIP 展開後の合計サイズが 16 MB 上限を超えています。"; break;
+                case "ErrPkgZipEmptyNcd": zh = "压缩包内的设码文件为空（{0}）。"; en = "Empty coding file inside archive ({0})."; ja = "ZIP 内のコーディングファイルが空です（{0}）。"; break;
+                case "ErrPkgZipNoNcd": zh = "压缩包内没有有效的设码文件。"; en = "Archive contains no valid coding files."; ja = "ZIP 内に有効なコーディングファイルがありません。"; break;
+                case "ErrPkgZipNoFiles": zh = "压缩包内未找到可识别的响应文件。"; en = "ZIP archive contains no recognized response files."; ja = "ZIP 内に認識可能な応答ファイルがありません。"; break;
+                case "ErrPkgZipUnknownEntry": zh = "设码压缩包包含无法识别的文件（{0}）。"; en = "Coding archive contains unsupported file ({0})."; ja = "コーディングアーカイブに非対応ファイル（{0}）が含まれています。"; break;
+                case "ErrPkgZipInvalid": zh = "ZIP 压缩包已损坏或结构无效。"; en = "ZIP archive is corrupted or invalid."; ja = "ZIP アーカイブが破損しているか無効です。"; break;
+                case "ErrPkgZipBadUtf8": zh = "压缩包内文本编码格式无效。"; en = "Archive text entry encoding is invalid."; ja = "ZIP 内のテキスト文字コードが不正です。"; break;
+                case "ErrPkgXmlInvalid": zh = "XML 内容格式无效或包含禁止声明。"; en = "XML content is invalid or contains prohibited declarations."; ja = "XML 構文が不正または禁止された宣言を含んでいます。"; break;
+                case "ErrPkgXmlAppMismatch": zh = "应用编号（{0}）与内嵌激活码（{1}）不一致。"; en = "Application number ({0}) does not match embedded activation data ({1})."; ja = "アプリ番号（{0}）が内包データ（{1}）と一致しません。"; break;
+                case "ErrPkgXmlUiMismatch": zh = "升级索引（{0}）与内嵌激活码（{1}）不一致。"; en = "Upgrade index ({0}) does not match embedded activation data ({1})."; ja = "アップグレード番号（{0}）が内包データ（{1}）と一致しません。"; break;
+                case "ErrPkgFscInvalid": zh = "FSC 激活码数据结构不完整或无效。"; en = "FSC activation payload is malformed or incomplete."; ja = "FSC アクティベーションデータが不正または不足しています。"; break;
+                case "ErrPkgFscTooShort": zh = "二进制 FSC 长度不足（最小 179 字节）。"; en = "Binary FSC payload is shorter than minimum 179 bytes."; ja = "バイナリ FSC の長さが最小サイズ（179 バイト）未満です。"; break;
+                case "ErrPkgFscNeedCert": zh = "二进制 FSC 需要同包提供配套签名证书（.der/.cer/.crt）。"; en = "Binary FSC requires a companion certificate (.der/.cer/.crt)."; ja = "バイナリ FSC には検証用証明書（.der/.cer/.crt）の同梱が必要です。"; break;
+                case "ErrPkgFscBadSig": zh = "FSC 签名未能通过证书校验。"; en = "FSC signature failed verification against the certificate."; ja = "FSC の署名が証明書で検証できませんでした。"; break;
+                case "ErrPkgCertInvalid": zh = "证书内容无效（{0}）。"; en = "Certificate data is invalid ({0})."; ja = "証明書データ（{0}）が不正です。"; break;
+                case "ErrPkgCertNotYetValid": zh = "证书“{0}”尚未生效（生效日 {1}）。"; en = "Certificate '{0}' is not yet valid (NotBefore {1})."; ja = "証明書「{0}」は有効期間前です（開始 {1}）。"; break;
+                case "ErrPkgCertExpired": zh = "证书“{0}”已过期（到期日 {1}）。"; en = "Certificate '{0}' has expired (NotAfter {1})."; ja = "証明書「{0}」は期限切れです（期限 {1}）。"; break;
+
+                case "WarnPkgNonZeroOverall": zh = "返回状态代码 {0}，部分项目可能未就绪。"; en = "Result code is {0}; some items may not apply."; ja = "結果コード {0} のため一部適用されない場合があります。"; break;
+                case "WarnPkgNoFpXml": zh = "设码压缩包未包含车辆配置档案。"; en = "Precomputed coding archive has no vehicle order file."; ja = "コーディングアーカイブに車両構成ファイルが含まれていません。"; break;
+                case "WarnPkgCertSoon": zh = "证书“{0}”将在 {1} 天内过期（{2}）。"; en = "Certificate '{0}' expires within {1} days ({2})."; ja = "証明書「{0}」は {1} 日以内に期限切れとなります（{2}）。"; break;
+                case "WarnPkgCertUnparsed": zh = "未能解析部分证书信息（{0}）。"; en = "Could not inspect certificate details ({0})."; ja = "証明書情報（{0}）の一部を読み取れませんでした。"; break;
+
                 default: return fallback ?? key;
             }
             if (currentLang == "en-US") return en;
@@ -132,6 +277,7 @@ namespace Bridge.SfaPatch
         private static readonly Color PrimaryHover = Color.FromArgb(21, 85, 172);
         private static readonly Color PrimaryDown = Color.FromArgb(16, 69, 139);
         private static readonly Color CanvasGray = Color.FromArgb(243, 245, 247);
+        private static readonly Color DividerGray = Color.FromArgb(226, 231, 237);
         private static readonly Color SecondaryHover = Color.FromArgb(230, 235, 240);
         private static readonly Color SecondaryDown = Color.FromArgb(213, 222, 232);
         private static readonly Color DisabledBg = Color.FromArgb(226, 231, 237);
@@ -139,6 +285,7 @@ namespace Bridge.SfaPatch
         private static readonly Color TextPrimary = Color.FromArgb(24, 43, 67);
         private static readonly Color TextMuted = Color.FromArgb(88, 106, 126);
         private static readonly Color StatusGreen = Color.FromArgb(19, 115, 51);
+        private static readonly Color StatusAmber = Color.FromArgb(180, 83, 9);
         private static readonly Color StatusRed = Color.FromArgb(180, 35, 24);
         private static readonly Color CloseDown = Color.FromArgb(146, 27, 18);
 
@@ -149,19 +296,51 @@ namespace Bridge.SfaPatch
         private static extern IntPtr SendMessage(IntPtr hWnd, int msg, int wParam, int lParam);
 
         private InstallerEngine engine;
-        private readonly Label headerTitle, dirTitleLabel, versionLabel, status;
+        private readonly IstaOptimizer optimizer;
+        private readonly ToolTip toolTip = new ToolTip();
+
+        private readonly Label headerTitle;
+        private readonly Button langToggle, headerClose;
+        private readonly Button[] tabButtons = new Button[3];
+        private readonly Panel[] tabIndicators = new Panel[3];
+        private readonly Panel[] tabPanels = new Panel[3];
+        private int activeTabIndex;
+
+        private readonly Label dirTitleLabel, versionLabel, status;
         private readonly TextBox pathBox;
-        private readonly Button browse, install, restore, langToggle, headerClose;
+        private readonly Button browse, install, restore;
         private readonly LinkLabel notice;
         private readonly TableLayoutPanel moduleGrid;
         private readonly Dictionary<string, Label> moduleNameLabels = new Dictionary<string, Label>();
         private readonly Dictionary<string, Label> moduleStatusLabels = new Dictionary<string, Label>();
         private readonly List<Font> ownedFonts = new List<Font>();
-        private readonly ToolTip toolTip = new ToolTip();
         private string selectedRoot;
+
+        private readonly Dictionary<OptimizationGroupId, CheckBox> optChecks = new Dictionary<OptimizationGroupId, CheckBox>();
+        private readonly Dictionary<OptimizationGroupId, Label> optCounts = new Dictionary<OptimizationGroupId, Label>();
+        private readonly Dictionary<OptimizationGroupId, Label> optStates = new Dictionary<OptimizationGroupId, Label>();
+        private readonly Label optStatus;
+        private readonly Button optApply, optRestore;
+        private string lastOptStatusKey = "OptReadyStatus";
+        private int lastOptCount;
+        private bool lastOptError;
+
+        private readonly CheckBox chkWatchEnabled, chkAutoExport;
+        private readonly TextBox watchDirBox;
+        private readonly Button watchBrowseBtn, watchOpenBtn, settingsSaveBtn;
+        private readonly Label timeoutLabel, settingsStatusLabel;
+        private readonly NumericUpDown timeoutInput;
+        private string lastSettingsStatusKey;
+        private bool lastSettingsError;
+
+        private readonly Label verifyTitleLabel, verifyBadgeLabel, verifyVinLabel;
+        private readonly TextBox verifyVinBox, verifyInputBox, verifyResultBox;
+        private readonly Button verifyOpenBtn, verifyInspectBtn;
+        private InspectedPackageReport lastInspectReport;
 
         internal bool Busy { get; private set; }
         internal OperationResult LastResult { get; private set; }
+        internal int ActiveTabIndex { get { return activeTabIndex; } }
 
         private Font MakeFont(string familyName, float size, FontStyle style)
         {
@@ -185,7 +364,14 @@ namespace Bridge.SfaPatch
         }
 
         internal InstallerWindow(string root)
+            : this(root, null)
         {
+        }
+
+        internal InstallerWindow(string root, IstaOptimizer optimizer)
+        {
+            this.optimizer = optimizer ?? new IstaOptimizer();
+
             string detected = IstaPathDetector.DetectBest(root);
             selectedRoot = detected;
             if (detected != null) {
@@ -195,9 +381,9 @@ namespace Bridge.SfaPatch
 
             FormBorderStyle = FormBorderStyle.None;
             StartPosition = FormStartPosition.CenterScreen;
-            ClientSize = new Size(560, 528);
-            MinimumSize = new Size(560, 528);
-            MaximumSize = new Size(560, 528);
+            ClientSize = new Size(600, 560);
+            MinimumSize = new Size(600, 560);
+            MaximumSize = new Size(600, 560);
             Font = MakeFont("Microsoft YaHei UI", 9.5f, FontStyle.Regular);
             AutoScaleMode = AutoScaleMode.Dpi;
             BackColor = CanvasGray;
@@ -207,11 +393,11 @@ namespace Bridge.SfaPatch
                 if (e.KeyCode == Keys.Escape && !Busy) Close();
             };
 
-            TableLayoutPanel layout = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 3, Margin = Padding.Empty };
-            layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 46));
-            layout.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
-            layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 52));
-            Controls.Add(layout);
+            TableLayoutPanel rootLayout = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 3, Margin = Padding.Empty, Padding = Padding.Empty };
+            rootLayout.RowStyles.Add(new RowStyle(SizeType.Absolute, 46));
+            rootLayout.RowStyles.Add(new RowStyle(SizeType.Absolute, 38));
+            rootLayout.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+            Controls.Add(rootLayout);
 
             Panel header = new Panel { Dock = DockStyle.Fill, BackColor = NavyHeader, Margin = Padding.Empty, Padding = Padding.Empty };
             TableLayoutPanel headerGrid = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 3, RowCount = 1, Margin = Padding.Empty, Padding = Padding.Empty };
@@ -246,13 +432,54 @@ namespace Bridge.SfaPatch
             headerGrid.Controls.Add(headerClose, 2, 0);
 
             header.Controls.Add(headerGrid);
-            layout.Controls.Add(header, 0, 0);
+            rootLayout.Controls.Add(header, 0, 0);
 
-            TableLayoutPanel content = new TableLayoutPanel { Dock = DockStyle.Fill, Padding = new Padding(20, 14, 20, 8), Margin = Padding.Empty, ColumnCount = 1, RowCount = 4 };
-            content.RowStyles.Add(new RowStyle(SizeType.Absolute, 22));
-            content.RowStyles.Add(new RowStyle(SizeType.Absolute, 36));
-            content.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
-            content.RowStyles.Add(new RowStyle(SizeType.Absolute, 30));
+            Panel tabStripWrap = new Panel { Dock = DockStyle.Fill, BackColor = Color.White, Margin = Padding.Empty, Padding = Padding.Empty };
+            TableLayoutPanel tabStrip = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 3, RowCount = 1, Margin = Padding.Empty, Padding = Padding.Empty, BackColor = Color.White };
+            tabStrip.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+            tabStrip.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 33.34f));
+            tabStrip.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 33.33f));
+            tabStrip.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 33.33f));
+
+            for (int t = 0; t < 3; t++) {
+                int idx = t;
+                Panel cell = new Panel { Dock = DockStyle.Fill, BackColor = Color.White, Margin = Padding.Empty, Padding = Padding.Empty };
+                Panel ind = new Panel { Dock = DockStyle.Bottom, Height = 2, BackColor = DividerGray, Margin = Padding.Empty };
+                Button tabBtn = new Button {
+                    Dock = DockStyle.Fill,
+                    FlatStyle = FlatStyle.Flat,
+                    BackColor = Color.White,
+                    ForeColor = TextMuted,
+                    Font = MakeFont(Font, FontStyle.Bold),
+                    Margin = Padding.Empty,
+                    TabStop = true
+                };
+                tabBtn.FlatAppearance.BorderSize = 0;
+                tabBtn.FlatAppearance.MouseOverBackColor = CanvasGray;
+                tabBtn.FlatAppearance.MouseDownBackColor = DividerGray;
+                tabBtn.Click += delegate { if (!Busy) SelectTab(idx); };
+                cell.Controls.Add(tabBtn);
+                cell.Controls.Add(ind);
+                tabButtons[idx] = tabBtn;
+                tabIndicators[idx] = ind;
+                tabStrip.Controls.Add(cell, idx, 0);
+            }
+            tabStripWrap.Controls.Add(tabStrip);
+            rootLayout.Controls.Add(tabStripWrap, 0, 1);
+
+            Panel tabHost = new Panel { Dock = DockStyle.Fill, BackColor = CanvasGray, Margin = Padding.Empty, Padding = Padding.Empty };
+            rootLayout.Controls.Add(tabHost, 0, 2);
+
+            Panel patchRoot = new Panel { Dock = DockStyle.Fill, BackColor = CanvasGray, Margin = Padding.Empty };
+            TableLayoutPanel patchLayout = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 2, Margin = Padding.Empty };
+            patchLayout.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+            patchLayout.RowStyles.Add(new RowStyle(SizeType.Absolute, 50));
+
+            TableLayoutPanel patchContent = new TableLayoutPanel { Dock = DockStyle.Fill, Padding = new Padding(20, 12, 20, 6), Margin = Padding.Empty, ColumnCount = 1, RowCount = 4 };
+            patchContent.RowStyles.Add(new RowStyle(SizeType.Absolute, 22));
+            patchContent.RowStyles.Add(new RowStyle(SizeType.Absolute, 36));
+            patchContent.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+            patchContent.RowStyles.Add(new RowStyle(SizeType.Absolute, 28));
 
             TableLayoutPanel dirHeader = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 1, Margin = Padding.Empty };
             dirHeader.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
@@ -262,12 +489,12 @@ namespace Bridge.SfaPatch
             versionLabel = new Label { Dock = DockStyle.Fill, ForeColor = TextMuted, TextAlign = ContentAlignment.MiddleRight };
             dirHeader.Controls.Add(dirTitleLabel, 0, 0);
             dirHeader.Controls.Add(versionLabel, 1, 0);
-            content.Controls.Add(dirHeader, 0, 0);
+            patchContent.Controls.Add(dirHeader, 0, 0);
 
             TableLayoutPanel pathRow = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 1, Margin = Padding.Empty };
             pathRow.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
             pathRow.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-            pathRow.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 76));
+            pathRow.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 80));
 
             Panel pathPanel = new Panel { Dock = DockStyle.Fill, BackColor = Color.White, BorderStyle = BorderStyle.None, Margin = new Padding(0, 2, 8, 2), Padding = new Padding(10, 7, 10, 5) };
             pathBox = new TextBox { Dock = DockStyle.Fill, BorderStyle = BorderStyle.None, ReadOnly = true, TabStop = false, BackColor = Color.White, ForeColor = ForeColor, Font = MakeFont("Consolas", 9.5f, FontStyle.Regular) };
@@ -278,9 +505,9 @@ namespace Bridge.SfaPatch
             browse.Click += delegate { BrowseFolder(); };
             pathRow.Controls.Add(pathPanel, 0, 0);
             pathRow.Controls.Add(browse, 1, 0);
-            content.Controls.Add(pathRow, 0, 1);
+            patchContent.Controls.Add(pathRow, 0, 1);
 
-            Panel moduleBox = new Panel { Dock = DockStyle.Fill, BackColor = Color.White, BorderStyle = BorderStyle.None, Padding = new Padding(14, 10, 14, 10), Margin = new Padding(0, 10, 0, 0) };
+            Panel moduleBox = new Panel { Dock = DockStyle.Fill, BackColor = Color.White, BorderStyle = BorderStyle.None, Padding = new Padding(14, 8, 14, 8), Margin = new Padding(0, 8, 0, 0) };
             moduleGrid = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 11 };
             moduleGrid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 64));
             moduleGrid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 36));
@@ -295,30 +522,222 @@ namespace Bridge.SfaPatch
                 moduleGrid.Controls.Add(statLbl, 1, i);
             }
             moduleBox.Controls.Add(moduleGrid);
-            content.Controls.Add(moduleBox, 0, 2);
+            patchContent.Controls.Add(moduleBox, 0, 2);
 
-            status = new Label { Dock = DockStyle.Fill, Font = MakeFont(Font, FontStyle.Bold), TextAlign = ContentAlignment.MiddleLeft, Margin = new Padding(0, 6, 0, 0) };
-            content.Controls.Add(status, 0, 3);
-            layout.Controls.Add(content, 0, 1);
+            status = new Label { Dock = DockStyle.Fill, Font = MakeFont(Font, FontStyle.Bold), TextAlign = ContentAlignment.MiddleLeft, Margin = new Padding(0, 4, 0, 0) };
+            patchContent.Controls.Add(status, 0, 3);
+            patchLayout.Controls.Add(patchContent, 0, 0);
 
-            TableLayoutPanel footer = new TableLayoutPanel { Dock = DockStyle.Fill, BackColor = CanvasGray, Padding = new Padding(20, 4, 20, 14), Margin = Padding.Empty, ColumnCount = 4, RowCount = 1 };
-            footer.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
-            footer.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-            footer.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 96));
-            footer.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 8));
-            footer.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 108));
+            TableLayoutPanel patchFooter = new TableLayoutPanel { Dock = DockStyle.Fill, BackColor = CanvasGray, Padding = new Padding(20, 4, 20, 12), Margin = Padding.Empty, ColumnCount = 4, RowCount = 1 };
+            patchFooter.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+            patchFooter.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+            patchFooter.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 96));
+            patchFooter.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 8));
+            patchFooter.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 108));
             notice = new LinkLabel { AutoSize = true, Anchor = AnchorStyles.Left, LinkColor = TextMuted, ActiveLinkColor = PrimaryBlue, LinkBehavior = LinkBehavior.HoverUnderline };
             notice.LinkClicked += delegate { ShowNotices(); };
-            footer.Controls.Add(notice, 0, 0);
+            patchFooter.Controls.Add(notice, 0, 0);
             restore = FlatButton("", false);
             install = FlatButton("", true);
             install.Enabled = restore.Enabled = false;
             restore.Click += delegate { Start("Revert"); };
             install.Click += delegate { Start("Apply"); };
-            footer.Controls.Add(restore, 1, 0);
-            footer.Controls.Add(install, 3, 0);
-            layout.Controls.Add(footer, 0, 2);
+            patchFooter.Controls.Add(restore, 1, 0);
+            patchFooter.Controls.Add(install, 3, 0);
+            patchLayout.Controls.Add(patchFooter, 0, 1);
+            patchRoot.Controls.Add(patchLayout);
+            tabPanels[0] = patchRoot;
+            tabHost.Controls.Add(patchRoot);
 
+            Panel optRoot = new Panel { Dock = DockStyle.Fill, BackColor = CanvasGray, Visible = false, Margin = Padding.Empty };
+            TableLayoutPanel optOuter = new TableLayoutPanel { Dock = DockStyle.Fill, Padding = new Padding(20, 16, 20, 14), Margin = Padding.Empty, ColumnCount = 1, RowCount = 4 };
+            optOuter.RowStyles.Add(new RowStyle(SizeType.Absolute, 224));
+            optOuter.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+            optOuter.RowStyles.Add(new RowStyle(SizeType.Absolute, 28));
+            optOuter.RowStyles.Add(new RowStyle(SizeType.Absolute, 36));
+
+            Panel optCard = new Panel { Dock = DockStyle.Fill, BackColor = Color.White, Padding = new Padding(16, 12, 16, 12), Margin = Padding.Empty };
+            TableLayoutPanel optGrid = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 3, RowCount = 4, Margin = Padding.Empty };
+            optGrid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 60));
+            optGrid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 16));
+            optGrid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 24));
+
+            OptimizationGroupId[] optGroups = new OptimizationGroupId[] {
+                OptimizationGroupId.EnetProgramming,
+                OptimizationGroupId.OfflineQuickActions,
+                OptimizationGroupId.DiagnosticEnhancements,
+                OptimizationGroupId.OfflineHygiene
+            };
+            for (int i = 0; i < optGroups.Length; i++) {
+                OptimizationGroupId gid = optGroups[i];
+                optGrid.RowStyles.Add(new RowStyle(SizeType.Absolute, 50));
+                CheckBox cb = new CheckBox {
+                    Dock = DockStyle.Fill,
+                    Checked = true,
+                    ForeColor = TextPrimary,
+                    Font = MakeFont(Font, FontStyle.Bold),
+                    TextAlign = ContentAlignment.MiddleLeft
+                };
+                Label countLbl = new Label { Dock = DockStyle.Fill, ForeColor = TextMuted, TextAlign = ContentAlignment.MiddleRight };
+                Label stateLbl = new Label { Dock = DockStyle.Fill, Font = MakeFont(Font, FontStyle.Bold), TextAlign = ContentAlignment.MiddleRight };
+                optChecks[gid] = cb;
+                optCounts[gid] = countLbl;
+                optStates[gid] = stateLbl;
+                optGrid.Controls.Add(cb, 0, i);
+                optGrid.Controls.Add(countLbl, 1, i);
+                optGrid.Controls.Add(stateLbl, 2, i);
+            }
+            optCard.Controls.Add(optGrid);
+            optOuter.Controls.Add(optCard, 0, 0);
+            optOuter.Controls.Add(new Panel { Dock = DockStyle.Fill, BackColor = CanvasGray }, 0, 1);
+
+            optStatus = new Label { Dock = DockStyle.Fill, Font = MakeFont(Font, FontStyle.Bold), ForeColor = TextMuted, TextAlign = ContentAlignment.MiddleLeft };
+            optOuter.Controls.Add(optStatus, 0, 2);
+
+            TableLayoutPanel optFooter = new TableLayoutPanel { Dock = DockStyle.Fill, Margin = Padding.Empty, ColumnCount = 3, RowCount = 1 };
+            optFooter.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+            optFooter.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+            optFooter.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 134));
+            optFooter.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 142));
+            optRestore = FlatButton("", false);
+            optRestore.Margin = new Padding(0, 0, 8, 0);
+            optRestore.Click += delegate { ExecuteOptimizeRestore(); };
+            optApply = FlatButton("", true);
+            optApply.Click += delegate { ExecuteOptimizeApply(); };
+            optFooter.Controls.Add(new Panel { Dock = DockStyle.Fill }, 0, 0);
+            optFooter.Controls.Add(optRestore, 1, 0);
+            optFooter.Controls.Add(optApply, 2, 0);
+            optOuter.Controls.Add(optFooter, 0, 3);
+            optRoot.Controls.Add(optOuter);
+            tabPanels[1] = optRoot;
+            tabHost.Controls.Add(optRoot);
+
+            Panel toolsRoot = new Panel { Dock = DockStyle.Fill, BackColor = CanvasGray, Visible = false, Margin = Padding.Empty, AllowDrop = true };
+            TableLayoutPanel toolsOuter = new TableLayoutPanel { Dock = DockStyle.Fill, Padding = new Padding(20, 12, 20, 14), Margin = Padding.Empty, ColumnCount = 1, RowCount = 3 };
+            toolsOuter.RowStyles.Add(new RowStyle(SizeType.Absolute, 168));
+            toolsOuter.RowStyles.Add(new RowStyle(SizeType.Absolute, 10));
+            toolsOuter.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+
+            Panel settingsCard = new Panel { Dock = DockStyle.Fill, BackColor = Color.White, Padding = new Padding(14, 10, 14, 8), Margin = Padding.Empty };
+            TableLayoutPanel settingsGrid = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 5, Margin = Padding.Empty };
+            settingsGrid.RowStyles.Add(new RowStyle(SizeType.Absolute, 28));
+            settingsGrid.RowStyles.Add(new RowStyle(SizeType.Absolute, 32));
+            settingsGrid.RowStyles.Add(new RowStyle(SizeType.Absolute, 28));
+            settingsGrid.RowStyles.Add(new RowStyle(SizeType.Absolute, 34));
+            settingsGrid.RowStyles.Add(new RowStyle(SizeType.Absolute, 26));
+
+            chkWatchEnabled = new CheckBox { Dock = DockStyle.Fill, Margin = Padding.Empty, Font = MakeFont(Font, FontStyle.Bold), ForeColor = TextPrimary };
+            settingsGrid.Controls.Add(chkWatchEnabled, 0, 0);
+
+            TableLayoutPanel watchRow = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 3, RowCount = 1, Margin = Padding.Empty };
+            watchRow.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+            watchRow.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+            watchRow.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 76));
+            watchRow.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 72));
+            Panel watchBoxWrap = new Panel { Dock = DockStyle.Fill, BackColor = CanvasGray, Margin = new Padding(0, 2, 6, 2), Padding = new Padding(8, 6, 8, 4) };
+            watchDirBox = new TextBox { Dock = DockStyle.Fill, BorderStyle = BorderStyle.None, BackColor = CanvasGray, ForeColor = TextPrimary, Font = MakeFont("Consolas", 9f, FontStyle.Regular) };
+            watchBoxWrap.Controls.Add(watchDirBox);
+            watchBrowseBtn = FlatButton("", false);
+            watchBrowseBtn.Margin = new Padding(0, 2, 6, 2);
+            watchBrowseBtn.Click += delegate { BrowseWatchFolder(); };
+            watchOpenBtn = FlatButton("", false);
+            watchOpenBtn.Margin = new Padding(0, 2, 0, 2);
+            watchOpenBtn.Click += delegate { OpenWatchFolder(); };
+            watchRow.Controls.Add(watchBoxWrap, 0, 0);
+            watchRow.Controls.Add(watchBrowseBtn, 1, 0);
+            watchRow.Controls.Add(watchOpenBtn, 2, 0);
+            settingsGrid.Controls.Add(watchRow, 0, 1);
+
+            chkAutoExport = new CheckBox { Dock = DockStyle.Fill, Margin = Padding.Empty, ForeColor = TextPrimary };
+            settingsGrid.Controls.Add(chkAutoExport, 0, 2);
+
+            TableLayoutPanel timeoutRow = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 4, RowCount = 1, Margin = Padding.Empty };
+            timeoutRow.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+            timeoutRow.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 172));
+            timeoutRow.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 82));
+            timeoutRow.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+            timeoutRow.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 120));
+            timeoutLabel = new Label { Dock = DockStyle.Fill, ForeColor = TextPrimary, TextAlign = ContentAlignment.MiddleLeft };
+            timeoutInput = new NumericUpDown { Dock = DockStyle.Fill, Minimum = 60, Maximum = 3600, Increment = 30, Value = 600, BorderStyle = BorderStyle.FixedSingle, Margin = new Padding(0, 4, 0, 2) };
+            settingsSaveBtn = FlatButton("", true);
+            settingsSaveBtn.Margin = new Padding(0, 2, 0, 2);
+            settingsSaveBtn.Click += delegate { SaveToolSettings(); };
+            timeoutRow.Controls.Add(timeoutLabel, 0, 0);
+            timeoutRow.Controls.Add(timeoutInput, 1, 0);
+            timeoutRow.Controls.Add(new Panel { Dock = DockStyle.Fill }, 2, 0);
+            timeoutRow.Controls.Add(settingsSaveBtn, 3, 0);
+            settingsGrid.Controls.Add(timeoutRow, 0, 3);
+
+            settingsStatusLabel = new Label { Dock = DockStyle.Fill, Font = MakeFont(Font, FontStyle.Bold), TextAlign = ContentAlignment.MiddleLeft, AutoEllipsis = true };
+            settingsGrid.Controls.Add(settingsStatusLabel, 0, 4);
+            settingsCard.Controls.Add(settingsGrid);
+            toolsOuter.Controls.Add(settingsCard, 0, 0);
+            toolsOuter.Controls.Add(new Panel { Dock = DockStyle.Fill, BackColor = CanvasGray }, 0, 1);
+
+            Panel verifyCard = new Panel { Dock = DockStyle.Fill, BackColor = Color.White, Padding = new Padding(14, 10, 14, 10), Margin = Padding.Empty, AllowDrop = true };
+            TableLayoutPanel verifyGrid = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 4, Margin = Padding.Empty };
+            verifyGrid.RowStyles.Add(new RowStyle(SizeType.Absolute, 24));
+            verifyGrid.RowStyles.Add(new RowStyle(SizeType.Absolute, 34));
+            verifyGrid.RowStyles.Add(new RowStyle(SizeType.Absolute, 64));
+            verifyGrid.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+
+            TableLayoutPanel verifyHeader = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 1, Margin = Padding.Empty };
+            verifyHeader.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+            verifyHeader.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 60));
+            verifyHeader.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 40));
+            verifyTitleLabel = new Label { Dock = DockStyle.Fill, Font = MakeFont(Font, FontStyle.Bold), TextAlign = ContentAlignment.MiddleLeft };
+            verifyBadgeLabel = new Label { Dock = DockStyle.Fill, Font = MakeFont(Font, FontStyle.Bold), TextAlign = ContentAlignment.MiddleRight, ForeColor = TextMuted };
+            verifyHeader.Controls.Add(verifyTitleLabel, 0, 0);
+            verifyHeader.Controls.Add(verifyBadgeLabel, 1, 0);
+            verifyGrid.Controls.Add(verifyHeader, 0, 0);
+
+            TableLayoutPanel verifyBar = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 5, RowCount = 1, Margin = Padding.Empty };
+            verifyBar.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+            verifyBar.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 52));
+            verifyBar.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 164));
+            verifyBar.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+            verifyBar.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 116));
+            verifyBar.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 118));
+            verifyVinLabel = new Label { Dock = DockStyle.Fill, Text = "VIN17", Margin = Padding.Empty, ForeColor = TextMuted, TextAlign = ContentAlignment.MiddleLeft };
+            Panel vinBoxWrap = new Panel { Dock = DockStyle.Fill, BackColor = CanvasGray, Margin = new Padding(0, 2, 0, 2), Padding = new Padding(8, 6, 8, 4) };
+            verifyVinBox = new TextBox { Dock = DockStyle.Fill, BorderStyle = BorderStyle.None, BackColor = CanvasGray, ForeColor = TextPrimary, MaxLength = 17, CharacterCasing = CharacterCasing.Upper, Font = MakeFont("Consolas", 9f, FontStyle.Regular) };
+            vinBoxWrap.Controls.Add(verifyVinBox);
+            verifyOpenBtn = FlatButton("", false);
+            verifyOpenBtn.Margin = new Padding(0, 2, 6, 2);
+            verifyOpenBtn.Click += delegate { OpenPackageFileDialog(); };
+            verifyInspectBtn = FlatButton("", true);
+            verifyInspectBtn.Margin = new Padding(0, 2, 0, 2);
+            verifyInspectBtn.Click += delegate { RunTextInspection(); };
+            verifyBar.Controls.Add(verifyVinLabel, 0, 0);
+            verifyBar.Controls.Add(vinBoxWrap, 1, 0);
+            verifyBar.Controls.Add(new Panel { Dock = DockStyle.Fill }, 2, 0);
+            verifyBar.Controls.Add(verifyOpenBtn, 3, 0);
+            verifyBar.Controls.Add(verifyInspectBtn, 4, 0);
+            verifyGrid.Controls.Add(verifyBar, 0, 1);
+
+            Panel inputWrap = new Panel { Dock = DockStyle.Fill, BackColor = CanvasGray, Margin = new Padding(0, 4, 0, 4), Padding = new Padding(8, 5, 8, 5) };
+            verifyInputBox = new TextBox { Dock = DockStyle.Fill, Multiline = true, MaxLength = 0, BorderStyle = BorderStyle.None, BackColor = CanvasGray, ForeColor = TextPrimary, ScrollBars = ScrollBars.Vertical, Font = MakeFont("Consolas", 8.5f, FontStyle.Regular), AllowDrop = true };
+            inputWrap.Controls.Add(verifyInputBox);
+            verifyGrid.Controls.Add(inputWrap, 0, 2);
+
+            Panel resultWrap = new Panel { Dock = DockStyle.Fill, BackColor = CanvasGray, Margin = Padding.Empty, Padding = new Padding(8, 5, 8, 5) };
+            verifyResultBox = new TextBox { Dock = DockStyle.Fill, Multiline = true, ReadOnly = true, TabStop = false, BorderStyle = BorderStyle.None, BackColor = CanvasGray, ForeColor = TextPrimary, ScrollBars = ScrollBars.Vertical, Font = MakeFont("Consolas", 8.5f, FontStyle.Regular), AllowDrop = true };
+            resultWrap.Controls.Add(verifyResultBox);
+            verifyGrid.Controls.Add(resultWrap, 0, 3);
+            verifyCard.Controls.Add(verifyGrid);
+            toolsOuter.Controls.Add(verifyCard, 0, 2);
+            toolsRoot.Controls.Add(toolsOuter);
+            tabPanels[2] = toolsRoot;
+            tabHost.Controls.Add(toolsRoot);
+
+            WirePackageDragDrop(toolsRoot);
+            WirePackageDragDrop(verifyCard);
+            WirePackageDragDrop(verifyInputBox);
+            WirePackageDragDrop(verifyResultBox);
+
+            LoadSettingsIntoToolsTab();
+            RefreshOptimizeStatus();
+            SelectTab(0);
             ApplyLocalization();
 
             Shown += delegate {
@@ -331,6 +750,50 @@ namespace Bridge.SfaPatch
                 }
             };
             FormClosing += delegate(object sender, FormClosingEventArgs e) { if (Busy) e.Cancel = true; };
+        }
+
+        internal void SelectTab(int index)
+        {
+            if (index < 0 || index > 2) return;
+            activeTabIndex = index;
+            for (int i = 0; i < 3; i++) {
+                bool active = (i == index);
+                tabPanels[i].Visible = active;
+                tabButtons[i].ForeColor = active ? PrimaryBlue : TextMuted;
+                tabIndicators[i].BackColor = active ? PrimaryBlue : DividerGray;
+            }
+            if (index == 1) RefreshOptimizeStatus();
+        }
+
+        internal void SetToolsInputsForTest(string pasteText, string expectedVin)
+        {
+            verifyVinBox.Text = expectedVin ?? "";
+            verifyInputBox.Text = pasteText ?? "";
+        }
+
+        internal void TriggerOptimizeApplyForTest()
+        {
+            ExecuteOptimizeApply();
+        }
+
+        internal void TriggerOptimizeRestoreForTest()
+        {
+            ExecuteOptimizeRestore();
+        }
+
+        internal void TriggerSaveSettingsForTest()
+        {
+            SaveToolSettings();
+        }
+
+        internal void TriggerTextInspectForTest()
+        {
+            RunTextInspection();
+        }
+
+        internal InspectedPackageReport LastInspectReport
+        {
+            get { return lastInspectReport; }
         }
 
         private void BeginDrag(object sender, MouseEventArgs e)
@@ -363,25 +826,49 @@ namespace Bridge.SfaPatch
             Text = InstallerText.Get("Title");
             headerTitle.Text = InstallerText.Get("Title");
             toolTip.SetToolTip(langToggle, InstallerText.LanguageName(InstallerText.CurrentLanguage));
+            tabButtons[0].Text = InstallerText.Get("TabPatch");
+            tabButtons[1].Text = InstallerText.Get("TabOptimize");
+            tabButtons[2].Text = InstallerText.Get("TabTools");
+
             dirTitleLabel.Text = InstallerText.Get("DirLabel");
             browse.Text = InstallerText.Get("Browse");
             notice.Text = InstallerText.Get("Notices");
             install.Text = InstallerText.Get("Install");
             restore.Text = InstallerText.Get("Restore");
-
             pathBox.Text = selectedRoot ?? InstallerText.Get("NoDirSelected");
             pathBox.SelectionLength = 0;
             pathBox.SelectionStart = 0;
             foreach (KeyValuePair<string, Label> pair in moduleNameLabels) {
                 pair.Value.Text = InstallerText.Get("Mod_" + pair.Key, pair.Key);
             }
-
             if (LastResult == null && engine == null) {
                 status.ForeColor = TextMuted;
                 status.Text = InstallerText.Get("SelectFolderPrompt");
             }
 
             RenderResult(LastResult);
+
+            optChecks[OptimizationGroupId.EnetProgramming].Text = InstallerText.Get("OptEnetTitle");
+            optChecks[OptimizationGroupId.OfflineQuickActions].Text = InstallerText.Get("OptQuickTitle");
+            optChecks[OptimizationGroupId.DiagnosticEnhancements].Text = InstallerText.Get("OptDiagTitle");
+            optChecks[OptimizationGroupId.OfflineHygiene].Text = InstallerText.Get("OptHygieneTitle");
+            optApply.Text = InstallerText.Get("OptApply");
+            optRestore.Text = InstallerText.Get("OptRestore");
+            RefreshOptimizeStatus();
+            RenderOptimizeFeedback();
+
+            chkWatchEnabled.Text = InstallerText.Get("ToolWatchEnable");
+            watchBrowseBtn.Text = InstallerText.Get("Browse");
+            watchOpenBtn.Text = InstallerText.Get("ToolOpenDir");
+            chkAutoExport.Text = InstallerText.Get("ToolAutoExport");
+            timeoutLabel.Text = InstallerText.Get("ToolTimeout");
+            settingsSaveBtn.Text = InstallerText.Get("ToolSaveSettings");
+            RenderSettingsFeedback();
+
+            verifyTitleLabel.Text = InstallerText.Get("ToolVerifyTitle");
+            verifyOpenBtn.Text = InstallerText.Get("ToolOpenFile");
+            verifyInspectBtn.Text = InstallerText.Get("ToolInspectPaste");
+            RenderInspectResult();
         }
 
         private void BrowseFolder()
@@ -411,6 +898,345 @@ namespace Bridge.SfaPatch
                         : (ex is InvalidDataException ? InstallerText.Get("ErrNotIstaDir") : ex.Message);
                 }
             }
+        }
+
+        private void LoadSettingsIntoToolsTab()
+        {
+            InstallerSettings s = InstallerSettings.Load();
+            chkWatchEnabled.Checked = s.WatchEnabled;
+            watchDirBox.Text = s.WatchDirectory ?? "";
+            chkAutoExport.Checked = s.AutoExportToWatch;
+            int timeout = s.TimeoutSeconds;
+            if (timeout < 60) timeout = 60;
+            if (timeout > 3600) timeout = 3600;
+            timeoutInput.Value = timeout;
+        }
+
+        private void BrowseWatchFolder()
+        {
+            if (Busy) return;
+            using (FolderBrowserDialog dialog = new FolderBrowserDialog()) {
+                dialog.Description = InstallerText.Get("ToolWatchBrowseTitle");
+                string cur = watchDirBox.Text == null ? "" : watchDirBox.Text.Trim();
+                if (!String.IsNullOrEmpty(cur) && Directory.Exists(cur)) dialog.SelectedPath = cur;
+                if (dialog.ShowDialog(this) == DialogResult.OK) {
+                    watchDirBox.Text = dialog.SelectedPath;
+                }
+            }
+        }
+
+        private void OpenWatchFolder()
+        {
+            if (Busy) return;
+            string errKey = null;
+            string rawDir = watchDirBox.Text == null ? "" : watchDirBox.Text.Trim();
+            if (String.IsNullOrEmpty(rawDir) || !InstallerSettings.ValidateWatchDirectory(rawDir, true, out errKey)) {
+                lastSettingsStatusKey = String.IsNullOrEmpty(rawDir) ? "ErrWatchDirRequired" : errKey;
+                lastSettingsError = true;
+                RenderSettingsFeedback();
+                return;
+            }
+            string dir = InstallerSettings.NormalizeWatchDirectory(rawDir);
+            watchDirBox.Text = dir;
+            if (!Directory.Exists(dir)) {
+                lastSettingsStatusKey = "ErrWatchDirMissing";
+                lastSettingsError = true;
+                RenderSettingsFeedback();
+                return;
+            }
+            try {
+                using (Process.Start("explorer.exe", "\"" + dir + "\"")) { }
+            }
+            catch (Exception) { }
+        }
+
+        private void SaveToolSettings()
+        {
+            string errKey;
+            string rawDir = watchDirBox.Text == null ? "" : watchDirBox.Text.Trim();
+            if (!InstallerSettings.ValidateWatchDirectory(rawDir, chkWatchEnabled.Checked, out errKey)) {
+                lastSettingsStatusKey = errKey;
+                lastSettingsError = true;
+                RenderSettingsFeedback();
+                return;
+            }
+            string dir = InstallerSettings.NormalizeWatchDirectory(rawDir);
+            watchDirBox.Text = dir;
+            InstallerSettings next = new InstallerSettings {
+                Language = InstallerText.CurrentLanguage,
+                LastIstaPath = selectedRoot ?? InstallerSettings.Load().LastIstaPath,
+                WatchEnabled = chkWatchEnabled.Checked,
+                WatchDirectory = dir,
+                AutoExportToWatch = chkAutoExport.Checked,
+                TimeoutSeconds = (int)timeoutInput.Value
+            };
+            bool ok = InstallerSettings.SaveAll(next);
+            lastSettingsStatusKey = ok ? "ToolSettingsSaved" : "ToolSettingsSaveFail";
+            lastSettingsError = !ok;
+            RenderSettingsFeedback();
+        }
+
+        private void RenderSettingsFeedback()
+        {
+            if (String.IsNullOrEmpty(lastSettingsStatusKey)) {
+                settingsStatusLabel.Text = "";
+                toolTip.SetToolTip(settingsStatusLabel, "");
+                return;
+            }
+            string text = InstallerText.Get(lastSettingsStatusKey);
+            settingsStatusLabel.Text = text;
+            settingsStatusLabel.ForeColor = lastSettingsError ? StatusRed : StatusGreen;
+            toolTip.SetToolTip(settingsStatusLabel, text);
+        }
+
+        private void RefreshOptimizeStatus()
+        {
+            OptimizationGroupStatus[] statuses = optimizer.GetGroupStatuses();
+            for (int i = 0; i < statuses.Length; i++) {
+                OptimizationGroupStatus s = statuses[i];
+                Label cnt;
+                if (optCounts.TryGetValue(s.GroupId, out cnt)) {
+                    cnt.Text = String.Format(CultureInfo.InvariantCulture, InstallerText.Get("OptKeyCount"), s.TotalCount);
+                }
+                Label lbl;
+                if (optStates.TryGetValue(s.GroupId, out lbl)) {
+                    if (s.State == OptimizationGroupState.Enabled) {
+                        lbl.Text = InstallerText.Get("OptStateOn");
+                        lbl.ForeColor = StatusGreen;
+                    } else if (s.State == OptimizationGroupState.Partial) {
+                        lbl.Text = InstallerText.Get("OptStatePartial");
+                        lbl.ForeColor = StatusAmber;
+                    } else {
+                        lbl.Text = InstallerText.Get("OptStateOff");
+                        lbl.ForeColor = TextMuted;
+                    }
+                }
+            }
+            optRestore.Enabled = !Busy && optimizer.HasAnyBackup() > 0;
+        }
+
+        private void ExecuteOptimizeApply()
+        {
+            if (Busy) return;
+            List<OptimizationGroupId> selected = new List<OptimizationGroupId>();
+            foreach (KeyValuePair<OptimizationGroupId, CheckBox> kv in optChecks) {
+                if (kv.Value.Checked) selected.Add(kv.Key);
+            }
+            try {
+                int applied = optimizer.ApplyGroups(selected);
+                lastOptStatusKey = "OptApplied";
+                lastOptCount = applied;
+                lastOptError = false;
+            }
+            catch (Exception ex) {
+                CaptureOptimizeError(ex);
+            }
+            RefreshOptimizeStatus();
+            RenderOptimizeFeedback();
+        }
+
+        private void ExecuteOptimizeRestore()
+        {
+            if (Busy) return;
+            try {
+                int restored = optimizer.RestoreAll();
+                lastOptStatusKey = "OptRestored";
+                lastOptCount = restored;
+                lastOptError = false;
+            }
+            catch (Exception ex) {
+                CaptureOptimizeError(ex);
+            }
+            RefreshOptimizeStatus();
+            RenderOptimizeFeedback();
+        }
+
+        private void CaptureOptimizeError(Exception ex)
+        {
+            lastOptError = true;
+            if (ex is InvalidOperationException && ex.Message == "ErrIstaRunning") {
+                lastOptStatusKey = "ErrIstaRunning";
+            } else if (ex is UnauthorizedAccessException || ex is Win32Exception || ex is System.Security.SecurityException) {
+                lastOptStatusKey = "ErrOptAccessDenied";
+            } else {
+                lastOptStatusKey = "ErrOptFailed";
+            }
+        }
+
+        private void RenderOptimizeFeedback()
+        {
+            if (lastOptStatusKey == "OptApplied" || lastOptStatusKey == "OptRestored") {
+                optStatus.Text = String.Format(CultureInfo.InvariantCulture, InstallerText.Get(lastOptStatusKey), lastOptCount);
+                optStatus.ForeColor = StatusGreen;
+                return;
+            }
+            optStatus.Text = InstallerText.Get(lastOptStatusKey);
+            optStatus.ForeColor = lastOptError ? StatusRed : TextMuted;
+        }
+
+        private void WirePackageDragDrop(Control target)
+        {
+            target.DragEnter += delegate(object s, DragEventArgs e) {
+                if (!Busy && e.Data != null && e.Data.GetDataPresent(DataFormats.FileDrop)) {
+                    e.Effect = DragDropEffects.Copy;
+                }
+            };
+            target.DragDrop += delegate(object s, DragEventArgs e) {
+                if (Busy || e.Data == null) return;
+                string[] files = e.Data.GetData(DataFormats.FileDrop) as string[];
+                if (files != null && files.Length > 0) {
+                    InspectPackageFile(files[0]);
+                }
+            };
+        }
+
+        private void OpenPackageFileDialog()
+        {
+            if (Busy) return;
+            using (OpenFileDialog dlg = new OpenFileDialog()) {
+                dlg.Filter = InstallerText.Get("VerifyFileFilter");
+                dlg.Multiselect = false;
+                if (dlg.ShowDialog(this) == DialogResult.OK) {
+                    InspectPackageFile(dlg.FileName);
+                }
+            }
+        }
+
+        private void InspectPackageFile(string filePath)
+        {
+            string expectedVin = verifyVinBox.Text == null ? "" : verifyVinBox.Text.Trim();
+            try {
+                lastInspectReport = PackageInspector.InspectFile(filePath, expectedVin);
+            }
+            catch (Exception) {
+                InspectedPackageReport err = new InspectedPackageReport();
+                err.ErrorItems.Add(new InspectedNotice("ErrPkgReadFail", InstallerText.Get("ErrPkgReadFail")));
+                err.Errors.Add(InstallerText.Get("ErrPkgReadFail"));
+                lastInspectReport = err;
+            }
+            RenderInspectResult();
+        }
+
+        private void RunTextInspection()
+        {
+            string expectedVin = verifyVinBox.Text == null ? "" : verifyVinBox.Text.Trim();
+            try {
+                lastInspectReport = PackageInspector.InspectText(verifyInputBox.Text, expectedVin);
+            }
+            catch (Exception) {
+                InspectedPackageReport err = new InspectedPackageReport();
+                err.ErrorItems.Add(new InspectedNotice("ErrPkgReadFail", InstallerText.Get("ErrPkgReadFail")));
+                err.Errors.Add(InstallerText.Get("ErrPkgReadFail"));
+                lastInspectReport = err;
+            }
+            RenderInspectResult();
+        }
+
+        private void RenderInspectResult()
+        {
+            if (lastInspectReport == null) {
+                verifyBadgeLabel.Text = "";
+                verifyBadgeLabel.ForeColor = TextMuted;
+                verifyResultBox.Text = InstallerText.Get("VerifyEmpty");
+                return;
+            }
+            verifyBadgeLabel.Text = InstallerText.Get(lastInspectReport.IsValid ? "VerifyPass" : "VerifyFail");
+            verifyBadgeLabel.ForeColor = lastInspectReport.IsValid ? StatusGreen : StatusRed;
+
+            StringBuilder sb = new StringBuilder();
+            sb.Append(InstallerText.Get("PkgLabelKind")).Append(": ")
+              .Append(InstallerText.Get("PkgKind_" + lastInspectReport.Kind.ToString(), lastInspectReport.Kind.ToString()));
+            sb.Append(" | ").Append(InstallerText.Get("PkgLabelValid")).Append(": ")
+              .Append(InstallerText.Get(lastInspectReport.IsValid ? "PkgValidYes" : "PkgValidNo"));
+
+            if (!String.IsNullOrEmpty(lastInspectReport.Vin)) {
+                sb.AppendLine();
+                sb.Append(InstallerText.Get("PkgLabelVin")).Append(": ").Append(lastInspectReport.Vin);
+                if (lastInspectReport.VinMatched.HasValue) {
+                    sb.Append(" (").Append(InstallerText.Get(lastInspectReport.VinMatched.Value ? "PkgVinMatch" : "PkgVinMismatch")).Append(")");
+                }
+            }
+            if (lastInspectReport.ItemCount > 0) {
+                sb.AppendLine();
+                sb.Append(InstallerText.Get("PkgLabelItems")).Append(": ").Append(lastInspectReport.ItemCount.ToString(CultureInfo.InvariantCulture));
+            }
+            if (!String.IsNullOrEmpty(lastInspectReport.OverallStatus)) {
+                sb.Append(lastInspectReport.ItemCount > 0 ? " | " : Environment.NewLine);
+                sb.Append(InstallerText.Get("PkgLabelStatus")).Append(": ").Append(lastInspectReport.OverallStatus);
+            }
+            if (lastInspectReport.TargetIds.Count > 0) {
+                sb.AppendLine();
+                sb.Append(InstallerText.Get("PkgLabelTargets")).Append(": ");
+                int limit = Math.Min(12, lastInspectReport.TargetIds.Count);
+                for (int i = 0; i < limit; i++) {
+                    if (i > 0) sb.Append(", ");
+                    sb.Append(lastInspectReport.TargetIds[i]);
+                }
+                if (lastInspectReport.TargetIds.Count > limit) {
+                    sb.Append(String.Format(CultureInfo.InvariantCulture, InstallerText.Get("PkgMoreCount"), lastInspectReport.TargetIds.Count - limit));
+                }
+            }
+            if (lastInspectReport.Certificates.Count > 0) {
+                sb.AppendLine();
+                sb.Append(InstallerText.Get("PkgLabelCert")).Append(": ")
+                  .Append(InstallerText.Get("PkgCert_" + lastInspectReport.CertValidity.ToString(), lastInspectReport.CertValidity.ToString()));
+                for (int i = 0; i < lastInspectReport.Certificates.Count; i++) {
+                    InspectedCertInfo c = lastInspectReport.Certificates[i];
+                    sb.AppendLine();
+                    sb.Append("  [").Append(FormatCertRole(c.Role)).Append("] ")
+                      .Append(InstallerText.Get("PkgCert_" + c.Validity.ToString(), c.Validity.ToString()))
+                      .Append(" ").Append(c.NotAfterUtc.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture));
+                }
+            }
+            for (int i = 0; i < lastInspectReport.ErrorItems.Count; i++) {
+                sb.AppendLine();
+                sb.Append(InstallerText.Get("PkgLabelErrors")).Append(": ").Append(FormatInspectedNotice(lastInspectReport.ErrorItems[i]));
+            }
+            for (int i = 0; i < lastInspectReport.WarningItems.Count; i++) {
+                sb.AppendLine();
+                sb.Append(InstallerText.Get("PkgLabelWarnings")).Append(": ").Append(FormatInspectedNotice(lastInspectReport.WarningItems[i]));
+            }
+            verifyResultBox.Text = sb.ToString();
+        }
+
+        private static string FormatCertRole(string role)
+        {
+            if (String.IsNullOrEmpty(role)) return "";
+            if (role == "leaf" || role == "pem" || role == "x509" || role == "fsc") {
+                return InstallerText.Get("PkgCertRole_" + role, role);
+            }
+            if (role.StartsWith("chain:", StringComparison.Ordinal)) {
+                return String.Format(CultureInfo.InvariantCulture, InstallerText.Get("PkgCertRole_chain"), role.Substring(6));
+            }
+            if (role.StartsWith("ecu:", StringComparison.Ordinal)) {
+                return String.Format(CultureInfo.InvariantCulture, InstallerText.Get("PkgCertRole_ecu"), role.Substring(4));
+            }
+            return role;
+        }
+
+        private static string FormatInspectedNotice(InspectedNotice item)
+        {
+            if (item == null) return "";
+            string tpl = InstallerText.Get(item.Code, "");
+            if (String.IsNullOrEmpty(tpl) || tpl == item.Code) {
+                return InstallerText.Get("ErrPkgReadFail");
+            }
+            if (item.Args != null && item.Args.Length > 0 && tpl.IndexOf("{0}", StringComparison.Ordinal) >= 0) {
+                try {
+                    object[] objArgs = new object[item.Args.Length];
+                    for (int i = 0; i < item.Args.Length; i++) objArgs[i] = item.Args[i] ?? "";
+                    if (item.Code == "ErrPkgCertInvalid" || item.Code == "ErrPkgCertNotYetValid" ||
+                        item.Code == "ErrPkgCertExpired" || item.Code == "WarnPkgCertSoon" ||
+                        item.Code == "WarnPkgCertUnparsed") {
+                        objArgs[0] = FormatCertRole(item.Args[0]);
+                    }
+                    return String.Format(CultureInfo.InvariantCulture, tpl, objArgs);
+                }
+                catch (FormatException) {
+                    return tpl;
+                }
+            }
+            return tpl;
         }
 
         private Button FlatButton(string text, bool primary)
@@ -447,11 +1273,30 @@ namespace Bridge.SfaPatch
             base.Dispose(disposing);
         }
 
+        private void SetInteractiveButtonsEnabled(bool enabled)
+        {
+            langToggle.Enabled = enabled;
+            headerClose.Enabled = enabled;
+            browse.Enabled = enabled;
+            for (int i = 0; i < 3; i++) tabButtons[i].Enabled = enabled;
+            optApply.Enabled = enabled;
+            optRestore.Enabled = enabled && optimizer.HasAnyBackup() > 0;
+            watchBrowseBtn.Enabled = enabled;
+            watchOpenBtn.Enabled = enabled;
+            settingsSaveBtn.Enabled = enabled;
+            verifyOpenBtn.Enabled = enabled;
+            verifyInspectBtn.Enabled = enabled;
+            if (!enabled) {
+                install.Enabled = false;
+                restore.Enabled = false;
+            }
+        }
+
         internal void Start(string action)
         {
             if (Busy || engine == null) return;
             Busy = true;
-            langToggle.Enabled = headerClose.Enabled = browse.Enabled = install.Enabled = restore.Enabled = false;
+            SetInteractiveButtonsEnabled(false);
             status.ForeColor = TextMuted;
             status.Text = action == "Apply" ? InstallerText.Get("Applying") :
                 action == "Revert" ? InstallerText.Get("Reverting") : InstallerText.Get("Checking");
@@ -461,7 +1306,7 @@ namespace Bridge.SfaPatch
             worker.DoWork += delegate(object sender, DoWorkEventArgs e) { e.Result = activeEngine.Execute(action); };
             worker.RunWorkerCompleted += delegate(object sender, RunWorkerCompletedEventArgs e) {
                 Busy = false;
-                langToggle.Enabled = headerClose.Enabled = browse.Enabled = true;
+                SetInteractiveButtonsEnabled(true);
                 if (e.Error == null) {
                     LastResult = (OperationResult)e.Result;
                 } else {
