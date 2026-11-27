@@ -6,7 +6,7 @@
   - 模块 1–6：ECU 自动/手动 SFA 令牌、SFA 整车包、编程保护令牌（SEM）、Sec4Diag 诊断认证、PSdZ AOS S29 证书；
   - 模块 7–9：安全设码 2.0（`SecureCoding` SCB JSON 与离线 `.ncd` `.zip`）、模块证书校验（`EcuValidation` / IPB 自动续期）、SWT / FSC 导入与缓存边缘钩子；
   - 模块 10–11：`KdsOffline` 部件防盗保护离线导入与释放锁清理、`HddNavFsc` 本地卡/监听目录导航 FSC 注入。
-- **3 标签页离线工作台与跨版本验证**：通过 V1–V14 及扩展变异矩阵（56 项）、`PackageInspector`（69 项）、`IstaOptimizer`（30 项，4 组 41 项 ISTA 4.60 实效键单事务可逆备份还原）、3 标签页无边框 UI 与文案门禁（6540 项，含 Tab 3 ZH/EN/JA 无裁切检查）；并已在本机 `E:\ISTA`（4.60.30.33676）通过 41/41 CLR/JIT、41/41 HKLM 往返还原及 `ISTAGUI.exe`（`PID=72984`）零崩溃启动实测（成品 SHA-256：`bf816104b01608e4f3dccbff98ea42dfbc3b6f7a3785a2114085347a4a5cf6e4`）。
+- **3 标签页离线工作台与跨版本验证**：通过 V1–V14 及扩展变异矩阵（56 项）、`PackageInspector`（69 项）、`IstaOptimizer`（30 项，4 组 41 项 ISTA 4.60 实效键单事务可逆备份还原）、3 标签页无边框 UI 与文案门禁（6540 项，含 Tab 3 ZH/EN/JA 无裁切检查）；并已在本机 `E:\ISTA`（4.60.30.33676）通过 41/41 CLR/JIT、41/41 HKLM 往返还原及 `ISTAGUI.exe`（`PID=34036`）零崩溃启动实测（成品 SHA-256：`7435e5e48620ccbb629fc74904469be3fa4eb8b3e74469a165783991f2ca76db`）。
 
 ## 实车验收与日常工作流步骤
 

@@ -124,7 +124,7 @@ ISTA 4.60 既定では `TherapyPlanModel::InitSwiActionsImmediate` / `InitAdditi
 - **要求ファイル自動エクスポート（`autoExportToWatch`）**：`AuthWindow` 起動前／監視時に要求 JSON を監視フォルダへ自動書き出しするかどうかの切替。
 - **待機タイムアウト（`timeoutSeconds`）**：数値入力またはプリセット（60〜3600 秒範囲クランプ、既定 600 秒）。
 - **言語設定連携（`language`）**：`zh-CN` / `en-US` / `ja-JP` を `settings.json` に保存し、ウィンドウタイトルバー右上の `文/A` 言語切替ボタンと双方向同期させる。
-- **既存フィールド温存と権限透過表示**：`settings.json` 読み込み・書き戻し時には未知フィールド（および `lastIstaPath`）を破壊せず保持し、画面下部に現在解決された `settings.json` パス（管理者昇格ユーザープロファイル考慮）を簡潔に表示する。
+- **既存フィールド温存**：`settings.json` 読み込み・書き戻し時には未知フィールド（および `lastIstaPath`）を破壊せず保持する。
 
 ---
 
@@ -138,13 +138,13 @@ ISTA 4.60 既定では `TherapyPlanModel::InitSwiActionsImmediate` / `InitAdditi
 
 ### 4.2 入力方式と自動種別判定・抽出項目
 
-- **入力方式**：ファイルのドラッグ＆ドロップ、ファイル選択（「開く」：`.json;*.zip;*.xml;*.fsc;*.der;*.cer`）、またはクリップボード等からのテキスト／JSON 直接貼り付け（＋任意の期待 `VIN17` 照合欄）。入力ファイルは 100% 読み取り専用で扱い、一時ファイルや設定を改変しない。
+- **入力方式**：ファイルのドラッグ＆ドロップ、ファイル選択（「ファイル選択」：`.json;*.zip;*.xml;*.fsc;*.der;*.cer;*.crt`）、またはクリップボード等からのテキスト／JSON 直接貼り付け（＋任意の期待 `VIN17` 照合欄）。入力ファイルは 100% 読み取り専用で扱い、一時ファイルや設定を改変しない。
 - **種別ごとの検査項目と抽出サマリー**：
   1. **SFA / KDS / 保護トークン（`.json` / `.zip`）**：`MessageFormatVersion`、`VIN17`、応答ステータス（`Overall` / `Detailed`）、トークン件数、各 ECU 診断アドレス（`0x..`）＋ `Feature` ID 一覧、重複キー／欠落フィールドの有無。KDS オフライン応答 ZIP の場合は全 `.json` エントリの VIN17 一貫性を検査する。
   2. **Sec4Diag CA・SubCA / S29 証明書（`.json`）**：`vin17`、Base64 妥当性、`certificate` および `certificateChain` 各要素をローカル `X509Certificate2` としてパースし、Subject、`NotBefore` / `NotAfter`、および期限ステータスバッジ（`有効` / `7 日以内に期限切れ` / `期限切れ`）を判定する。
   3. **セキュアコーディング 2.0（`.json` SCB 応答、または `.ncd` / SCB `.json` を含む `.zip`）**：`VIN17`、`status`、`signedNcd[]` 内の `BTLD-SGBM-NO` / `CAFD-SGBM-ID` 一覧、または事前計算済み `.ncd` ファイル一覧（件数・CAFD 名・非空サイズ・`fp.xml` 同梱有無）を表示する。
   4. **ECU 証明書検証応答（`.json` / `.zip`）**：`VIN17`、全体ステータス、および返却 ECU 証明書／バインディング項目数を表示する。
-  5. **SWT / FSC 有効化コード（`.xml` / `.fsc` / `.der` / `.cer` / `.zip`）**：XML 内の `vinShort` / `vin`、`ApplicationNo`＋`UpgradeIndex` 組、証明書同梱有無、およびバイナリ FSC（ヘッダ版数・`AppNo/UI`・`VIN7`・末尾 128 バイト RSA-MD5 署名構造）の整合性を検査し、必須要素欠落を報告する。
+  5. **SWT / FSC 有効化コード（`.xml` / `.fsc` / `.der` / `.cer` / `.crt` / `.zip`）**：XML 内の `vinShort` / `vin`、`ApplicationNo`＋`UpgradeIndex` 組、証明書同梱有無、およびバイナリ FSC（ヘッダ版数・`AppNo/UI`・`VIN7`・末尾 128 バイト RSA-MD5 署名構造）の整合性を検査し、必須要素欠落を報告する。
 
 ### 4.3 セキュリティ・境界防御（既存基準と完全統一）
 
@@ -168,13 +168,13 @@ ISTA 4.60 既定では `TherapyPlanModel::InitSwiActionsImmediate` / `InitAdditi
 ヘッダー直下にフラットな 3 タブバー（非選択背景 `#FFFFFF` / 選択文字色 `#1C69D4`＋下部 `2px` `#1C69D4` アンダーラインインジケータ、枠線なし）を配置する：
 
 1. **タブ 1：パッチ（`补丁` / `Patch` / `パッチ`）**
-   - 現行の ISTA パス選択、ステータス＋モジュール対応一覧（フェーズ 2 合流後は 11 行、フェーズ 1 時点では 9 行）＋ライセンスリンク＋「インストール」「復元」ボタンをそのまま維持する。
+   - 現行の ISTA パス選択、ステータス＋モジュール対応一覧（フェーズ 2 合流後は 11 行、フェーズ 1 時点では 9 行）＋ライセンスリンク＋「適用」「復元」ボタンをそのまま維持する。
 2. **タブ 2：最適化（`优化` / `Optimize` / `最適化`）**
    - 4 つの最適化プリセット行（`EnetProgramming` / `OfflineQuickActions` / `DiagnosticEnhancements` / `OfflineHygiene`）をチェックボックス＋現在状態バッジ（`有効` / `未適用` / `一部適用`）＋簡潔な件数表示（例：`2 項目` / `15 項目` 等）付き `TableLayoutPanel`（全行明示 `RowStyles` 固定）で配置する。
-   - 下部アクションバー：「選択を適用（Apply）」「元に戻す（Restore Backups）」を左右均等配置。プロセス実行中（`ISTAGUI.exe` 等）や書き込み権限エラー時は明確な短文ステータスを表示する。
+   - 下部アクションバー：「選択を適用」「元に戻す」を左右均等配置。プロセス実行中（`ISTAGUI.exe` 等）や書き込み権限エラー時は明確な短文ステータスを表示する。
 3. **タブ 3：ツール（`工具` / `Tools` / `ツール`）**
    - **上段カード（認証設定）**：監視フォルダ有効チェックボックス・監視フォルダパス表示＆「参照」「開く」ボタン・自動エクスポートチェックボックス・タイムアウト秒数入力・設定保存ボタン。
-   - **下段カード（応答パッケージ検証）**：期待 VIN17 入力（任意）＋「ファイル選択」／ドラッグ＆ドロップ受け皿（貼り付け欄兼結果表示エリア）＋構造化サマリー表示（種別バッジ・VIN・対象 ID 一覧・期限・合否ステータス色）。
+   - **下段カード（応答パッケージ検証）**：期待 VIN17 入力（任意）＋「ファイル選択」・テキスト貼り付け欄・構造化結果表示エリア＋ヘッダーステータス表示（合否バッジ）。
 
 ウィンドウサイズは文字切れ・ボタン圧迫・見切れをゼロにするため **`600 x 560` 固定サイズ**（DPI スケーリングは既存の `AutoScaleMode.Dpi` 準拠、`MinimumSize = MaximumSize = ClientSize`）とし、全 `TableLayoutPanel` に明示的な絶対値 `RowStyles` を設定してボタン伸縮によるテキスト上下切れを防止する。
 
@@ -188,7 +188,7 @@ ISTA 4.60 既定では `TherapyPlanModel::InitSwiActionsImmediate` / `InitAdditi
 | `OptEnetTitle` | `ENET 网线编程解锁` | `Enable ENET Programming` | `ENET ケーブルプログラミング有効化` |
 | `OptQuickTitle` | `显示隐藏安全与 FSC 入口` | `Show Hidden Security & FSC Actions` | `非表示の安全・FSC メニュー表示` |
 | `OptDiagTitle` | `显示隐藏诊断与未知故障码` | `Show Hidden Diag & Unknown DTCs` | `隠し診断項目・未知故障コード表示` |
-| `OptHygieneTitle` | `纯离线提速与关闭诊断上报` | `Offline Speedup & Mute Telemetry` | `オフライン軽量化・バックエンド抑止` |
+| `OptHygieneTitle` | `纯离线提速与关闭诊断上报` | `Offline Speedup, Mute Reports` | `オフライン高速化・送信抑止` |
 | `OptStateOn` | `✓ 已启用` | `✓ Active` | `✓ 有効` |
 | `OptStateOff` | `— 未启用` | `— Inactive` | `— 未適用` |
 | `OptStatePartial` | `! 部分启用` | `! Partial` | `! 一部適用` |

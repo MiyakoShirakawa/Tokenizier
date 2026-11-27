@@ -635,6 +635,36 @@ internal static class AdapterTests
                 "FilterMatchingFscItems continues past earlier cert-less match to pick valid cert-bearing FSC");
             deny(delegate { ReplyAdapter.ParseFscImport(salapaReq, noCertProvidedXml); },
                 "FilterMatchingFscItems still rejects cert-less match when no cert-bearing candidate exists");
+
+            string shortVin7 = Vin.Substring(Vin.Length - 7);
+            string shortVinPayload = "{\"vin\":\"" + shortVin7 + "\"}";
+            AuthRequest shortVinReq = AuthRequest.Create("FscActivate", shortVinPayload, Encoding.UTF8.GetBytes(shortVinPayload), shortVin7, "FscRequest.json");
+            byte[] vin17DirFscZip = BuildStoredZipBytes(Vin + "/009C0001.fsc", fscBytes9C, Vin + "/cert.der", certDer);
+            string vin17DirFscBundle = "{\"__bridgeBundle\":\"fsc\",\"files\":[{\"name\":\"vin17_nav.zip\",\"b64\":\"" + Convert.ToBase64String(vin17DirFscZip) + "\"}]}";
+            FscImportReplyItem[] shortVinItems = ReplyAdapter.ParseFscImport(shortVinReq, vin17DirFscBundle);
+            verify(shortVinItems != null && shortVinItems.Length == 1 && shortVinItems[0].ApplicationNoHex == "009C",
+                "ParseFscImport with 7-char svin accepts <VIN17>/... .zip FSC bundle via VinMatches");
+
+            byte[] wrongVin17DirFscZip = BuildStoredZipBytes("WBA99999999999999/009C0001.fsc", fscBytes9C, "WBA99999999999999/cert.der", certDer);
+            string wrongVin17DirBundle = "{\"__bridgeBundle\":\"fsc\",\"files\":[{\"name\":\"wrong_vin17_nav.zip\",\"b64\":\"" + Convert.ToBase64String(wrongVin17DirFscZip) + "\"}]}";
+            deny(delegate { ReplyAdapter.ParseFscImport(shortVinReq, wrongVin17DirBundle); },
+                "ParseFscImport with 7-char svin rejects <WrongVIN17>/... .zip FSC bundle");
+
+            string topReqCertPayload = "{\"vin\":\"" + Vin + "\",\"requireCert\":true}";
+            AuthRequest topReqCert = AuthRequest.Create("FscActivate", topReqCertPayload, Encoding.UTF8.GetBytes(topReqCertPayload), Vin, "FscRequest.json");
+            deny(delegate { ReplyAdapter.ParseFscImport(topReqCert, noCertProvidedXml); },
+                "ParseFscImport rejects cert-less XML when top-level requireCert=true");
+
+            string mixedCertDupBundle = "{\"__bridgeBundle\":\"fsc\",\"files\":[{\"name\":\"00_nocert.xml\",\"b64\":\"" + Convert.ToBase64String(Encoding.UTF8.GetBytes(noCertProvidedXml)) + "\"},{\"name\":\"zz_withcert.xml\",\"b64\":\"" + Convert.ToBase64String(Encoding.UTF8.GetBytes(validXml)) + "\"}]}";
+            FscImportReplyItem[] reqCertMixed = ReplyAdapter.ParseFscImport(topReqCert, mixedCertDupBundle);
+            verify(reqCertMixed != null && reqCertMixed.Length == 1 && reqCertMixed[0].CertBytes != null && reqCertMixed[0].CertBytes.Length > 0,
+                "ParseFscImport with top-level requireCert=true picks cert-bearing duplicate over earlier cert-less XML");
+
+            string noReqCertPayload = "{\"vin\":\"" + Vin + "\"}";
+            AuthRequest noReqCert = AuthRequest.Create("FscActivate", noReqCertPayload, Encoding.UTF8.GetBytes(noReqCertPayload), Vin, "FscRequest.json");
+            FscImportReplyItem[] optCertMixed = ReplyAdapter.ParseFscImport(noReqCert, mixedCertDupBundle);
+            verify(optCertMixed != null && optCertMixed.Length == 1 && optCertMixed[0].CertBytes != null && optCertMixed[0].CertBytes.Length > 0,
+                "FilterMatchingFscItems prefers later cert-bearing duplicate even when requireCert is absent");
         }
         finally { rsa.Dispose(); }
 
