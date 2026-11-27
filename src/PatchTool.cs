@@ -2149,7 +2149,8 @@ internal static class PatchTool
                 TypeDefinition helper = Types(helperModule.Types).Single(t => t.FullName == EntryType);
                 try {
                     foreach (string name in assemblyFiles) {
-                        string path = name == "RheingoldSessionController.dll" ? Path.GetFullPath(args[4]) : Path.Combine(input, name);
+                        string candidate = name == "RheingoldSessionController.dll" ? Path.GetFullPath(args[4]) : Path.Combine(input, name);
+                        string path = File.Exists(candidate) ? candidate : Path.Combine(Path.GetFullPath(args[3]), name);
                         if (!File.Exists(path)) continue;
                         ModuleDefinition mod = ModuleDefinition.ReadModule(path, reader);
                         if (mod.AssemblyReferences.Any(r => r.Name == "Bridge.IstaManualAuth")) {

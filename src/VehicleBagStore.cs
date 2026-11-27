@@ -441,6 +441,23 @@ namespace Bridge.IstaManualAuth
             return results.ToArray();
         }
 
+        internal static string[] GetExistingBagDirectories(string vin)
+        {
+            string cleanVin = NormalizeVin(vin);
+            if (!IsValidVin17(cleanVin)) return new string[0];
+            List<string> dirs = new List<string>();
+            foreach (string bagsRoot in GetReadableRoots()) {
+                string bagDir = Path.Combine(bagsRoot, cleanVin);
+                if (!Directory.Exists(bagDir)) continue;
+                try {
+                    WorkbenchStorage.EnsureChildPathSafe(bagsRoot, bagDir);
+                    dirs.Add(bagDir);
+                }
+                catch (Exception) { }
+            }
+            return dirs.ToArray();
+        }
+
         private static IList<string> GetReadableRoots()
         {
             List<string> roots = new List<string>();
@@ -460,8 +477,7 @@ namespace Bridge.IstaManualAuth
                 string bagDir = Path.Combine(bagsRoot, cleanVin);
                 if (!Directory.Exists(bagDir)) continue;
                 try {
-                    WorkbenchStorage.EnsureChildPathSafe(bagsRoot, bagDir);
-                    DeleteDirectoryFilesOnly(bagDir);
+                    WorkbenchStorage.DeleteDirectoryTreeSafe(bagsRoot, bagDir);
                     clearedAny = true;
                 }
                 catch (Exception) { }
@@ -523,7 +539,7 @@ namespace Bridge.IstaManualAuth
                                 }
                             }
                         }
-                        byte[] raw = File.ReadAllBytes(files[i]);
+                        byte[] raw = WorkbenchStorage.ReadFileBytesSafe(Path.GetDirectoryName(files[i]), files[i], MaxPayloadBytes);
                         ZipArchiveEntry entry = za.CreateEntry(entryName);
                         using (Stream es = entry.Open()) {
                             es.Write(raw, 0, raw.Length);
@@ -816,8 +832,8 @@ namespace Bridge.IstaManualAuth
             string manifestPath = Path.Combine(bagDir, ManifestName);
             if (!File.Exists(manifestPath)) return summary;
             try {
-                WorkbenchStorage.EnsureChildPathSafe(bagDir, manifestPath);
-                string raw = File.ReadAllText(manifestPath, new UTF8Encoding(false, true));
+                byte[] rawBytes = WorkbenchStorage.ReadFileBytesSafe(bagDir, manifestPath, 262144);
+                string raw = new UTF8Encoding(false, true).GetString(rawBytes);
                 JsonObject obj = StrictJson.ParseObject(raw);
                 JsonNode updatedNode = obj["updatedUtc"];
                 DateTime parsedUpdated;
@@ -832,7 +848,10 @@ namespace Bridge.IstaManualAuth
                         if (itemObj == null) continue;
                         string fn = itemObj["fileName"] != null ? itemObj["fileName"].AsString() : null;
                         string safeFn = SanitizeFileName(fn);
-                        if (String.IsNullOrEmpty(safeFn) || !File.Exists(Path.Combine(bagDir, safeFn))) continue;
+                        string itemPath = String.IsNullOrEmpty(safeFn) ? null : Path.Combine(bagDir, safeFn);
+                        if (String.IsNullOrEmpty(itemPath) || !File.Exists(itemPath)) continue;
+                        FileInfo itemFi = new FileInfo(itemPath);
+                        if (!itemFi.Exists || itemFi.Length <= 0 || itemFi.Length > MaxPayloadBytes || (itemFi.Attributes & FileAttributes.ReparsePoint) != 0) continue;
 
                         InspectedPackageKind kind = InspectedPackageKind.Unknown;
                         JsonNode kindNode = itemObj["kind"];
@@ -899,17 +918,8 @@ namespace Bridge.IstaManualAuth
 
         private static void DeleteDirectoryFilesOnly(string dir)
         {
-            string[] files = Directory.GetFiles(dir);
-            for (int i = 0; i < files.Length; i++) {
-                WorkbenchStorage.EnsureChildPathSafe(dir, files[i]);
-                File.Delete(files[i]);
-            }
-            string[] subs = Directory.GetDirectories(dir);
-            for (int i = 0; i < subs.Length; i++) {
-                WorkbenchStorage.EnsureChildPathSafe(dir, subs[i]);
-                DeleteDirectoryFilesOnly(subs[i]);
-            }
-            Directory.Delete(dir, false);
+            string parent = Path.GetDirectoryName(Path.GetFullPath(dir));
+            WorkbenchStorage.DeleteDirectoryTreeSafe(String.IsNullOrEmpty(parent) ? dir : parent, dir);
         }
 
         private static byte[] ReadBoundedArchiveEntry(ZipArchiveEntry entry, int maxBytes)

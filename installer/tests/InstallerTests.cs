@@ -555,6 +555,8 @@ internal static class InstallerTests
         MockIstaLauncher mockLauncher=new MockIstaLauncher();
         string path=Fixture();InstallerWindow window=new InstallerWindow(path,mockOpt,mockLauncher);
         window.ExecutablePathOverrideForTest=Path.Combine(stage,@"release\ISTA离线工作台.exe");
+        Check(Directory.Exists(WorkbenchStorage.RecentRequestsRoot),
+            "InstallerWindow startup ensures RecentRequests directory exists");
         Exception failure=null;int phase=0;
         DateTime limit=DateTime.UtcNow.AddSeconds(45);
         System.Windows.Forms.Timer timer=new System.Windows.Forms.Timer {Interval=100};
@@ -624,14 +626,18 @@ internal static class InstallerTests
                         Button delB=Controls(window).OfType<Button>().Single(b=>b.Text==InstallerText.Get("BagDeleteBtn"));
                         Button clrB=Controls(window).OfType<Button>().Single(b=>b.Text==InstallerText.Get("BagClearAllBtn"));
                         Button openB=Controls(window).OfType<Button>().Single(b=>b.Text==InstallerText.Get("BagOpenDirBtn"));
+                        LinkLabel noticeL=Controls(window).OfType<LinkLabel>().FirstOrDefault(ll=>ll.Text==InstallerText.Get("Notices"));
+                        Label bagStLbl=Controls(window).OfType<Label>().FirstOrDefault(l=>l.Text.StartsWith("✓ ",StringComparison.Ordinal));
                         Check(TextRenderer.MeasureText(launchB.Text,launchB.Font).Width+10<=launchB.ClientSize.Width &&
                             TextRenderer.MeasureText(addB.Text,addB.Font).Width+10<=addB.ClientSize.Width &&
                             TextRenderer.MeasureText(pasteB.Text,pasteB.Font).Width+10<=pasteB.ClientSize.Width &&
                             TextRenderer.MeasureText(expB.Text,expB.Font).Width+10<=expB.ClientSize.Width &&
                             TextRenderer.MeasureText(delB.Text,delB.Font).Width+10<=delB.ClientSize.Width &&
                             TextRenderer.MeasureText(clrB.Text,clrB.Font).Width+10<=clrB.ClientSize.Width &&
-                            TextRenderer.MeasureText(openB.Text,openB.Font).Width+10<=openB.ClientSize.Width,
-                            "Workbench buttons fit without clipping in "+code);
+                            TextRenderer.MeasureText(openB.Text,openB.Font).Width+10<=openB.ClientSize.Width &&
+                            noticeL!=null && TextRenderer.MeasureText(noticeL.Text,noticeL.Font).Width<=noticeL.ClientSize.Width &&
+                            (bagStLbl==null || bagStLbl.Width>=500),
+                            "Workbench buttons and status row fit without clipping in "+code);
                         if(code=="en-US") {
                             Check(window.Text=="ISTA Offline Workbench" && InstallerSettings.Load().Language=="en-US" &&
                                 Controls(window).OfType<Button>().Any(b=>b.Text=="Verify") &&
@@ -735,6 +741,11 @@ internal static class InstallerTests
                     Button optRestoreBtn=Controls(window).OfType<Button>().Single(b=>b.Text==InstallerText.Get("OptRestore"));
                     Check(optRestoreBtn.Enabled && Controls(window).OfType<Label>().Any(l=>l.Text==InstallerText.Get("ErrOptBackupCorrupt")),
                         "Corrupt optimization backup keeps Restore enabled and surfaces ErrOptBackupCorrupt");
+                    window.SelectTab(2);
+                    CheckBox restoreOptChk=Controls(window).OfType<CheckBox>().Single(cb=>cb.Text==InstallerText.Get("DeployChkRestoreOpt"));
+                    Check(restoreOptChk.Enabled && !restoreOptChk.Checked,
+                        "Corrupt optimization backup does not auto-check sync restore without user confirmation");
+                    window.SelectTab(3);
                     window.AutoConfirmCorruptBackupResetForTest=true;
                     window.TriggerOptimizeRestoreForTest();
                     Check(!File.Exists(optBackupPath) && !optRestoreBtn.Enabled,
@@ -767,8 +778,9 @@ internal static class InstallerTests
                     Check(!Controls(window.ActiveCapsule).OfType<Button>().Any(b=>b.Text=="×"),"CapsuleWindow omits ambiguous close button");
                     WorkbenchRuntimeStatus.RecordAutoFeedForProcess(mockLauncher.LastWatcher.ProcessId,"WBA12345678901234","SfaToken");
                     window.ActiveCapsule.PollNowForTest();
-                    Check(window.ActiveCapsule.LastStatus!=null && window.ActiveCapsule.LastStatus.AutoFeedCount==1,
-                        "CapsuleWindow live-reads ISTA process auto-feed status");
+                    Check(window.ActiveCapsule.LastStatus!=null && window.ActiveCapsule.LastStatus.AutoFeedCount==1 &&
+                        Controls(window.ActiveCapsule).OfType<Label>().Any(l=>l.Text.Contains(InstallerText.LocalizeRuntimeKind("SfaToken")) && !l.Text.Contains("SfaToken")),
+                        "CapsuleWindow live-reads ISTA process auto-feed status with localized kind");
                     SaveControlBitmap(window.ActiveCapsule,"installer-capsule.png");
                     Controls(window.ActiveCapsule).OfType<Button>().Single(b=>b.Text==InstallerText.Get("CapsuleExpandBtn")).PerformClick();
                     Check(window.Visible && window.ActiveCapsule==null,"Capsule Expand restores Workbench");

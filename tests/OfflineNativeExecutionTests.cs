@@ -1262,6 +1262,22 @@ internal static class OfflineNativeExecutionTests
                 try { if (!hadVinBagDir && Directory.Exists(vinBagDir) && Directory.GetFiles(vinBagDir).Length == 0) Directory.Delete(vinBagDir, false); } catch (Exception) { }
             }
 
+            string userVinBagDir = Path.Combine(root, "workbench", "UserVehicleBags", Vin);
+            bool hadUserVinBagDir = Directory.Exists(userVinBagDir);
+            string userBagFile = Path.Combine(userVinBagDir, "test_user_ref_9c.xml");
+            try {
+                Directory.CreateDirectory(userVinBagDir);
+                File.WriteAllText(userBagFile, xml9C1, new UTF8Encoding(false));
+                int cacheBeforeUserBag = cacheWrites;
+                string refUserBagRes = (string)Invoke(fscSvc, "RefreshRefurbishFscCodesInCache", "009C", "0001", "REF");
+                verify(String.IsNullOrEmpty(refUserBagRes) && cacheWrites > cacheBeforeUserBag && !backendSwtCalled,
+                    "RefreshRefurbishFscCodesInCache REF auto-feeds from UserVehicleBagsRoot cleanly");
+            }
+            finally {
+                try { if (File.Exists(userBagFile)) File.Delete(userBagFile); } catch (Exception) { }
+                try { if (!hadUserVinBagDir && Directory.Exists(userVinBagDir) && Directory.GetFiles(userVinBagDir).Length == 0) Directory.Delete(userVinBagDir, false); } catch (Exception) { }
+            }
+
             int cacheBeforeAll = cacheWrites;
             using (StartBinaryWatchDropper(watchDir, Path.Combine(watchDir, "hu_stage2.zip"),
                 BuildZipBytes(new Dictionary<string, byte[]> {

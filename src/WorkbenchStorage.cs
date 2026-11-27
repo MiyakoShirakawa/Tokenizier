@@ -8,6 +8,7 @@ using System.Runtime.InteropServices;
 using System.Security.AccessControl;
 using System.Security.Principal;
 using System.Text;
+using Microsoft.Win32.SafeHandles;
 
 namespace Bridge.IstaManualAuth
 {
@@ -43,6 +44,56 @@ namespace Bridge.IstaManualAuth
 
         [DllImport("kernel32.dll")]
         private static extern IntPtr LocalFree(IntPtr memory);
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct BY_HANDLE_FILE_INFORMATION
+        {
+            public uint FileAttributes;
+            public System.Runtime.InteropServices.ComTypes.FILETIME CreationTime;
+            public System.Runtime.InteropServices.ComTypes.FILETIME LastAccessTime;
+            public System.Runtime.InteropServices.ComTypes.FILETIME LastWriteTime;
+            public uint VolumeSerialNumber;
+            public uint FileSizeHigh;
+            public uint FileSizeLow;
+            public uint NumberOfLinks;
+            public uint FileIndexHigh;
+            public uint FileIndexLow;
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct FILE_DISPOSITION_INFO
+        {
+            public byte DeleteFile;
+        }
+
+        [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+        private static extern SafeFileHandle CreateFileW(
+            string lpFileName,
+            uint dwDesiredAccess,
+            uint dwShareMode,
+            IntPtr lpSecurityAttributes,
+            uint dwCreationDisposition,
+            uint dwFlagsAndAttributes,
+            IntPtr hTemplateFile);
+
+        [DllImport("kernel32.dll", SetLastError = true)]
+        private static extern bool GetFileInformationByHandle(
+            SafeFileHandle hFile,
+            out BY_HANDLE_FILE_INFORMATION lpFileInformation);
+
+        [DllImport("kernel32.dll", SetLastError = true)]
+        private static extern bool SetFileInformationByHandle(
+            SafeFileHandle hFile,
+            int FileInformationClass,
+            ref FILE_DISPOSITION_INFO lpFileInformation,
+            uint dwBufferSize);
+
+        [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+        private static extern uint GetFinalPathNameByHandleW(
+            SafeFileHandle hFile,
+            StringBuilder lpszFilePath,
+            uint cchFilePath,
+            uint dwFlags);
 
         internal static string WorkbenchRoot
         {
@@ -234,6 +285,186 @@ namespace Bridge.IstaManualAuth
                     if (File.Exists(temp)) File.Delete(temp);
                 }
                 catch (Exception) { }
+            }
+        }
+
+        internal static SafeFileHandle PinNoReparseDirectory(string dirPath)
+        {
+            RejectReparseAncestors(dirPath);
+            SafeFileHandle handle = CreateFileW(dirPath, 0x00100081u, 3u, IntPtr.Zero, 3u, 0x02200000u, IntPtr.Zero);
+            if (handle.IsInvalid) {
+                int err = Marshal.GetLastWin32Error();
+                handle.Dispose();
+                throw new Win32Exception(err);
+            }
+            BY_HANDLE_FILE_INFORMATION info;
+            if (!GetFileInformationByHandle(handle, out info)) {
+                int err = Marshal.GetLastWin32Error();
+                handle.Dispose();
+                throw new Win32Exception(err);
+            }
+            if ((info.FileAttributes & 0x400u) != 0 || (info.FileAttributes & 0x10u) == 0) {
+                handle.Dispose();
+                throw new IOException("Target directory is invalid or a reparse point.");
+            }
+            return handle;
+        }
+
+        internal static string GetFinalPathStrict(SafeFileHandle handle)
+        {
+            StringBuilder sb = new StringBuilder(1024);
+            uint len = GetFinalPathNameByHandleW(handle, sb, (uint)sb.Capacity, 0u);
+            if (len == 0) throw new Win32Exception(Marshal.GetLastWin32Error());
+            if (len >= sb.Capacity) {
+                sb = new StringBuilder((int)len + 16);
+                len = GetFinalPathNameByHandleW(handle, sb, (uint)sb.Capacity, 0u);
+                if (len == 0 || len >= sb.Capacity) throw new IOException("Final path resolution failed.");
+            }
+            return sb.ToString();
+        }
+
+        internal static void VerifyHandleInsideRoot(SafeFileHandle rootHandle, SafeFileHandle childHandle)
+        {
+            string rootFinal = GetFinalPathStrict(rootHandle).TrimEnd(Path.DirectorySeparatorChar);
+            string childFinal = GetFinalPathStrict(childHandle);
+            if (!String.Equals(rootFinal, childFinal, StringComparison.OrdinalIgnoreCase) &&
+                !childFinal.StartsWith(rootFinal + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase)) {
+                throw new IOException("Resolved handle escaped protected root directory.");
+            }
+        }
+
+        internal static byte[] ReadFileBytesSafe(string rootDir, string filePath, int maxBytes)
+        {
+            EnsureChildPathSafe(rootDir, filePath);
+            using (SafeFileHandle rootPin = PinNoReparseDirectory(rootDir))
+            using (SafeFileHandle fileHandle = CreateFileW(filePath, 0x80000000u, 1u, IntPtr.Zero, 3u, 0x00200000u, IntPtr.Zero)) {
+                if (fileHandle.IsInvalid) {
+                    int err = Marshal.GetLastWin32Error();
+                    throw new Win32Exception(err);
+                }
+                BY_HANDLE_FILE_INFORMATION info;
+                if (!GetFileInformationByHandle(fileHandle, out info)) {
+                    throw new Win32Exception(Marshal.GetLastWin32Error());
+                }
+                if ((info.FileAttributes & 0x400u) != 0 || (info.FileAttributes & 0x10u) != 0) {
+                    throw new IOException("Target file is a directory or reparse point.");
+                }
+                VerifyHandleInsideRoot(rootPin, fileHandle);
+                ulong size = ((ulong)info.FileSizeHigh << 32) | info.FileSizeLow;
+                if (size == 0 || size > (ulong)maxBytes) {
+                    throw new IOException("File size exceeds allowed bounds.");
+                }
+                using (FileStream fs = new FileStream(fileHandle, FileAccess.Read, 8192, false))
+                using (MemoryStream ms = new MemoryStream((int)size)) {
+                    byte[] buf = new byte[8192];
+                    int read;
+                    while ((read = fs.Read(buf, 0, buf.Length)) > 0) {
+                        if (ms.Length + read > maxBytes) throw new IOException("File exceeded bound during read.");
+                        ms.Write(buf, 0, read);
+                    }
+                    return ms.ToArray();
+                }
+            }
+        }
+
+        internal static bool DeleteFileSafe(string rootDir, string filePath)
+        {
+            EnsureChildPathSafe(rootDir, filePath);
+            using (SafeFileHandle rootPin = PinNoReparseDirectory(rootDir))
+            using (SafeFileHandle fileHandle = CreateFileW(filePath, 0x00010080u, 7u, IntPtr.Zero, 3u, 0x00200000u, IntPtr.Zero)) {
+                if (fileHandle.IsInvalid) {
+                    int err = Marshal.GetLastWin32Error();
+                    if (err == 2 || err == 3) return false;
+                    throw new Win32Exception(err);
+                }
+                BY_HANDLE_FILE_INFORMATION info;
+                if (!GetFileInformationByHandle(fileHandle, out info)) {
+                    throw new Win32Exception(Marshal.GetLastWin32Error());
+                }
+                if ((info.FileAttributes & 0x400u) != 0 || (info.FileAttributes & 0x10u) != 0) {
+                    throw new IOException("Refusing to unlink reparse point or directory.");
+                }
+                VerifyHandleInsideRoot(rootPin, fileHandle);
+                FILE_DISPOSITION_INFO disp = new FILE_DISPOSITION_INFO { DeleteFile = 1 };
+                if (!SetFileInformationByHandle(fileHandle, 4, ref disp, 1u)) {
+                    throw new Win32Exception(Marshal.GetLastWin32Error());
+                }
+                return true;
+            }
+        }
+
+        internal static void DeleteDirectoryTreeSafe(string rootDir, string dirPath)
+        {
+            EnsureChildPathSafe(rootDir, dirPath);
+            using (SafeFileHandle rootPin = PinNoReparseDirectory(rootDir)) {
+                DeleteDirectoryUnderPinnedParent(rootPin, dirPath);
+            }
+        }
+
+        private static void DeleteDirectoryUnderPinnedParent(SafeFileHandle parentPin, string dirPath)
+        {
+            string[] subDirs;
+            using (SafeFileHandle dirPin = CreateFileW(dirPath, 0x00100081u, 3u, IntPtr.Zero, 3u, 0x02200000u, IntPtr.Zero)) {
+                if (dirPin.IsInvalid) {
+                    int err = Marshal.GetLastWin32Error();
+                    if (err == 2 || err == 3) return;
+                    throw new Win32Exception(err);
+                }
+                BY_HANDLE_FILE_INFORMATION info;
+                if (!GetFileInformationByHandle(dirPin, out info)) {
+                    throw new Win32Exception(Marshal.GetLastWin32Error());
+                }
+                if ((info.FileAttributes & 0x400u) != 0 || (info.FileAttributes & 0x10u) == 0) {
+                    throw new IOException("Target directory is not a valid physical directory.");
+                }
+                VerifyHandleInsideRoot(parentPin, dirPin);
+                string[] files = Directory.GetFiles(dirPath);
+                for (int i = 0; i < files.Length; i++) {
+                    EnsureChildPathSafe(dirPath, files[i]);
+                    using (SafeFileHandle childHandle = CreateFileW(files[i], 0x00010080u, 7u, IntPtr.Zero, 3u, 0x00200000u, IntPtr.Zero)) {
+                        if (childHandle.IsInvalid) {
+                            int cerr = Marshal.GetLastWin32Error();
+                            if (cerr == 2 || cerr == 3) continue;
+                            throw new Win32Exception(cerr);
+                        }
+                        BY_HANDLE_FILE_INFORMATION cinfo;
+                        if (!GetFileInformationByHandle(childHandle, out cinfo)) {
+                            throw new Win32Exception(Marshal.GetLastWin32Error());
+                        }
+                        if ((cinfo.FileAttributes & 0x400u) != 0 || (cinfo.FileAttributes & 0x10u) != 0) {
+                            throw new IOException("Child entry is a reparse point or directory.");
+                        }
+                        VerifyHandleInsideRoot(dirPin, childHandle);
+                        FILE_DISPOSITION_INFO cdisp = new FILE_DISPOSITION_INFO { DeleteFile = 1 };
+                        if (!SetFileInformationByHandle(childHandle, 4, ref cdisp, 1u)) {
+                            throw new Win32Exception(Marshal.GetLastWin32Error());
+                        }
+                    }
+                }
+                subDirs = Directory.GetDirectories(dirPath);
+                for (int i = 0; i < subDirs.Length; i++) {
+                    EnsureChildPathSafe(dirPath, subDirs[i]);
+                    DeleteDirectoryUnderPinnedParent(dirPin, subDirs[i]);
+                }
+            }
+            using (SafeFileHandle delDirHandle = CreateFileW(dirPath, 0x00010080u, 7u, IntPtr.Zero, 3u, 0x02200000u, IntPtr.Zero)) {
+                if (delDirHandle.IsInvalid) {
+                    int derr = Marshal.GetLastWin32Error();
+                    if (derr == 2 || derr == 3) return;
+                    throw new Win32Exception(derr);
+                }
+                BY_HANDLE_FILE_INFORMATION dinfo;
+                if (!GetFileInformationByHandle(delDirHandle, out dinfo)) {
+                    throw new Win32Exception(Marshal.GetLastWin32Error());
+                }
+                if ((dinfo.FileAttributes & 0x400u) != 0 || (dinfo.FileAttributes & 0x10u) == 0) {
+                    throw new IOException("Target directory became a reparse point.");
+                }
+                VerifyHandleInsideRoot(parentPin, delDirHandle);
+                FILE_DISPOSITION_INFO ddisp = new FILE_DISPOSITION_INFO { DeleteFile = 1 };
+                if (!SetFileInformationByHandle(delDirHandle, 4, ref ddisp, 1u)) {
+                    throw new Win32Exception(Marshal.GetLastWin32Error());
+                }
             }
         }
     }
@@ -460,18 +691,13 @@ namespace Bridge.IstaManualAuth
                 try {
                     string root = WorkbenchStorage.RecentRequestsRoot;
                     string reqPath = Path.Combine(root, id + ".req");
-                    WorkbenchStorage.EnsureChildPathSafe(root, reqPath);
-                    FileInfo fi = new FileInfo(reqPath);
-                    if (!fi.Exists || fi.Length <= 0 || fi.Length > MaxPayloadBytes || (fi.Attributes & FileAttributes.ReparsePoint) != 0) {
-                        return false;
-                    }
+                    byte[] bytes = WorkbenchStorage.ReadFileBytesSafe(root, reqPath, MaxPayloadBytes);
                     string fullDest = Path.GetFullPath(destinationPath.Trim());
                     WorkbenchStorage.RejectReparseAncestors(fullDest);
                     string parent = Path.GetDirectoryName(fullDest);
                     if (!String.IsNullOrEmpty(parent) && !Directory.Exists(parent)) {
                         Directory.CreateDirectory(parent);
                     }
-                    byte[] bytes = File.ReadAllBytes(fi.FullName);
                     WorkbenchStorage.WriteProtectedFileAtomic(parent ?? Path.GetPathRoot(fullDest), fullDest, bytes);
                     return true;
                 }
@@ -488,12 +714,8 @@ namespace Bridge.IstaManualAuth
                 try {
                     string root = WorkbenchStorage.RecentRequestsRoot;
                     string reqPath = Path.Combine(root, id + ".req");
-                    WorkbenchStorage.EnsureChildPathSafe(root, reqPath);
-                    FileInfo fi = new FileInfo(reqPath);
-                    if (!fi.Exists || fi.Length <= 0 || fi.Length > MaxPayloadBytes || (fi.Attributes & FileAttributes.ReparsePoint) != 0) {
-                        return null;
-                    }
-                    return File.ReadAllText(fi.FullName, new UTF8Encoding(false, true));
+                    byte[] bytes = WorkbenchStorage.ReadFileBytesSafe(root, reqPath, MaxPayloadBytes);
+                    return new UTF8Encoding(false, true).GetString(bytes);
                 }
                 catch (Exception) {
                     return null;
@@ -507,14 +729,14 @@ namespace Bridge.IstaManualAuth
                 string root = WorkbenchStorage.RecentRequestsRoot;
                 if (!Directory.Exists(root)) return;
                 try {
-                    WorkbenchStorage.RejectReparseAncestors(root);
-                    string[] files = Directory.GetFiles(root);
-                    for (int i = 0; i < files.Length; i++) {
-                        try {
-                            WorkbenchStorage.EnsureChildPathSafe(root, files[i]);
-                            File.Delete(files[i]);
+                    using (WorkbenchStorage.PinNoReparseDirectory(root)) {
+                        string[] files = Directory.GetFiles(root);
+                        for (int i = 0; i < files.Length; i++) {
+                            try {
+                                WorkbenchStorage.DeleteFileSafe(root, files[i]);
+                            }
+                            catch (Exception) { }
                         }
-                        catch (Exception) { }
                     }
                 }
                 catch (Exception) { }
@@ -524,19 +746,18 @@ namespace Bridge.IstaManualAuth
         private static IList<RecentRequestEntry> ListRecentInternal(string root)
         {
             List<RecentRequestEntry> items = new List<RecentRequestEntry>();
-            string[] metas = Directory.GetFiles(root, "*.meta.json");
-            for (int i = 0; i < metas.Length; i++) {
-                try {
-                    WorkbenchStorage.EnsureChildPathSafe(root, metas[i]);
-                    FileInfo mfi = new FileInfo(metas[i]);
-                    if (!mfi.Exists || mfi.Length <= 0 || mfi.Length > 16384 || (mfi.Attributes & FileAttributes.ReparsePoint) != 0) continue;
-                    JsonObject obj = StrictJson.ParseObject(File.ReadAllText(mfi.FullName, new UTF8Encoding(false, true)));
-                    string id = obj["id"] != null ? obj["id"].AsString() : null;
-                    if (!IsValidId(id)) continue;
-                    string reqPath = Path.Combine(root, id + ".req");
-                    WorkbenchStorage.EnsureChildPathSafe(root, reqPath);
-                    FileInfo rfi = new FileInfo(reqPath);
-                    if (!rfi.Exists || rfi.Length <= 0 || rfi.Length > MaxPayloadBytes || (rfi.Attributes & FileAttributes.ReparsePoint) != 0) continue;
+            using (WorkbenchStorage.PinNoReparseDirectory(root)) {
+                string[] metas = Directory.GetFiles(root, "*.meta.json");
+                for (int i = 0; i < metas.Length; i++) {
+                    try {
+                        byte[] metaBytes = WorkbenchStorage.ReadFileBytesSafe(root, metas[i], 16384);
+                        JsonObject obj = StrictJson.ParseObject(new UTF8Encoding(false, true).GetString(metaBytes));
+                        string id = obj["id"] != null ? obj["id"].AsString() : null;
+                        if (!IsValidId(id)) continue;
+                        string reqPath = Path.Combine(root, id + ".req");
+                        WorkbenchStorage.EnsureChildPathSafe(root, reqPath);
+                        FileInfo rfi = new FileInfo(reqPath);
+                        if (!rfi.Exists || rfi.Length <= 0 || rfi.Length > MaxPayloadBytes || (rfi.Attributes & FileAttributes.ReparsePoint) != 0) continue;
 
                     DateTime created = DateTime.MinValue;
                     string createdStr = obj["createdUtc"] != null ? obj["createdUtc"].AsString() : null;
@@ -555,8 +776,9 @@ namespace Bridge.IstaManualAuth
                         CreatedUtc = created,
                         ByteCount = byteLen.HasValue ? (int)byteLen.Value : (int)rfi.Length
                     });
+                    }
+                    catch (Exception) { }
                 }
-                catch (Exception) { }
             }
             items.Sort(delegate(RecentRequestEntry a, RecentRequestEntry b) {
                 int cmp = b.CreatedUtc.CompareTo(a.CreatedUtc);
@@ -581,8 +803,7 @@ namespace Bridge.IstaManualAuth
                 string p = Path.Combine(root, id + suffix);
                 try {
                     if (File.Exists(p)) {
-                        WorkbenchStorage.EnsureChildPathSafe(root, p);
-                        File.Delete(p);
+                        WorkbenchStorage.DeleteFileSafe(root, p);
                     }
                 }
                 catch (Exception) { }

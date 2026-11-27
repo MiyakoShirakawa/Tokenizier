@@ -244,7 +244,7 @@ namespace Bridge.SfaPatch
                 case "PkgKind_ProgrammingProtection": zh = "编程保护令牌"; en = "Programming Protection"; ja = "保護トークン"; break;
                 case "PkgKind_Sec4Diag": zh = "Sec4Diag 诊断证书"; en = "Sec4Diag Certificate"; ja = "Sec4Diag 診断証明書"; break;
                 case "PkgKind_SecureCodingJson": zh = "安全设码响应"; en = "Secure Coding Response"; ja = "セキュアコーディング応答"; break;
-                case "PkgKind_SecureCodingNcdZip": zh = "安全设码离线包"; en = "Offline Coding Archive"; ja = "オフラインコーディングパッケージ"; break;
+                case "PkgKind_SecureCodingNcdZip": zh = "安全设码离线包"; en = "Offline Coding Archive"; ja = "セキュア設碼パッケージ"; break;
                 case "PkgKind_EcuValidation": zh = "ECU 模块证书响应"; en = "ECU Cert Validation"; ja = "ECU 証明書検証応答"; break;
                 case "PkgKind_FscSwt": zh = "FSC / SWT 激活码"; en = "FSC / SWT Activation"; ja = "FSC / SWT 有効化コード"; break;
                 case "PkgKind_KdsOffline": zh = "KDS 离线防盗响应"; en = "KDS Offline"; ja = "KDS オフライン応答"; break;
@@ -349,6 +349,36 @@ namespace Bridge.SfaPatch
             if (currentLang == "ja-JP") return ja;
             return zh;
         }
+
+        internal static string LocalizeRuntimeKind(string rawKind)
+        {
+            if (String.IsNullOrWhiteSpace(rawKind)) return String.Empty;
+            switch (rawKind.Trim()) {
+                case "SecureToken":
+                case "SfaToken":
+                case "SfaNewFeature":
+                case "SfaPackage":
+                    return Get("BagPill_Sfa");
+                case "ProgrammingProtection":
+                    return Get("BagPill_Prot");
+                case "Sec4Diag":
+                    return Get("BagPill_Diag");
+                case "SecureCoding":
+                    return Get("BagPill_Coding");
+                case "EcuValidation":
+                    return Get("BagPill_Ecu");
+                case "FscActivate":
+                case "ActivateHeadUnit":
+                case "HddDownloadFsc":
+                    return Get("BagPill_Fsc");
+                case "KdsOffline":
+                    return Get("BagPill_Kds");
+                case "HddNavFsc":
+                    return "HDD FSC";
+                default:
+                    return rawKind.Trim();
+            }
+        }
     }
 
     internal sealed class InstallerWindow : Form
@@ -416,6 +446,7 @@ namespace Bridge.SfaPatch
 
         private CapsuleWindow activeCapsule;
         private bool closingFromCapsule;
+        private bool parentClosing;
 
         private readonly CheckBox chkWatchEnabled, chkAutoExport;
         private readonly TextBox watchDirBox, timeoutBox;
@@ -655,10 +686,11 @@ namespace Bridge.SfaPatch
             wbOuter.Controls.Add(bagAlertPanel, 0, 2);
 
             Panel bagCard = new Panel { Dock = DockStyle.Fill, BackColor = Color.White, Padding = new Padding(14, 10, 14, 10), Margin = Padding.Empty };
-            TableLayoutPanel bagGrid = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 3, Margin = Padding.Empty };
+            TableLayoutPanel bagGrid = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 4, Margin = Padding.Empty };
             bagGrid.RowStyles.Add(new RowStyle(SizeType.Absolute, 32));
             bagGrid.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
             bagGrid.RowStyles.Add(new RowStyle(SizeType.Absolute, 30));
+            bagGrid.RowStyles.Add(new RowStyle(SizeType.Absolute, 22));
 
             TableLayoutPanel bagHeader = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 6, RowCount = 1, Margin = Padding.Empty };
             bagHeader.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
@@ -745,12 +777,13 @@ namespace Bridge.SfaPatch
             bagOpenDirBtn = FlatButton("", false, true);
             bagOpenDirBtn.Margin = new Padding(0, 1, 0, 1);
             bagOpenDirBtn.Click += delegate { OpenBagsFolder(); };
-            bagFooter.Controls.Add(bagStatusLabel, 0, 0);
+            bagFooter.Controls.Add(new Panel { Dock = DockStyle.Fill }, 0, 0);
             bagFooter.Controls.Add(bagExportBtn, 1, 0);
             bagFooter.Controls.Add(bagDeleteBtn, 2, 0);
             bagFooter.Controls.Add(bagClearAllBtn, 3, 0);
             bagFooter.Controls.Add(bagOpenDirBtn, 4, 0);
             bagGrid.Controls.Add(bagFooter, 0, 2);
+            bagGrid.Controls.Add(bagStatusLabel, 0, 3);
 
             bagCard.Controls.Add(bagGrid);
             wbOuter.Controls.Add(bagCard, 0, 3);
@@ -758,8 +791,8 @@ namespace Bridge.SfaPatch
             TableLayoutPanel wbBottom = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 3, RowCount = 1, Margin = new Padding(0, 4, 0, 0) };
             wbBottom.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
             wbBottom.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-            wbBottom.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 118));
-            wbBottom.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 68));
+            wbBottom.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 124));
+            wbBottom.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 86));
             wbWatchSummaryLabel = new Label { Dock = DockStyle.Fill, ForeColor = TextMuted, TextAlign = ContentAlignment.MiddleLeft, AutoEllipsis = true, Cursor = Cursors.Hand };
             wbWatchSummaryLabel.Click += delegate { SelectTab(1); };
             wbRecentReqLink = new LinkLabel { Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleRight, LinkColor = PrimaryBlue, ActiveLinkColor = PrimaryHover, LinkBehavior = LinkBehavior.HoverUnderline };
@@ -918,9 +951,9 @@ namespace Bridge.SfaPatch
             verifySummaryBar.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
             verifySummaryBar.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 36));
             verifySummaryBar.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 6));
-            verifySummaryBar.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 34));
+            verifySummaryBar.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 44));
             verifySummaryBar.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 6));
-            verifySummaryBar.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 30));
+            verifySummaryBar.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 20));
 
             verifySummaryBar.Controls.Add(BuildSummaryCell(out verifySumKindTitle, out verifySumKindVal), 0, 0);
             verifySummaryBar.Controls.Add(BuildSummaryCell(out verifySumVinTitle, out verifySumVinVal), 2, 0);
@@ -979,11 +1012,11 @@ namespace Bridge.SfaPatch
 
             Panel moduleBox = new Panel { Dock = DockStyle.Fill, BackColor = Color.White, BorderStyle = BorderStyle.None, Padding = new Padding(14, 10, 14, 10), Margin = new Padding(0, 4, 0, 0) };
             TableLayoutPanel moduleGrid = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 5, RowCount = 6, Margin = Padding.Empty };
-            moduleGrid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 32));
-            moduleGrid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 16));
-            moduleGrid.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 16));
-            moduleGrid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 34));
-            moduleGrid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 18));
+            moduleGrid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50));
+            moduleGrid.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 114));
+            moduleGrid.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 12));
+            moduleGrid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50));
+            moduleGrid.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 114));
             string[] modIds = { "SecureTokenAuto", "SecureTokenManual", "SfaPackage", "ProgrammingProtection", "Sec4DiagDiagnostic", "Sec4DiagPsdzAos", "SecureCoding", "EcuValidation", "FscImport", "KdsOffline", "HddNavFsc" };
             for (int r = 0; r < 6; r++) {
                 moduleGrid.RowStyles.Add(new RowStyle(SizeType.Absolute, 28));
@@ -1118,6 +1151,15 @@ namespace Bridge.SfaPatch
             tabPanels[3] = optRoot;
             tabHost.Controls.Add(optRoot);
 
+            try {
+                if (WorkbenchStorage.IsAdministrator()) {
+                    WorkbenchStorage.EnsureSharedProtectedRootForAdminWrite();
+                } else {
+                    WorkbenchStorage.TryEnsureSharedProtectedRoot();
+                }
+            }
+            catch (Exception) { }
+
             LoadSettingsIntoToolsTab();
             RefreshOptimizeStatus();
             RefreshVehicleBags();
@@ -1140,6 +1182,7 @@ namespace Bridge.SfaPatch
                     e.Cancel = true;
                     return;
                 }
+                parentClosing = true;
                 CloseActiveCapsule(false);
             };
         }
@@ -1459,7 +1502,7 @@ namespace Bridge.SfaPatch
                 chkDeployRestoreOpt.Checked = false;
                 prevHadOptBackup = false;
             } else if (!prevHadOptBackup) {
-                chkDeployRestoreOpt.Checked = true;
+                chkDeployRestoreOpt.Checked = info.Health == BackupHealth.Valid;
                 prevHadOptBackup = true;
             }
         }
@@ -1508,7 +1551,7 @@ namespace Bridge.SfaPatch
                 SelectTab(2);
                 return;
             }
-            if (LastResult != null && LastResult.canInstall) {
+            if (LastResult != null && LastResult.canInstall && LastResult.status != "UpgradeReady") {
                 DialogResult dr = MessageBox.Show(
                     this,
                     InstallerText.Get("ConfirmUnpatchedLaunch"),
@@ -1555,7 +1598,7 @@ namespace Bridge.SfaPatch
                 closingFromCapsule = false;
                 if (activeCapsule == capsule) activeCapsule = null;
                 capsule.Dispose();
-                if (IsDisposed) return;
+                if (IsDisposed || Disposing || parentClosing) return;
                 if (exitAll) {
                     Close();
                 } else {
@@ -1835,6 +1878,7 @@ namespace Bridge.SfaPatch
                 bagStatusLabel.Text = String.Empty;
                 bagStatusLabel.ForeColor = StatusGreen;
             }
+            toolTip.SetToolTip(bagStatusLabel, bagStatusLabel.Text);
         }
 
         private void AddBagFilesDialog()
@@ -2164,7 +2208,8 @@ namespace Bridge.SfaPatch
                     for (int i = 0; i < entries.Count; i++) {
                         RecentRequestEntry en = entries[i];
                         string t = en.CreatedUtc != DateTime.MinValue ? en.CreatedUtc.ToLocalTime().ToString("MM-dd HH:mm", CultureInfo.InvariantCulture) : "";
-                        string line = t + "  " + (String.IsNullOrEmpty(en.Vin) ? "-----------------" : en.Vin) + "  " + en.Kind + "  " + en.TargetsSummary;
+                        string kindText = InstallerText.LocalizeRuntimeKind(en.Kind);
+                        string line = t + "  " + (String.IsNullOrEmpty(en.Vin) ? "-----------------" : en.Vin) + "  " + kindText + "  " + en.TargetsSummary;
                         listBox.Items.Add(line);
                     }
                     bool hasItems = entries.Count > 0;
@@ -2460,21 +2505,25 @@ namespace Bridge.SfaPatch
             RenderWorkbenchSummary();
         }
 
+        private bool ConfirmCorruptBackupReset()
+        {
+            if (AutoConfirmCorruptBackupResetForTest) return true;
+            DialogResult dr = MessageBox.Show(
+                this,
+                InstallerText.Get("OptCorruptResetConfirm"),
+                InstallerText.Get("Title"),
+                MessageBoxButtons.YesNo,
+                MessageBoxIcon.Warning);
+            return dr == DialogResult.Yes;
+        }
+
         private void ExecuteOptimizeRestore()
         {
             if (Busy) return;
             bool resetIfCorrupt = false;
             BackupInspection backupInfo = optimizer.InspectBackup();
             if (backupInfo.Health == BackupHealth.Corrupt) {
-                if (!AutoConfirmCorruptBackupResetForTest) {
-                    DialogResult dr = MessageBox.Show(
-                        this,
-                        InstallerText.Get("OptCorruptResetConfirm"),
-                        InstallerText.Get("Title"),
-                        MessageBoxButtons.YesNo,
-                        MessageBoxIcon.Warning);
-                    if (dr != DialogResult.Yes) return;
-                }
+                if (!ConfirmCorruptBackupReset()) return;
                 resetIfCorrupt = true;
             }
             try {
@@ -2662,6 +2711,9 @@ namespace Bridge.SfaPatch
                 verifySumVinVal.ForeColor = TextMuted;
                 verifySumCertVal.Text = "—";
                 verifySumCertVal.ForeColor = TextMuted;
+                toolTip.SetToolTip(verifySumKindVal, String.Empty);
+                toolTip.SetToolTip(verifySumVinVal, String.Empty);
+                toolTip.SetToolTip(verifySumCertVal, String.Empty);
                 verifyResultBox.Text = InstallerText.Get("VerifyEmpty");
                 return;
             }
@@ -2693,6 +2745,9 @@ namespace Bridge.SfaPatch
                 verifySumCertVal.Text = InstallerText.Get("PkgCert_NotApplicable");
                 verifySumCertVal.ForeColor = TextMuted;
             }
+            toolTip.SetToolTip(verifySumKindVal, verifySumKindVal.Text);
+            toolTip.SetToolTip(verifySumVinVal, verifySumVinVal.Text);
+            toolTip.SetToolTip(verifySumCertVal, verifySumCertVal.Text);
 
             StringBuilder sb = new StringBuilder();
             for (int i = 0; i < lastInspectReport.ErrorItems.Count; i++) {
@@ -2893,6 +2948,7 @@ namespace Bridge.SfaPatch
                     LastResult.error = e.Error.Message;
                 }
 
+                bool optApplyFailed = false;
                 if (action == "Apply" && LastResult != null && LastResult.ok) {
                     if (chkDeployIncludeOpt.Checked) {
                         try {
@@ -2904,6 +2960,7 @@ namespace Bridge.SfaPatch
                             });
                         }
                         catch (Exception ex) {
+                            optApplyFailed = true;
                             CaptureOptimizeError(ex);
                         }
                         RefreshOptimizeStatus();
@@ -2913,18 +2970,37 @@ namespace Bridge.SfaPatch
                         ShortcutCreator.TryCreateWorkbenchShortcut(exeSelf, InstallerText.Get("Title"));
                     }
                 } else if (action == "Revert" && LastResult != null && LastResult.ok) {
-                    if (chkDeployRestoreOpt.Checked && optimizer.InspectBackup().Health != BackupHealth.None) {
-                        try {
-                            optimizer.RestoreAll(optimizer.InspectBackup().Health == BackupHealth.Corrupt);
+                    if (chkDeployRestoreOpt.Checked) {
+                        BackupInspection bk = optimizer.InspectBackup();
+                        if (bk.Health == BackupHealth.Valid) {
+                            try {
+                                optimizer.RestoreAll(false);
+                            }
+                            catch (Exception ex) {
+                                CaptureOptimizeError(ex);
+                            }
+                            RefreshOptimizeStatus();
+                        } else if (bk.Health == BackupHealth.Corrupt) {
+                            if (ConfirmCorruptBackupReset()) {
+                                try {
+                                    optimizer.RestoreAll(true);
+                                }
+                                catch (Exception ex) {
+                                    CaptureOptimizeError(ex);
+                                }
+                            } else {
+                                CaptureOptimizeError(new OptimizationBackupCorruptException("Corrupt optimization backup."));
+                            }
+                            RefreshOptimizeStatus();
                         }
-                        catch (Exception ex) {
-                            CaptureOptimizeError(ex);
-                        }
-                        RefreshOptimizeStatus();
                     }
                 }
 
                 RenderResult(LastResult);
+                if (optApplyFailed) {
+                    status.ForeColor = StatusRed;
+                    status.Text = InstallerText.Get(lastOptStatusKey);
+                }
                 if (LastResult != null) {
                     install.Enabled = LastResult.canInstall;
                     restore.Enabled = LastResult.canRestore;
@@ -2935,7 +3011,7 @@ namespace Bridge.SfaPatch
                     if (!userSelectedTab && (LastResult == null || !LastResult.ok || LastResult.canInstall)) {
                         SelectTabInternal(2);
                     }
-                } else if (action == "Apply" && LastResult != null && LastResult.ok && wasUnpatched) {
+                } else if (action == "Apply" && LastResult != null && LastResult.ok && wasUnpatched && !optApplyFailed) {
                     SelectTabInternal(0);
                 }
 

@@ -272,7 +272,7 @@ namespace Bridge.SfaPatch
                 ? LastStatus.Vin
                 : String.Empty;
             string kind = LastStatus != null && !String.IsNullOrEmpty(LastStatus.LastKind)
-                ? LastStatus.LastKind
+                ? InstallerText.LocalizeRuntimeKind(LastStatus.LastKind)
                 : String.Empty;
             if (!String.IsNullOrEmpty(vin)) {
                 string tail = vin.Length > 7 ? vin.Substring(vin.Length - 7) : vin;
