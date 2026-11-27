@@ -184,7 +184,12 @@ namespace Bridge.IstaManualAuth
             root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
             root.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
             root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-            Content = root;
+            Content = new Border {
+                BorderThickness = new Thickness(1),
+                BorderBrush = AuthStatus.Brush(0xb8c4d2),
+                Background = AuthStatus.Brush(0xf3f5f7),
+                Child = root
+            };
 
             Border header = new Border {
                 Background = AuthStatus.Brush(0x142b45),

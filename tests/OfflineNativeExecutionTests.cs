@@ -446,18 +446,21 @@ internal static class OfflineNativeExecutionTests
     {
 
         string root = Path.Combine(Path.GetTempPath(), "IstaOfflineNative-" + Guid.NewGuid().ToString("N"));
+        string wbRoot = Path.Combine(root, "workbench");
         string watchDir = Path.Combine(root, "watch");
         string sfaDir = Path.Combine(root, "sfa");
         string semDir = Path.Combine(root, "sem");
         string kdsDir = Path.Combine(root, "kds-extract");
+        Directory.CreateDirectory(wbRoot);
         Directory.CreateDirectory(watchDir);
         Directory.CreateDirectory(sfaDir);
         Directory.CreateDirectory(semDir);
         Directory.CreateDirectory(kdsDir);
 
-        string settingsPath = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), @"BridgeMobility\IstaWorkbench\settings.json");
-        bool hadSettings = File.Exists(settingsPath);
-        byte[] oldSettings = hadSettings ? File.ReadAllBytes(settingsPath) : null;
+        Type wbStorageType = typeof(Bridge.IstaManualAuth.EntryPoints).Assembly.GetType("Bridge.IstaManualAuth.WorkbenchStorage", true);
+        PropertyInfo overrideRootProp = wbStorageType.GetProperty("OverrideRootForTest", BindingFlags.Static | BindingFlags.NonPublic | BindingFlags.Public);
+        overrideRootProp.SetValue(null, wbRoot, null);
+        string settingsPath = Path.Combine(wbRoot, "settings.json");
 
         IServiceLocator originalLocator = ServiceLocator.Current;
         try {
@@ -727,13 +730,7 @@ internal static class OfflineNativeExecutionTests
         }
         finally {
             SetStaticField(typeof(ServiceLocator), "instance", originalLocator);
-            try {
-                if (hadSettings) File.WriteAllBytes(settingsPath, oldSettings);
-                else if (File.Exists(settingsPath)) File.Delete(settingsPath);
-                string statusPath = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), @"BridgeMobility\IstaWorkbench\Status\ista-" + System.Diagnostics.Process.GetCurrentProcess().Id + ".json");
-                if (File.Exists(statusPath)) File.Delete(statusPath);
-            }
-            catch (Exception) { }
+            try { overrideRootProp.SetValue(null, null, null); } catch (Exception) { }
             try { if (Directory.Exists(root)) Directory.Delete(root, true); } catch (Exception) { }
         }
     }
@@ -1249,7 +1246,7 @@ internal static class OfflineNativeExecutionTests
             string refMiss = (string)Invoke(fscSvc, "RefreshRefurbishFscCodesInCache", "009C", "0001", "REF");
             verify(refMiss == "NOT_IN_WATCH", "RefreshRefurbishFscCodesInCache REF returns NOT_IN_WATCH without double prompting UI");
 
-            string vinBagDir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), @"BridgeMobility\IstaWorkbench\VehicleBags", Vin);
+            string vinBagDir = Path.Combine(root, "workbench", "VehicleBags", Vin);
             bool hadVinBagDir = Directory.Exists(vinBagDir);
             string bagTestFile = Path.Combine(vinBagDir, "test_ref_9c.xml");
             try {
@@ -1263,6 +1260,22 @@ internal static class OfflineNativeExecutionTests
             finally {
                 try { if (File.Exists(bagTestFile)) File.Delete(bagTestFile); } catch (Exception) { }
                 try { if (!hadVinBagDir && Directory.Exists(vinBagDir) && Directory.GetFiles(vinBagDir).Length == 0) Directory.Delete(vinBagDir, false); } catch (Exception) { }
+            }
+
+            string userVinBagDir = Path.Combine(root, "workbench", "UserVehicleBags", Vin);
+            bool hadUserVinBagDir = Directory.Exists(userVinBagDir);
+            string userBagFile = Path.Combine(userVinBagDir, "test_user_ref_9c.xml");
+            try {
+                Directory.CreateDirectory(userVinBagDir);
+                File.WriteAllText(userBagFile, xml9C1, new UTF8Encoding(false));
+                int cacheBeforeUserBag = cacheWrites;
+                string refUserBagRes = (string)Invoke(fscSvc, "RefreshRefurbishFscCodesInCache", "009C", "0001", "REF");
+                verify(String.IsNullOrEmpty(refUserBagRes) && cacheWrites > cacheBeforeUserBag && !backendSwtCalled,
+                    "RefreshRefurbishFscCodesInCache REF auto-feeds from UserVehicleBagsRoot cleanly");
+            }
+            finally {
+                try { if (File.Exists(userBagFile)) File.Delete(userBagFile); } catch (Exception) { }
+                try { if (!hadUserVinBagDir && Directory.Exists(userVinBagDir) && Directory.GetFiles(userVinBagDir).Length == 0) Directory.Delete(userVinBagDir, false); } catch (Exception) { }
             }
 
             int cacheBeforeAll = cacheWrites;

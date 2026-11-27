@@ -1,4 +1,5 @@
-﻿using System;
+using System;
+using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
 using System.Reflection;
@@ -683,43 +684,54 @@ namespace Bridge.IstaManualAuth
             catch (Exception) { vin17 = null; }
 
             if (VehicleBagStore.IsValidVin17(vin17)) {
-                string bagDir = Path.Combine(WorkbenchStorage.VehicleBagsRoot, vin17.Trim().ToUpperInvariant());
-                System.Collections.IList bagList = CollectRepFscFromSingleDirectory(fscImportService, session, ifscProvidedType, bagDir);
+                System.Collections.IList bagList = CollectRepFscFromDirectories(
+                    fscImportService, session, ifscProvidedType, VehicleBagStore.GetExistingBagDirectories(vin17));
                 if (bagList.Count > 0) {
                     WorkbenchRuntimeStatus.RecordAutoFeed(vin17, "FscActivate");
                     return bagList;
                 }
             }
 
-            System.Collections.IList watchList = CollectRepFscFromSingleDirectory(fscImportService, session, ifscProvidedType, watchDirectory);
+            System.Collections.IList watchList = CollectRepFscFromDirectories(
+                fscImportService, session, ifscProvidedType, new[] { watchDirectory });
             if (watchList.Count > 0 && !String.IsNullOrEmpty(vin17)) {
                 WorkbenchRuntimeStatus.RecordAutoFeed(vin17, "FscActivate");
             }
             return watchList;
         }
 
-        private static System.Collections.IList CollectRepFscFromSingleDirectory(object fscImportService, object session, Type ifscProvidedType, string directory)
+        private static System.Collections.IList CollectRepFscFromDirectories(object fscImportService, object session, Type ifscProvidedType, string[] directories)
         {
             System.Collections.IList resultList = CreateTypedFscList(ifscProvidedType);
-            if (String.IsNullOrWhiteSpace(directory) || !Directory.Exists(directory))
+            if (directories == null || directories.Length == 0)
                 return resultList;
 
-            try {
-                EnsureNoReparseAncestors(directory);
-                DirectoryInfo di = new DirectoryInfo(directory);
-                if ((di.Attributes & FileAttributes.ReparsePoint) != 0)
-                    return resultList;
+            List<string> validDirs = new List<string>();
+            for (int i = 0; i < directories.Length; i++) {
+                string directory = directories[i];
+                if (String.IsNullOrWhiteSpace(directory) || !Directory.Exists(directory)) continue;
+                try {
+                    EnsureNoReparseAncestors(directory);
+                    DirectoryInfo di = new DirectoryInfo(directory);
+                    if ((di.Attributes & FileAttributes.ReparsePoint) != 0) continue;
+                    validDirs.Add(directory);
+                }
+                catch (Exception) { }
             }
-            catch (Exception) {
+            if (validDirs.Count == 0)
                 return resultList;
-            }
 
             if (fscImportService == null) {
                 string sessionVin;
                 try { sessionVin = SessionVin(session); }
                 catch (Exception) { return resultList; }
-                FscImportReplyItem[] items = CollectAllMatchingFscsFromDirectory(directory, sessionVin, session, false);
-                AppendHydratedFscItems(resultList, items, ifscProvidedType);
+                List<FscImportReplyItem> combined = new List<FscImportReplyItem>();
+                Dictionary<string, int> byKey = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+                for (int d = 0; d < validDirs.Count; d++) {
+                    FscImportReplyItem[] items = CollectAllMatchingFscsFromDirectory(validDirs[d], sessionVin, session, false);
+                    MergeDedupedFscItems(combined, byKey, items);
+                }
+                AppendHydratedFscItems(resultList, combined.ToArray(), ifscProvidedType);
                 return resultList;
             }
 
@@ -736,16 +748,36 @@ namespace Bridge.IstaManualAuth
             System.Collections.Generic.List<FscImportReplyItem> collected = new System.Collections.Generic.List<FscImportReplyItem>();
             System.Collections.Generic.HashSet<string> matchedKeys = new System.Collections.Generic.HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
-            FscImportReplyItem[] raw = CollectFscsMatchingRequestFromDirectory(directory, request);
-            for (int k = 0; k < raw.Length; k++) {
-                string id = raw[k].ApplicationNoHex + raw[k].UpgradeIndexHex;
-                if (!neededDiagByKey.ContainsKey(id) || !matchedKeys.Add(id)) continue;
-                ApplyNeededDiagAddress(raw[k], neededDiagByKey[id]);
-                collected.Add(raw[k]);
+            for (int d = 0; d < validDirs.Count; d++) {
+                FscImportReplyItem[] raw = CollectFscsMatchingRequestFromDirectory(validDirs[d], request);
+                for (int k = 0; k < raw.Length; k++) {
+                    string id = raw[k].ApplicationNoHex + raw[k].UpgradeIndexHex;
+                    if (!neededDiagByKey.ContainsKey(id) || !matchedKeys.Add(id)) continue;
+                    ApplyNeededDiagAddress(raw[k], neededDiagByKey[id]);
+                    collected.Add(raw[k]);
+                }
             }
 
             AppendHydratedFscItems(resultList, collected.ToArray(), ifscProvidedType);
             return resultList;
+        }
+
+        private static void MergeDedupedFscItems(List<FscImportReplyItem> target, Dictionary<string, int> indexByKey, FscImportReplyItem[] incoming)
+        {
+            if (incoming == null) return;
+            for (int i = 0; i < incoming.Length; i++) {
+                FscImportReplyItem item = incoming[i];
+                if (item == null) continue;
+                string key = item.ApplicationNoHex + item.UpgradeIndexHex;
+                int prevIdx;
+                if (!indexByKey.TryGetValue(key, out prevIdx)) {
+                    indexByKey[key] = target.Count;
+                    target.Add(item);
+                } else if ((target[prevIdx].CertBytes == null || target[prevIdx].CertBytes.Length == 0) &&
+                           item.CertBytes != null && item.CertBytes.Length > 0) {
+                    target[prevIdx] = item;
+                }
+            }
         }
 
         public static object ReceiveSingleFsc(object fscImportService, object session, string applicationNo, string upgradeIndex, Type ifscProvidedType)
@@ -815,11 +847,7 @@ namespace Bridge.IstaManualAuth
                 AuthRequest request = BuildSingleFscRequest(vin17, appId, upgradeIdx, "ActivateHeadUnit", false);
                 if (request == null) return "CANCELLED";
 
-                FscImportReplyItem bagMatch = null;
-                if (VehicleBagStore.IsValidVin17(vin17)) {
-                    string bagDir = Path.Combine(WorkbenchStorage.VehicleBagsRoot, vin17.Trim().ToUpperInvariant());
-                    bagMatch = TryCollectSingleFscFromDirectory(bagDir, request, appId, upgradeIdx);
-                }
+                FscImportReplyItem bagMatch = TryCollectSingleFscFromBag(vin17, request, appId, upgradeIdx);
                 if (bagMatch != null) {
                     WorkbenchRuntimeStatus.RecordAutoFeed(vin17, "FscActivate");
                     AppendHydratedFscItems(resultList, new[] { AlignApplicationNoForNative(bagMatch, appId) }, ifscProvidedType);
@@ -991,13 +1019,7 @@ namespace Bridge.IstaManualAuth
                 AuthRequest request = BuildSingleFscRequest(vin, appNr, uiNew, "HddDownloadFsc", true);
                 if (request == null) return;
 
-                FscImportReplyItem matched = null;
-                string bagDir = VehicleBagStore.IsValidVin17(vin)
-                    ? Path.Combine(WorkbenchStorage.VehicleBagsRoot, vin.Trim().ToUpperInvariant())
-                    : null;
-                if (!String.IsNullOrEmpty(bagDir)) {
-                    matched = TryCollectSingleFscFromDirectory(bagDir, request, appNr, uiNew);
-                }
+                FscImportReplyItem matched = TryCollectSingleFscFromBag(vin, request, appNr, uiNew);
                 if (matched == null) {
                     matched = TryCollectSingleFscFromDirectory(watchDirectory, request, appNr, uiNew);
                 }
@@ -1055,20 +1077,20 @@ namespace Bridge.IstaManualAuth
             if (String.IsNullOrWhiteSpace(effectiveVin))
                 return resultList;
 
-            string bagDir = VehicleBagStore.IsValidVin17(vin17)
-                ? Path.Combine(WorkbenchStorage.VehicleBagsRoot, vin17)
-                : null;
-            if (!String.IsNullOrEmpty(bagDir) && Directory.Exists(bagDir)) {
+            List<FscImportReplyItem> dedupedBagItems = new List<FscImportReplyItem>();
+            Dictionary<string, int> bagIndexByKey = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+            foreach (string bagDir in VehicleBagStore.GetExistingBagDirectories(vin17)) {
                 try {
                     EnsureNoReparseAncestors(bagDir);
                     FscImportReplyItem[] bagItems = CollectAllMatchingFscsFromDirectory(bagDir, effectiveVin, null, true);
-                    if (bagItems != null && bagItems.Length > 0) {
-                        AppendHydratedFscItems(resultList, bagItems, ifscProvidedType);
-                        WorkbenchRuntimeStatus.RecordAutoFeed(vin17, "HddNavFsc");
-                        return resultList;
-                    }
+                    MergeDedupedFscItems(dedupedBagItems, bagIndexByKey, bagItems);
                 }
                 catch (Exception) { }
+            }
+            if (dedupedBagItems.Count > 0) {
+                AppendHydratedFscItems(resultList, dedupedBagItems.ToArray(), ifscProvidedType);
+                WorkbenchRuntimeStatus.RecordAutoFeed(vin17, "HddNavFsc");
+                return resultList;
             }
 
             if (String.IsNullOrWhiteSpace(watchDirectory) || !Directory.Exists(watchDirectory))
@@ -1138,13 +1160,7 @@ namespace Bridge.IstaManualAuth
             AuthRequest request = BuildSingleFscRequest(vin17, applicationNo, upgradeIndex, flow, false);
             if (request == null) return null;
 
-            FscImportReplyItem bagMatch = null;
-            string bagDir = VehicleBagStore.IsValidVin17(vin17)
-                ? Path.Combine(WorkbenchStorage.VehicleBagsRoot, vin17.Trim().ToUpperInvariant())
-                : null;
-            if (!String.IsNullOrEmpty(bagDir)) {
-                bagMatch = TryCollectSingleFscFromDirectory(bagDir, request, applicationNo, upgradeIndex);
-            }
+            FscImportReplyItem bagMatch = TryCollectSingleFscFromBag(vin17, request, applicationNo, upgradeIndex);
             if (bagMatch != null) {
                 WorkbenchRuntimeStatus.RecordAutoFeed(vin17, flow);
                 return bagMatch;
@@ -1179,6 +1195,18 @@ namespace Bridge.IstaManualAuth
                 store.Discard(request, outcome.SessionDirectory);
                 throw;
             }
+        }
+
+        private static FscImportReplyItem TryCollectSingleFscFromBag(string vin, AuthRequest request, string applicationNo, string upgradeIndex)
+        {
+            string[] dirs = VehicleBagStore.GetExistingBagDirectories(vin);
+            if (dirs.Length == 0) return null;
+            List<FscImportReplyItem> all = new List<FscImportReplyItem>();
+            for (int i = 0; i < dirs.Length; i++) {
+                FscImportReplyItem match = TryCollectSingleFscFromDirectory(dirs[i], request, applicationNo, upgradeIndex);
+                if (match != null) all.Add(match);
+            }
+            return SelectHighestUpgradeCandidate(all.ToArray(), applicationNo, upgradeIndex);
         }
 
         private static FscImportReplyItem TryCollectSingleFscFromDirectory(string watchDirectory, AuthRequest request, string applicationNo, string upgradeIndex)

@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.ComponentModel;
 using System.Diagnostics;
 using System.IO;
@@ -213,10 +213,51 @@ internal static class InstallerSecurityTests
                     acl.AddAccessRule(new FileSystemAccessRule(WindowsIdentity.GetCurrent().User,FileSystemRights.FullControl,AccessControlType.Allow));
                     Directory.SetAccessControl(Bridge.IstaManualAuth.WorkbenchStorage.RuntimeStatusRoot,acl);
                 }),"restricted medium user cannot rewrite Status DACL");
+                string reqMetaPath=Path.Combine(Bridge.IstaManualAuth.WorkbenchStorage.RecentRequestsRoot,"med.meta.json");
+                File.WriteAllText(reqMetaPath,"{}");
+                Check(File.Exists(reqMetaPath),"restricted medium user can write recent requests under RecentRequests directory");
+                Check(Denied(delegate {
+                    DirectorySecurity acl=new DirectorySecurity();
+                    acl.AddAccessRule(new FileSystemAccessRule(WindowsIdentity.GetCurrent().User,FileSystemRights.FullControl,AccessControlType.Allow));
+                    Directory.SetAccessControl(Bridge.IstaManualAuth.WorkbenchStorage.RecentRequestsRoot,acl);
+                }),"restricted medium user cannot rewrite RecentRequests DACL");
             });
             Check(File.ReadAllText(Bridge.IstaManualAuth.WorkbenchStorage.SettingsPath)==sampleSettings,
                 "blocked attacks leave shared settings intact");
             Bridge.IstaManualAuth.WorkbenchRuntimeStatus.CleanupForProcess(testPid);
+            Bridge.IstaManualAuth.WorkbenchStorage.EnforceAclsInTest=false;
+            string juncTarget=Path.Combine(root,"wb-junction-target");
+            Directory.CreateDirectory(juncTarget);
+            string juncCanary=Path.Combine(juncTarget,"canary.txt");
+            File.WriteAllText(juncCanary,"keep");
+            string userBagVinDir=Path.Combine(Bridge.IstaManualAuth.WorkbenchStorage.UserVehicleBagsRoot,"WBAJUNC0000000001");
+            Directory.CreateDirectory(userBagVinDir);
+            using(SafeFileHandle uHandle=CreateFile(userBagVinDir,0x40000000,7,IntPtr.Zero,3,0x02200000,IntPtr.Zero)) {
+                Check(!uHandle.IsInvalid && SetJunction(uHandle,juncTarget),"test creates junction in UserVehicleBagsRoot");
+            }
+            Bridge.IstaManualAuth.VehicleBagStore.ClearBag("WBAJUNC0000000001");
+            Check(File.Exists(juncCanary) && File.ReadAllText(juncCanary)=="keep",
+                "ClearBag refuses UserVehicleBagsRoot junction without deleting target files");
+            using(SafeFileHandle uHandle=CreateFile(userBagVinDir,0x40000000,7,IntPtr.Zero,3,0x02200000,IntPtr.Zero)) {
+                if(!uHandle.IsInvalid) {
+                    byte[] clear=new byte[8];Buffer.BlockCopy(BitConverter.GetBytes(0xA0000003u),0,clear,0,4);int returned;
+                    DeviceIoControl(uHandle,0x900AC,clear,8,IntPtr.Zero,0,out returned,IntPtr.Zero);
+                }
+            }
+            string reqSubDir=Path.Combine(Bridge.IstaManualAuth.WorkbenchStorage.RecentRequestsRoot,"sub-junc");
+            Directory.CreateDirectory(reqSubDir);
+            using(SafeFileHandle rHandle=CreateFile(reqSubDir,0x40000000,7,IntPtr.Zero,3,0x02200000,IntPtr.Zero)) {
+                Check(!rHandle.IsInvalid && SetJunction(rHandle,juncTarget),"test creates junction in RecentRequestsRoot");
+            }
+            Bridge.IstaManualAuth.RequestHistoryStore.ClearAll();
+            Check(File.Exists(juncCanary) && File.ReadAllText(juncCanary)=="keep",
+                "RequestHistoryStore.ClearAll refuses RecentRequests junction without deleting target files");
+            using(SafeFileHandle rHandle=CreateFile(reqSubDir,0x40000000,7,IntPtr.Zero,3,0x02200000,IntPtr.Zero)) {
+                if(!rHandle.IsInvalid) {
+                    byte[] clear=new byte[8];Buffer.BlockCopy(BitConverter.GetBytes(0xA0000003u),0,clear,0,4);int returned;
+                    DeviceIoControl(rHandle,0x900AC,clear,8,IntPtr.Zero,0,out returned,IntPtr.Zero);
+                }
+            }
         }
         finally {
             Bridge.IstaManualAuth.WorkbenchStorage.EnforceAclsInTest=false;

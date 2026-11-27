@@ -1,4 +1,4 @@
-﻿param([string]$Installer=(Join-Path (Split-Path -Parent $PSScriptRoot) '..\release\SFA安全认证补丁.exe'),[string]$ValidRoot='E:\ISTA')
+﻿param([string]$Installer=(Join-Path (Split-Path -Parent $PSScriptRoot) '..\release\ISTA离线工作台.exe'),[string]$ValidRoot='E:\ISTA')
 $ErrorActionPreference='Stop'
 Add-Type -AssemblyName System.Windows.Forms
 Add-Type @"
@@ -33,7 +33,7 @@ $fixture=Join-Path ([IO.Path]::GetTempPath()) ('SFA-Startup-'+[guid]::NewGuid().
 try {
  $nonIsta=Join-Path $fixture 'non-ista'
  [void][IO.Directory]::CreateDirectory($nonIsta)
- $exe=Join-Path $nonIsta 'SFA安全认证补丁.exe'
+ $exe=Join-Path $nonIsta 'ISTA离线工作台.exe'
  Copy-Item -LiteralPath $Installer -Destination $exe
  $process=Start-Process -FilePath $exe -PassThru
  try {

@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
 using System.IO.Compression;
+using System.Security.Cryptography;
 using System.Text;
 
 namespace Bridge.IstaManualAuth
@@ -95,6 +96,81 @@ namespace Bridge.IstaManualAuth
 
         public static VehicleBagImportResult ImportFiles(string[] filePaths, string expectedVin, DateTime utcNow)
         {
+            return ImportFilesToRoot(filePaths, expectedVin, utcNow, true);
+        }
+
+        internal static bool TrySaveVerifiedReply(string vin, string kind, string rawReply)
+        {
+            string cleanVin = NormalizeVin(vin);
+            if (!IsValidVin17(cleanVin) || String.IsNullOrWhiteSpace(rawReply)) return false;
+
+            string tempDir = Path.Combine(Path.GetTempPath(), "bma-bag-" + Guid.NewGuid().ToString("N"));
+            try {
+                Directory.CreateDirectory(tempDir);
+                List<string> tempFiles = new List<string>();
+                string trimmed = rawReply.TrimStart();
+                if (trimmed.StartsWith("{\"__bridgeBundle\":", StringComparison.Ordinal)) {
+                    JsonObject obj = StrictJson.ParseObject(rawReply);
+                    JsonArray filesArr = obj["files"] as JsonArray;
+                    if (filesArr != null && filesArr.Count > 0) {
+                        for (int i = 0; i < filesArr.Count && i < MaxImportEntries; i++) {
+                            JsonObject item = filesArr[i] as JsonObject;
+                            if (item == null) continue;
+                            string name = item["name"] != null ? SanitizeFileName(item["name"].AsString()) : null;
+                            string b64 = item["b64"] != null ? item["b64"].AsString() : null;
+                            if (String.IsNullOrEmpty(name) || String.IsNullOrEmpty(b64)) continue;
+                            byte[] raw = Convert.FromBase64String(b64);
+                            if (raw.Length == 0 || raw.Length > MaxPayloadBytes) continue;
+                            string dest = Path.Combine(tempDir, name);
+                            File.WriteAllBytes(dest, raw);
+                            tempFiles.Add(dest);
+                        }
+                    } else {
+                        string b64 = obj["b64"] != null ? obj["b64"].AsString() : null;
+                        string bundleKind = obj["__bridgeBundle"] != null ? obj["__bridgeBundle"].AsString() : String.Empty;
+                        string name = obj["name"] != null ? SanitizeFileName(obj["name"].AsString()) : null;
+                        if (!String.IsNullOrEmpty(b64)) {
+                            byte[] raw = Convert.FromBase64String(b64);
+                            if (raw.Length > 0 && raw.Length <= MaxPayloadBytes) {
+                                if (String.IsNullOrEmpty(name)) {
+                                    name = String.Equals(bundleKind, "kdsjson", StringComparison.Ordinal)
+                                        ? "KdsReply_" + cleanVin + "_" + ComputeShortSha256Hex(raw) + ".json"
+                                        : "ReplyArchive_" + cleanVin + "_" + ComputeShortSha256Hex(raw) + ".zip";
+                                }
+                                string dest = Path.Combine(tempDir, name);
+                                File.WriteAllBytes(dest, raw);
+                                tempFiles.Add(dest);
+                            }
+                        }
+                    }
+                } else {
+                    string safeKind = SanitizeFileName(String.IsNullOrEmpty(kind) ? "Reply" : kind);
+                    if (String.IsNullOrEmpty(safeKind)) safeKind = "Reply";
+                    string ext = trimmed.StartsWith("<", StringComparison.Ordinal) ? ".xml" : ".json";
+                    byte[] rawBytes = new UTF8Encoding(false).GetBytes(rawReply);
+                    string dest = Path.Combine(tempDir, safeKind + "_" + cleanVin + "_" + ComputeShortSha256Hex(rawBytes) + ext);
+                    File.WriteAllBytes(dest, rawBytes);
+                    tempFiles.Add(dest);
+                }
+                if (tempFiles.Count == 0) return false;
+                bool useShared = WorkbenchStorage.IsAdministrator() ||
+                    (!WorkbenchStorage.EnforceAclsInTest && !String.IsNullOrWhiteSpace(WorkbenchStorage.OverrideRootForTest));
+                VehicleBagImportResult res = ImportFilesToRoot(tempFiles.ToArray(), cleanVin, DateTime.UtcNow, useShared);
+                return res != null && res.Ok;
+            }
+            catch (Exception) {
+                return false;
+            }
+            finally {
+                try {
+                    if (Directory.Exists(tempDir)) DeleteDirectoryFilesOnly(tempDir);
+                }
+                catch (Exception) { }
+            }
+        }
+
+        private static VehicleBagImportResult ImportFilesToRoot(string[] filePaths, string expectedVin, DateTime utcNow, bool useSharedRoot)
+        {
             if (filePaths == null || filePaths.Length == 0) {
                 return Fail("ErrPkgEmpty");
             }
@@ -175,19 +251,25 @@ namespace Bridge.IstaManualAuth
                 return Fail("ErrBagNeedVin");
             }
 
+            string bagsRoot = useSharedRoot ? WorkbenchStorage.VehicleBagsRoot : WorkbenchStorage.UserVehicleBagsRoot;
             try {
-                if (WorkbenchStorage.IsAdministrator()) {
-                    WorkbenchStorage.EnsureSharedProtectedRootForAdminWrite();
-                } else if (!WorkbenchStorage.TryEnsureSharedProtectedRoot()) {
-                    return Fail("ErrPkgReadFail");
+                if (useSharedRoot) {
+                    if (WorkbenchStorage.IsAdministrator()) {
+                        WorkbenchStorage.EnsureSharedProtectedRootForAdminWrite();
+                    } else if (!WorkbenchStorage.TryEnsureSharedProtectedRoot()) {
+                        return Fail("ErrPkgReadFail");
+                    }
+                } else {
+                    WorkbenchStorage.RejectReparseAncestors(bagsRoot);
+                    if (!Directory.Exists(bagsRoot)) Directory.CreateDirectory(bagsRoot);
                 }
             }
             catch (Exception) {
                 return Fail("ErrPkgReadFail");
             }
-            string bagDir = Path.Combine(WorkbenchStorage.VehicleBagsRoot, resolvedVin);
+            string bagDir = Path.Combine(bagsRoot, resolvedVin);
             try {
-                WorkbenchStorage.EnsureChildPathSafe(WorkbenchStorage.VehicleBagsRoot, bagDir);
+                WorkbenchStorage.EnsureChildPathSafe(bagsRoot, bagDir);
                 if (!Directory.Exists(bagDir)) {
                     Directory.CreateDirectory(bagDir);
                 }
@@ -206,12 +288,14 @@ namespace Bridge.IstaManualAuth
             }
 
             try {
+                Dictionary<string, string> renamedStems = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
                 for (int i = 0; i < staged.Count; i++) {
                     StagedEntry entry = staged[i];
-                    string target = Path.Combine(bagDir, entry.SafeName);
+                    string finalName = ResolveBagDestinationName(bagDir, entry, renamedStems);
+                    string target = Path.Combine(bagDir, finalName);
                     WorkbenchStorage.WriteProtectedFileAtomic(bagDir, target, entry.Bytes);
-                    itemMap[entry.SafeName] = new VehicleBagItem {
-                        FileName = entry.SafeName,
+                    itemMap[finalName] = new VehicleBagItem {
+                        FileName = finalName,
                         Kind = entry.Kind,
                         ItemCount = entry.ItemCount,
                         CertValidity = entry.CertValidity,
@@ -250,9 +334,23 @@ namespace Bridge.IstaManualAuth
 
         public static IList<VehicleBagSummary> ListBags()
         {
-            List<VehicleBagSummary> list = new List<VehicleBagSummary>();
-            string bagsRoot = WorkbenchStorage.VehicleBagsRoot;
-            if (!Directory.Exists(bagsRoot)) return list;
+            Dictionary<string, VehicleBagSummary> merged = new Dictionary<string, VehicleBagSummary>(StringComparer.OrdinalIgnoreCase);
+            CollectBagsFromRoot(WorkbenchStorage.VehicleBagsRoot, merged);
+            if (!WorkbenchStorage.EnforceAclsInTest) {
+                CollectBagsFromRoot(WorkbenchStorage.UserVehicleBagsRoot, merged);
+            }
+            List<VehicleBagSummary> list = new List<VehicleBagSummary>(merged.Values);
+            list.Sort(delegate(VehicleBagSummary a, VehicleBagSummary b) {
+                int cmp = b.UpdatedUtc.CompareTo(a.UpdatedUtc);
+                if (cmp != 0) return cmp;
+                return String.Compare(a.Vin, b.Vin, StringComparison.OrdinalIgnoreCase);
+            });
+            return list;
+        }
+
+        private static void CollectBagsFromRoot(string bagsRoot, Dictionary<string, VehicleBagSummary> merged)
+        {
+            if (String.IsNullOrEmpty(bagsRoot) || !Directory.Exists(bagsRoot)) return;
             try {
                 WorkbenchStorage.RejectReparseAncestors(bagsRoot);
                 string[] dirs = Directory.GetDirectories(bagsRoot);
@@ -262,90 +360,212 @@ namespace Bridge.IstaManualAuth
                     if (!IsValidVin17(vin)) continue;
                     if ((File.GetAttributes(dirs[i]) & FileAttributes.ReparsePoint) != 0) continue;
                     VehicleBagSummary summary = LoadSummaryInternal(dirs[i], vin);
-                    if (summary.Items.Count > 0) {
-                        list.Add(summary);
+                    if (summary.Items.Count == 0) continue;
+                    VehicleBagSummary existing;
+                    if (!merged.TryGetValue(vin, out existing)) {
+                        merged[vin] = summary;
+                    } else {
+                        MergeSummaryInto(existing, summary);
                     }
                 }
             }
             catch (Exception) { }
-            return list;
+        }
+
+        private static void MergeSummaryInto(VehicleBagSummary target, VehicleBagSummary incoming)
+        {
+            if (incoming.UpdatedUtc > target.UpdatedUtc) target.UpdatedUtc = incoming.UpdatedUtc;
+            Dictionary<string, int> byName = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+            for (int i = 0; i < target.Items.Count; i++) {
+                byName[target.Items[i].FileName] = i;
+            }
+            for (int i = 0; i < incoming.Items.Count; i++) {
+                VehicleBagItem item = incoming.Items[i];
+                int idx;
+                if (byName.TryGetValue(item.FileName, out idx)) {
+                    target.Items[idx] = item;
+                } else {
+                    byName[item.FileName] = target.Items.Count;
+                    target.Items.Add(item);
+                }
+            }
         }
 
         public static VehicleBagSummary GetBag(string vin)
         {
             string cleanVin = NormalizeVin(vin);
             if (!IsValidVin17(cleanVin)) return null;
-            string bagDir = Path.Combine(WorkbenchStorage.VehicleBagsRoot, cleanVin);
-            if (!Directory.Exists(bagDir)) return null;
-            try {
-                WorkbenchStorage.EnsureChildPathSafe(WorkbenchStorage.VehicleBagsRoot, bagDir);
-                VehicleBagSummary s = LoadSummaryInternal(bagDir, cleanVin);
-                return s.Items.Count > 0 ? s : null;
+            VehicleBagSummary combined = null;
+            foreach (string bagsRoot in GetReadableRoots()) {
+                string bagDir = Path.Combine(bagsRoot, cleanVin);
+                if (!Directory.Exists(bagDir)) continue;
+                try {
+                    WorkbenchStorage.EnsureChildPathSafe(bagsRoot, bagDir);
+                    VehicleBagSummary s = LoadSummaryInternal(bagDir, cleanVin);
+                    if (s.Items.Count == 0) continue;
+                    if (combined == null) combined = s;
+                    else MergeSummaryInto(combined, s);
+                }
+                catch (Exception) { }
             }
-            catch (Exception) {
-                return null;
-            }
+            return combined;
         }
 
         public static string[] ListBagFiles(string vin)
         {
             string cleanVin = NormalizeVin(vin);
             if (!IsValidVin17(cleanVin)) return new string[0];
-            string bagDir = Path.Combine(WorkbenchStorage.VehicleBagsRoot, cleanVin);
-            if (!Directory.Exists(bagDir)) return new string[0];
-            List<string> results = new List<string>();
-            try {
-                WorkbenchStorage.EnsureChildPathSafe(WorkbenchStorage.VehicleBagsRoot, bagDir);
-                string[] files = Directory.GetFiles(bagDir);
-                Array.Sort(files, StringComparer.OrdinalIgnoreCase);
-                for (int i = 0; i < files.Length; i++) {
-                    string name = Path.GetFileName(files[i]);
-                    if (String.Equals(name, ManifestName, StringComparison.OrdinalIgnoreCase)) continue;
-                    if (name.StartsWith(".", StringComparison.Ordinal)) continue;
-                    FileInfo fi = new FileInfo(files[i]);
-                    if (!fi.Exists || fi.Length <= 0 || fi.Length > MaxPayloadBytes || (fi.Attributes & FileAttributes.ReparsePoint) != 0) {
-                        continue;
+            Dictionary<string, KeyValuePair<string, DateTime>> byName = new Dictionary<string, KeyValuePair<string, DateTime>>(StringComparer.OrdinalIgnoreCase);
+            foreach (string bagsRoot in GetReadableRoots()) {
+                string bagDir = Path.Combine(bagsRoot, cleanVin);
+                if (!Directory.Exists(bagDir)) continue;
+                try {
+                    WorkbenchStorage.EnsureChildPathSafe(bagsRoot, bagDir);
+                    string[] files = Directory.GetFiles(bagDir);
+                    Array.Sort(files, StringComparer.OrdinalIgnoreCase);
+                    for (int i = 0; i < files.Length; i++) {
+                        string name = Path.GetFileName(files[i]);
+                        if (String.Equals(name, ManifestName, StringComparison.OrdinalIgnoreCase)) continue;
+                        if (name.StartsWith(".", StringComparison.Ordinal)) continue;
+                        FileInfo fi = new FileInfo(files[i]);
+                        if (!fi.Exists || fi.Length <= 0 || fi.Length > MaxPayloadBytes || (fi.Attributes & FileAttributes.ReparsePoint) != 0) {
+                            continue;
+                        }
+                        KeyValuePair<string, DateTime> prev;
+                        if (!byName.TryGetValue(name, out prev) || fi.LastWriteTimeUtc >= prev.Value) {
+                            byName[name] = new KeyValuePair<string, DateTime>(fi.FullName, fi.LastWriteTimeUtc);
+                        }
                     }
-                    results.Add(fi.FullName);
                 }
+                catch (Exception) { }
             }
-            catch (Exception) {
-                return new string[0];
+            List<string> results = new List<string>(byName.Count);
+            foreach (KeyValuePair<string, DateTime> kv in byName.Values) {
+                results.Add(kv.Key);
             }
+            results.Sort(StringComparer.OrdinalIgnoreCase);
             return results.ToArray();
+        }
+
+        internal static string[] GetExistingBagDirectories(string vin)
+        {
+            string cleanVin = NormalizeVin(vin);
+            if (!IsValidVin17(cleanVin)) return new string[0];
+            List<string> dirs = new List<string>();
+            foreach (string bagsRoot in GetReadableRoots()) {
+                string bagDir = Path.Combine(bagsRoot, cleanVin);
+                if (!Directory.Exists(bagDir)) continue;
+                try {
+                    WorkbenchStorage.EnsureChildPathSafe(bagsRoot, bagDir);
+                    dirs.Add(bagDir);
+                }
+                catch (Exception) { }
+            }
+            return dirs.ToArray();
+        }
+
+        private static IList<string> GetReadableRoots()
+        {
+            List<string> roots = new List<string>();
+            roots.Add(WorkbenchStorage.VehicleBagsRoot);
+            if (!WorkbenchStorage.EnforceAclsInTest) {
+                roots.Add(WorkbenchStorage.UserVehicleBagsRoot);
+            }
+            return roots;
         }
 
         public static bool ClearBag(string vin)
         {
             string cleanVin = NormalizeVin(vin);
             if (!IsValidVin17(cleanVin)) return false;
-            string bagDir = Path.Combine(WorkbenchStorage.VehicleBagsRoot, cleanVin);
-            if (!Directory.Exists(bagDir)) return false;
-            try {
-                WorkbenchStorage.EnsureChildPathSafe(WorkbenchStorage.VehicleBagsRoot, bagDir);
-                DeleteDirectoryFilesOnly(bagDir);
-                return true;
+            bool clearedAny = false;
+            foreach (string bagsRoot in GetReadableRoots()) {
+                string bagDir = Path.Combine(bagsRoot, cleanVin);
+                if (!Directory.Exists(bagDir)) continue;
+                try {
+                    WorkbenchStorage.DeleteDirectoryTreeSafe(bagsRoot, bagDir);
+                    clearedAny = true;
+                }
+                catch (Exception) { }
             }
-            catch (Exception) {
-                return false;
-            }
+            return clearedAny;
         }
 
         public static int ClearAllBags()
         {
-            string bagsRoot = WorkbenchStorage.VehicleBagsRoot;
-            if (!Directory.Exists(bagsRoot)) return 0;
-            int removed = 0;
-            try {
-                WorkbenchStorage.RejectReparseAncestors(bagsRoot);
-                string[] dirs = Directory.GetDirectories(bagsRoot);
-                for (int i = 0; i < dirs.Length; i++) {
-                    string vin = Path.GetFileName(dirs[i]);
-                    if (ClearBag(vin)) removed++;
+            HashSet<string> vins = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (string bagsRoot in GetReadableRoots()) {
+                if (String.IsNullOrEmpty(bagsRoot) || !Directory.Exists(bagsRoot)) continue;
+                try {
+                    WorkbenchStorage.RejectReparseAncestors(bagsRoot);
+                    string[] dirs = Directory.GetDirectories(bagsRoot);
+                    for (int i = 0; i < dirs.Length; i++) {
+                        string vin = Path.GetFileName(dirs[i]);
+                        if (IsValidVin17(vin)) vins.Add(vin);
+                    }
                 }
+                catch (Exception) { }
             }
-            catch (Exception) { }
+            int removed = 0;
+            foreach (string vin in vins) {
+                if (ClearBag(vin)) removed++;
+            }
             return removed;
+        }
+
+        public static int ExportBagArchive(string vin, string destinationZipPath)
+        {
+            string cleanVin = NormalizeVin(vin);
+            if (!IsValidVin17(cleanVin) || String.IsNullOrWhiteSpace(destinationZipPath)) return 0;
+            string[] files = ListBagFiles(cleanVin);
+            if (files.Length == 0) return 0;
+
+            string fullDest = Path.GetFullPath(destinationZipPath.Trim());
+            WorkbenchStorage.RejectReparseAncestors(fullDest);
+            string destDir = Path.GetDirectoryName(fullDest);
+            if (!String.IsNullOrEmpty(destDir) && !Directory.Exists(destDir)) {
+                Directory.CreateDirectory(destDir);
+            }
+            string tempZip = Path.Combine(destDir ?? Path.GetPathRoot(fullDest), "." + Path.GetFileName(fullDest) + "." + Guid.NewGuid().ToString("N") + ".tmp");
+            try {
+                using (FileStream fs = new FileStream(tempZip, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+                using (ZipArchive za = new ZipArchive(fs, ZipArchiveMode.Create, false)) {
+                    HashSet<string> usedNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                    for (int i = 0; i < files.Length; i++) {
+                        string entryName = SanitizeFileName(Path.GetFileName(files[i]));
+                        if (String.IsNullOrEmpty(entryName)) continue;
+                        if (!usedNames.Add(entryName)) {
+                            string stem = Path.GetFileNameWithoutExtension(entryName);
+                            string ext = Path.GetExtension(entryName);
+                            for (int n = 2; n <= 999; n++) {
+                                string alt = stem + "_" + n.ToString(CultureInfo.InvariantCulture) + ext;
+                                if (usedNames.Add(alt)) {
+                                    entryName = alt;
+                                    break;
+                                }
+                            }
+                        }
+                        byte[] raw = WorkbenchStorage.ReadFileBytesSafe(Path.GetDirectoryName(files[i]), files[i], MaxPayloadBytes);
+                        ZipArchiveEntry entry = za.CreateEntry(entryName);
+                        using (Stream es = entry.Open()) {
+                            es.Write(raw, 0, raw.Length);
+                        }
+                    }
+                }
+                WorkbenchStorage.RejectReparseAncestors(fullDest);
+                if (File.Exists(fullDest)) {
+                    File.Replace(tempZip, fullDest, null, true);
+                } else {
+                    File.Move(tempZip, fullDest);
+                }
+                return files.Length;
+            }
+            finally {
+                try {
+                    if (File.Exists(tempZip)) File.Delete(tempZip);
+                }
+                catch (Exception) { }
+            }
         }
 
         private static VehicleBagImportResult ProcessZipInput(
@@ -618,8 +838,8 @@ namespace Bridge.IstaManualAuth
             string manifestPath = Path.Combine(bagDir, ManifestName);
             if (!File.Exists(manifestPath)) return summary;
             try {
-                WorkbenchStorage.EnsureChildPathSafe(bagDir, manifestPath);
-                string raw = File.ReadAllText(manifestPath, new UTF8Encoding(false, true));
+                byte[] rawBytes = WorkbenchStorage.ReadFileBytesSafe(bagDir, manifestPath, 262144);
+                string raw = new UTF8Encoding(false, true).GetString(rawBytes);
                 JsonObject obj = StrictJson.ParseObject(raw);
                 JsonNode updatedNode = obj["updatedUtc"];
                 DateTime parsedUpdated;
@@ -634,7 +854,10 @@ namespace Bridge.IstaManualAuth
                         if (itemObj == null) continue;
                         string fn = itemObj["fileName"] != null ? itemObj["fileName"].AsString() : null;
                         string safeFn = SanitizeFileName(fn);
-                        if (String.IsNullOrEmpty(safeFn) || !File.Exists(Path.Combine(bagDir, safeFn))) continue;
+                        string itemPath = String.IsNullOrEmpty(safeFn) ? null : Path.Combine(bagDir, safeFn);
+                        if (String.IsNullOrEmpty(itemPath) || !File.Exists(itemPath)) continue;
+                        FileInfo itemFi = new FileInfo(itemPath);
+                        if (!itemFi.Exists || itemFi.Length <= 0 || itemFi.Length > MaxPayloadBytes || (itemFi.Attributes & FileAttributes.ReparsePoint) != 0) continue;
 
                         InspectedPackageKind kind = InspectedPackageKind.Unknown;
                         JsonNode kindNode = itemObj["kind"];
@@ -701,17 +924,8 @@ namespace Bridge.IstaManualAuth
 
         private static void DeleteDirectoryFilesOnly(string dir)
         {
-            string[] files = Directory.GetFiles(dir);
-            for (int i = 0; i < files.Length; i++) {
-                WorkbenchStorage.EnsureChildPathSafe(dir, files[i]);
-                File.Delete(files[i]);
-            }
-            string[] subs = Directory.GetDirectories(dir);
-            for (int i = 0; i < subs.Length; i++) {
-                WorkbenchStorage.EnsureChildPathSafe(dir, subs[i]);
-                DeleteDirectoryFilesOnly(subs[i]);
-            }
-            Directory.Delete(dir, false);
+            string parent = Path.GetDirectoryName(Path.GetFullPath(dir));
+            WorkbenchStorage.DeleteDirectoryTreeSafe(String.IsNullOrEmpty(parent) ? dir : parent, dir);
         }
 
         private static byte[] ReadBoundedArchiveEntry(ZipArchiveEntry entry, int maxBytes)
@@ -792,6 +1006,79 @@ namespace Bridge.IstaManualAuth
                 if (String.Equals(pendingCerts[i].Key, name, StringComparison.OrdinalIgnoreCase)) return true;
             }
             return false;
+        }
+
+        private static string ResolveBagDestinationName(string bagDir, StagedEntry entry, Dictionary<string, string> renamedStems)
+        {
+            string safeName = entry.SafeName;
+            string stem = Path.GetFileNameWithoutExtension(safeName);
+            string ext = Path.GetExtension(safeName);
+            bool isStemPaired = String.Equals(ext, ".fsc", StringComparison.OrdinalIgnoreCase) ||
+                                String.Equals(ext, ".der", StringComparison.OrdinalIgnoreCase) ||
+                                String.Equals(ext, ".cer", StringComparison.OrdinalIgnoreCase) ||
+                                String.Equals(ext, ".crt", StringComparison.OrdinalIgnoreCase);
+
+            string mappedStem;
+            if (isStemPaired && !String.IsNullOrEmpty(stem) && renamedStems.TryGetValue(stem, out mappedStem)) {
+                string pairedName = SanitizeFileName(mappedStem + ext);
+                if (!String.IsNullOrEmpty(pairedName)) return pairedName;
+            }
+
+            if (String.Equals(ext, ".ncd", StringComparison.OrdinalIgnoreCase) ||
+                String.Equals(safeName, "fp.xml", StringComparison.OrdinalIgnoreCase)) {
+                return safeName;
+            }
+
+            string candidatePath = Path.Combine(bagDir, safeName);
+            if (!File.Exists(candidatePath)) {
+                return safeName;
+            }
+
+            try {
+                byte[] existing = WorkbenchStorage.ReadFileBytesSafe(bagDir, candidatePath, MaxPayloadBytes);
+                if (AreBytesEqual(existing, entry.Bytes)) {
+                    return safeName;
+                }
+            }
+            catch (Exception) { }
+
+            string hashedName = AppendHashToFileName(safeName, entry.Bytes);
+            if (!String.IsNullOrEmpty(hashedName)) {
+                if (isStemPaired && !String.IsNullOrEmpty(stem)) {
+                    renamedStems[stem] = Path.GetFileNameWithoutExtension(hashedName);
+                }
+                return hashedName;
+            }
+            return safeName;
+        }
+
+        private static bool AreBytesEqual(byte[] a, byte[] b)
+        {
+            if (a == null || b == null || a.Length != b.Length) return false;
+            for (int i = 0; i < a.Length; i++) {
+                if (a[i] != b[i]) return false;
+            }
+            return true;
+        }
+
+        private static string ComputeShortSha256Hex(byte[] bytes)
+        {
+            using (SHA256 sha = SHA256.Create()) {
+                byte[] hash = sha.ComputeHash(bytes ?? new byte[0]);
+                StringBuilder sb = new StringBuilder(12);
+                for (int i = 0; i < 6 && i < hash.Length; i++) {
+                    sb.Append(hash[i].ToString("x2", CultureInfo.InvariantCulture));
+                }
+                return sb.ToString();
+            }
+        }
+
+        private static string AppendHashToFileName(string fileName, byte[] bytes)
+        {
+            string stem = Path.GetFileNameWithoutExtension(fileName);
+            string ext = Path.GetExtension(fileName);
+            if (String.IsNullOrEmpty(stem)) stem = "Reply";
+            return SanitizeFileName(stem + "_" + ComputeShortSha256Hex(bytes) + ext);
         }
 
         private static string SanitizeFileName(string name)

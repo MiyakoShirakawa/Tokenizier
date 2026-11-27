@@ -126,8 +126,6 @@ namespace Bridge.SfaPatch
         private static readonly Color NavyButtonBg = Color.FromArgb(30, 59, 92);
         private static readonly Color NavyButtonHover = Color.FromArgb(28, 105, 212);
         private static readonly Color StatusGreenDot = Color.FromArgb(52, 211, 153);
-        private static readonly Color StatusRedHover = Color.FromArgb(180, 35, 24);
-        private static readonly Color CloseDown = Color.FromArgb(146, 27, 18);
 
         [DllImport("user32.dll")]
         private static extern bool ReleaseCapture();
@@ -137,14 +135,13 @@ namespace Bridge.SfaPatch
 
         private readonly IIstaProcessWatcher watcher;
         private readonly Timer pollTimer;
+        private readonly ToolTip toolTip = new ToolTip();
         private readonly Label dotLabel;
         private readonly Label statusLabel;
         private readonly Button expandButton;
-        private readonly Button closeButton;
         private readonly Font dotFont;
         private readonly Font textFont;
         private readonly Font buttonFont;
-        private readonly Font closeFont;
 
         internal event EventHandler ExpandRequested;
         internal event EventHandler IstaExited;
@@ -175,21 +172,19 @@ namespace Bridge.SfaPatch
             dotFont = new Font("Microsoft YaHei UI", 10f, FontStyle.Bold);
             textFont = new Font("Microsoft YaHei UI", 9f, FontStyle.Bold);
             buttonFont = new Font("Microsoft YaHei UI", 8.5f, FontStyle.Bold);
-            closeFont = new Font("Microsoft YaHei UI", 11f, FontStyle.Bold);
 
             TableLayoutPanel layout = new TableLayoutPanel {
                 Dock = DockStyle.Fill,
-                ColumnCount = 4,
+                ColumnCount = 3,
                 RowCount = 1,
                 BackColor = NavyBg,
-                Padding = new Padding(10, 6, 6, 6),
+                Padding = new Padding(10, 6, 8, 6),
                 Margin = Padding.Empty
             };
             layout.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
             layout.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 20));
             layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-            layout.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 60));
-            layout.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 34));
+            layout.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 68));
 
             dotLabel = new Label {
                 Text = "●",
@@ -216,7 +211,7 @@ namespace Bridge.SfaPatch
                 BackColor = NavyButtonBg,
                 ForeColor = Color.White,
                 Font = buttonFont,
-                Margin = new Padding(4, 2, 4, 2),
+                Margin = new Padding(6, 2, 0, 2),
                 TabStop = false
             };
             expandButton.FlatAppearance.BorderSize = 0;
@@ -227,29 +222,9 @@ namespace Bridge.SfaPatch
                 if (handler != null) handler(this, EventArgs.Empty);
             };
 
-            closeButton = new Button {
-                Text = "×",
-                Dock = DockStyle.Fill,
-                FlatStyle = FlatStyle.Flat,
-                BackColor = NavyBg,
-                ForeColor = Color.White,
-                Font = closeFont,
-                Margin = new Padding(0, 2, 0, 2),
-                TabStop = false
-            };
-            closeButton.FlatAppearance.BorderSize = 0;
-            closeButton.FlatAppearance.MouseOverBackColor = StatusRedHover;
-            closeButton.FlatAppearance.MouseDownBackColor = CloseDown;
-            closeButton.Click += delegate {
-                EventHandler handler = ExpandRequested;
-                if (handler != null) handler(this, EventArgs.Empty);
-                else Close();
-            };
-
             layout.Controls.Add(dotLabel, 0, 0);
             layout.Controls.Add(statusLabel, 1, 0);
             layout.Controls.Add(expandButton, 2, 0);
-            layout.Controls.Add(closeButton, 3, 0);
             Controls.Add(layout);
 
             pollTimer = new Timer { Interval = pollIntervalMs > 0 ? pollIntervalMs : 1000 };
@@ -296,11 +271,17 @@ namespace Bridge.SfaPatch
             string vin = LastStatus != null && !String.IsNullOrEmpty(LastStatus.Vin)
                 ? LastStatus.Vin
                 : String.Empty;
+            string kind = LastStatus != null && !String.IsNullOrEmpty(LastStatus.LastKind)
+                ? InstallerText.LocalizeRuntimeKind(LastStatus.LastKind)
+                : String.Empty;
             if (!String.IsNullOrEmpty(vin)) {
                 string tail = vin.Length > 7 ? vin.Substring(vin.Length - 7) : vin;
-                statusLabel.Text = String.Format(CultureInfo.InvariantCulture, InstallerText.Get("CapsuleRunningVin"), tail, count);
+                string core = String.Format(CultureInfo.InvariantCulture, InstallerText.Get("CapsuleRunningVin"), tail, count);
+                statusLabel.Text = String.IsNullOrEmpty(kind) ? core : (core + " · " + kind);
+                toolTip.SetToolTip(statusLabel, vin + (String.IsNullOrEmpty(kind) ? "" : " · " + kind));
             } else {
                 statusLabel.Text = String.Format(CultureInfo.InvariantCulture, InstallerText.Get("CapsuleRunning"), count);
+                toolTip.SetToolTip(statusLabel, String.Empty);
             }
         }
 
@@ -324,10 +305,10 @@ namespace Bridge.SfaPatch
             if (disposing) {
                 pollTimer.Stop();
                 pollTimer.Dispose();
+                toolTip.Dispose();
                 dotFont.Dispose();
                 textFont.Dispose();
                 buttonFont.Dispose();
-                closeFont.Dispose();
                 watcher.Dispose();
             }
             base.Dispose(disposing);

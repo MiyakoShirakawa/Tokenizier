@@ -23,25 +23,29 @@ function Get-SfaErrorInfo([string]$Message) {
     return @{ key='ErrGeneric'; text='操作未完成。' }
 }
 
-function New-SfaPackage([string]$Workspace,[string]$InstallRoot,[ref]$OutModules,[ref]$OutVersion) {
+function New-SfaPackage([string]$Workspace,[string]$InstallRoot,[ref]$OutModules,[ref]$OutVersion,[string]$OriginalsOverride='') {
     $bin=Join-BmaPath $InstallRoot 'TesterGUI\bin\Release'
     $leases=New-Object 'Collections.Generic.List[IO.FileStream]'
     try {
-        $leaseNames=@('ISTAGUI.exe')
+        $leases.Add([IO.File]::Open((Join-Path $bin 'ISTAGUI.exe'),[IO.FileMode]::Open,[IO.FileAccess]::Read,[IO.FileShare]::Read))
+        $origDir=if ([string]::IsNullOrWhiteSpace($OriginalsOverride)) { $bin } else { $OriginalsOverride }
         foreach($opt in @('RheingoldVehicleCommunication.dll','RheingoldProgramming.dll','RheingoldSessionController.dll')) {
-            if(Test-Path -LiteralPath (Join-Path $bin $opt)) { $leaseNames+=$opt }
+            $optPath=Join-Path $origDir $opt
+            if(-not (Test-Path -LiteralPath $optPath)) { $optPath=Join-Path $bin $opt }
+            if(Test-Path -LiteralPath $optPath) {
+                $leases.Add([IO.File]::Open($optPath,[IO.FileMode]::Open,[IO.FileAccess]::Read,[IO.FileShare]::Read))
+            }
         }
-        foreach($name in $leaseNames) {
-            $leases.Add([IO.File]::Open((Join-Path $bin $name),[IO.FileMode]::Open,[IO.FileAccess]::Read,[IO.FileShare]::Read))
-        }
-        return New-SfaPackageContent $Workspace $InstallRoot $OutModules $OutVersion
+        return New-SfaPackageContent $Workspace $InstallRoot $OutModules $OutVersion $OriginalsOverride
     } finally {foreach($lease in $leases) {$lease.Dispose()}}
 }
 
-function New-SfaPackageContent([string]$Workspace,[string]$InstallRoot,[ref]$OutModules,[ref]$OutVersion) {
+function New-SfaPackageContent([string]$Workspace,[string]$InstallRoot,[ref]$OutModules,[ref]$OutVersion,[string]$OriginalsOverride='') {
     $bin=Join-BmaPath $InstallRoot 'TesterGUI\bin\Release'
-    foreach($name in @('Bridge.IstaManualAuth.dll','QRCoder.dll')) {
-        if(Test-Path -LiteralPath (Join-Path $bin $name)) {throw 'A different package is installed. Revert it before applying this package.'}
+    if ([string]::IsNullOrWhiteSpace($OriginalsOverride)) {
+        foreach($name in @('Bridge.IstaManualAuth.dll','QRCoder.dll')) {
+            if(Test-Path -LiteralPath (Join-Path $bin $name)) {throw 'A different package is installed. Revert it before applying this package.'}
+        }
     }
     $legacyDirs=@(Get-ChildItem -LiteralPath $bin -Directory -Force -Filter '.Bridge-SfaSettings-*' -ErrorAction SilentlyContinue)
     if($legacyDirs.Count -gt 0) {throw 'A different package is installed. Revert it before applying this package.'}
@@ -52,7 +56,11 @@ function New-SfaPackageContent([string]$Workspace,[string]$InstallRoot,[ref]$Out
     $output=@()
     try {
         $ErrorActionPreference='Continue'
-        $output=@(& (Join-BmaPath $Workspace 'NativePatchTool.exe') $bin $generated (Join-Path $Workspace 'Bridge.IstaManualAuth.dll') $reportPath 2>&1)
+        if ([string]::IsNullOrWhiteSpace($OriginalsOverride)) {
+            $output=@(& (Join-BmaPath $Workspace 'NativePatchTool.exe') $bin $generated (Join-Path $Workspace 'Bridge.IstaManualAuth.dll') $reportPath 2>&1)
+        } else {
+            $output=@(& (Join-BmaPath $Workspace 'NativePatchTool.exe') $bin $generated (Join-Path $Workspace 'Bridge.IstaManualAuth.dll') $reportPath $OriginalsOverride 2>&1)
+        }
         $nativeExit=$LASTEXITCODE
     } finally {$ErrorActionPreference='Stop'}
     if(Test-Path -LiteralPath $reportPath) {
@@ -64,10 +72,16 @@ function New-SfaPackageContent([string]$Workspace,[string]$InstallRoot,[ref]$Out
     if($nativeExit -ne 0) {throw ('Cannot identify required SFA integration points. '+($output -join [Environment]::NewLine))}
     $repObj=[IO.File]::ReadAllText($reportPath,[Text.Encoding]::UTF8) | ConvertFrom-Json
     $patched=@($repObj.patchedAssemblies)
+    $origBase=if ([string]::IsNullOrWhiteSpace($OriginalsOverride)) { $bin } else { $OriginalsOverride }
     $files=@()
     foreach($name in ($patched + @('Bridge.IstaManualAuth.dll','QRCoder.dll'))) {
         $file=[ordered]@{name=$name;action='add';sha256=(Get-BmaHash (Join-Path $generated $name))}
-        if($name.StartsWith('Rheingold')) {$file.action='replace';$file.originalSha256=Get-BmaHash (Join-Path $bin $name)}
+        if($name.StartsWith('Rheingold')) {
+            $origFile=Join-Path $origBase $name
+            if(-not (Test-Path -LiteralPath $origFile)) { $origFile=Join-Path $bin $name }
+            $file.action='replace'
+            $file.originalSha256=Get-BmaHash $origFile
+        }
         $files+=$file
     }
     $requirements=@([ordered]@{name='ISTAGUI.exe';sha256=(Get-BmaHash (Join-Path $bin 'ISTAGUI.exe'))})
@@ -98,31 +112,56 @@ try {
     }
     else {
         $verOut=$answer.istaVersion
+        $upgradeDone=$false
         if($Action -ne 'Revert') {
             if($state.Status -eq 'Applied') {
                 $backupRoot=Join-BmaPath $Root '_manual-auth-backup'
                 $journal=Read-BmaState $Root $backupRoot
-                $PackagePath=Join-BmaPath $backupRoot ($journal.sessionId+'\payload')
-                $cached=Read-BmaPackage $PackagePath
-                if((Get-BmaProperty $cached.Manifest 'patchId') -cne $env:SFA_PATCH_ID) {throw 'A different package is installed. Revert it before applying this package.'}
-                if($null -ne $cached.Manifest.PSObject.Properties['modules']) { $modules=@($cached.Manifest.modules) }
+                $cachedPayloadPath=Join-BmaPath $backupRoot ($journal.sessionId+'\payload')
+                $cached=Read-BmaPackage $cachedPayloadPath
+                $cachedPatchId=if ($null -ne $cached.Manifest.PSObject.Properties['patchId']) { [string]$cached.Manifest.patchId } else { '' }
+                if($cachedPatchId -ceq $env:SFA_PATCH_ID) {
+                    $PackagePath=$cachedPayloadPath
+                    if($null -ne $cached.Manifest.PSObject.Properties['modules']) { $modules=@($cached.Manifest.modules) }
+                } else {
+                    Assert-BmaBackup $backupRoot $journal
+                    Assert-BmaTargetState $binPath $journal.files @('Applied')
+                    $originalsDir=Join-BmaPath $backupRoot ($journal.sessionId+'\originals')
+                    $generatedPkg=New-SfaPackage $PackagePath $Root ([ref]$modules) ([ref]$verOut) $originalsDir
+                    if($Action -eq 'Inspect') {
+                        $answer.istaVersion=$verOut
+                        $answer.modules=@($modules)
+                        $answer.status='UpgradeReady'
+                        $answer.ok=$true
+                        $answer.canInstall=$true
+                        $answer.canRestore=$true
+                        $answer.messageKey='StatusUpgradeReady'
+                        $answer.message='检测到新版补丁，可直接更新。'
+                        $upgradeDone=$true
+                    } else {
+                        $null=Invoke-IstaManualAuthManagement -Action Revert -IstaPath $Root -PackagePath $PackagePath
+                        $PackagePath=$generatedPkg
+                    }
+                }
             }
             else {$PackagePath=New-SfaPackage $PackagePath $Root ([ref]$modules) ([ref]$verOut)}
         }
-        $answer.istaVersion=$verOut
-        $answer.modules=@($modules)
-        $nativeAction=if ($Action -eq 'Inspect') {'DryRun'} else {$Action}
-        $result=Invoke-IstaManualAuthManagement -Action $nativeAction -IstaPath $Root -PackagePath $PackagePath
-        $answer.status=$result.Status
-        $answer.ok=$true
-        switch ($result.Status) {
-            'Ready' {$answer.canInstall=$true;$answer.messageKey='StatusReady';$answer.message='检查通过，可以安装。'}
-            'Applied' {$answer.canRestore=$true;$answer.messageKey='StatusApplied';$answer.message='补丁安装完成。'}
-            'AlreadyApplied' {$answer.canRestore=$true;$answer.messageKey='StatusAlreadyApplied';$answer.message='补丁已安装。'}
-            'Reverted' {$answer.canInstall=$true;$answer.canRestore=$false;$answer.messageKey='StatusReverted';$answer.message='原版已恢复。'}
-            'AlreadyReverted' {$answer.canInstall=$true;$answer.canRestore=$false;$answer.messageKey='StatusReverted';$answer.message='原版已恢复。'}
-            'NotInstalled' {$answer.canRestore=$false;$answer.messageKey='StatusNotInstalled';$answer.message='未安装此补丁。'}
-            default {throw ('Unexpected management result: '+$result.Status)}
+        if (-not $upgradeDone) {
+            $answer.istaVersion=$verOut
+            $answer.modules=@($modules)
+            $nativeAction=if ($Action -eq 'Inspect') {'DryRun'} else {$Action}
+            $result=Invoke-IstaManualAuthManagement -Action $nativeAction -IstaPath $Root -PackagePath $PackagePath
+            $answer.status=$result.Status
+            $answer.ok=$true
+            switch ($result.Status) {
+                'Ready' {$answer.canInstall=$true;$answer.messageKey='StatusReady';$answer.message='检查通过，可以安装。'}
+                'Applied' {$answer.canRestore=$true;$answer.messageKey='StatusApplied';$answer.message='补丁安装完成。'}
+                'AlreadyApplied' {$answer.canRestore=$true;$answer.messageKey='StatusAlreadyApplied';$answer.message='补丁已安装。'}
+                'Reverted' {$answer.canInstall=$true;$answer.canRestore=$false;$answer.messageKey='StatusReverted';$answer.message='原版已恢复。'}
+                'AlreadyReverted' {$answer.canInstall=$true;$answer.canRestore=$false;$answer.messageKey='StatusReverted';$answer.message='原版已恢复。'}
+                'NotInstalled' {$answer.canRestore=$false;$answer.messageKey='StatusNotInstalled';$answer.message='未安装此补丁。'}
+                default {throw ('Unexpected management result: '+$result.Status)}
+            }
         }
     }
 }

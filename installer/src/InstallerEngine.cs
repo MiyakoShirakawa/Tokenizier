@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
@@ -508,6 +508,55 @@ namespace Bridge.SfaPatch
         private static string Pin(string name)
         {
             return Array.Find(PayloadCatalog.Files, f => f.Name == name).Hash;
+        }
+    }
+
+    internal static class ShortcutCreator
+    {
+        internal static string DesktopOverrideForTest { get; set; }
+
+        internal static bool TryCreateWorkbenchShortcut(string targetExePath, string description)
+        {
+            try {
+                if (String.IsNullOrWhiteSpace(targetExePath) || !File.Exists(targetExePath)) return false;
+                string fullExe = Path.GetFullPath(targetExePath);
+                InstallerEngine.RejectLinks(fullExe);
+                string desktop = !String.IsNullOrWhiteSpace(DesktopOverrideForTest)
+                    ? Path.GetFullPath(DesktopOverrideForTest.Trim())
+                    : Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory);
+                if (String.IsNullOrWhiteSpace(desktop)) return false;
+                if (!Directory.Exists(desktop)) Directory.CreateDirectory(desktop);
+                InstallerEngine.RejectLinks(desktop);
+                string linkPath = Path.Combine(desktop, "ISTA 离线工作台.lnk");
+                Type shellType = Type.GetTypeFromProgID("WScript.Shell");
+                if (shellType == null) return false;
+                object shell = Activator.CreateInstance(shellType);
+                try {
+                    object shortcut = shellType.InvokeMember("CreateShortcut", BindingFlags.InvokeMethod, null, shell, new object[] { linkPath });
+                    if (shortcut == null) return false;
+                    try {
+                        Type scType = shortcut.GetType();
+                        scType.InvokeMember("TargetPath", BindingFlags.SetProperty, null, shortcut, new object[] { fullExe });
+                        scType.InvokeMember("WorkingDirectory", BindingFlags.SetProperty, null, shortcut, new object[] { Path.GetDirectoryName(fullExe) ?? String.Empty });
+                        scType.InvokeMember("Description", BindingFlags.SetProperty, null, shortcut, new object[] { description ?? "ISTA 离线工作台" });
+                        scType.InvokeMember("Save", BindingFlags.InvokeMethod, null, shortcut, null);
+                        return File.Exists(linkPath);
+                    }
+                    finally {
+                        if (System.Runtime.InteropServices.Marshal.IsComObject(shortcut)) {
+                            System.Runtime.InteropServices.Marshal.ReleaseComObject(shortcut);
+                        }
+                    }
+                }
+                finally {
+                    if (System.Runtime.InteropServices.Marshal.IsComObject(shell)) {
+                        System.Runtime.InteropServices.Marshal.ReleaseComObject(shell);
+                    }
+                }
+            }
+            catch (Exception) {
+                return false;
+            }
         }
     }
 }

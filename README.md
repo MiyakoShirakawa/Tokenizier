@@ -15,7 +15,7 @@ SFA安全认证补丁的源代码。为 ISTA 提供跨版本结构化 IL 适配�
   5. `Sec4DiagDiagnostic`（`HandleS29Authentication` 离线分支跳转旁路含 `RedirectBranches` 修复、`RequestCertificate` / `RequestCaAndSubCACertificates` 无登录客户端依赖交付、`InitVCI` / `CheckAuthentificationState` / `HandleVCI` 结果观察）
   6. `Sec4DiagPsdzAos`（`ConnectionManager.RegisterCallbackAndPassCertificatesToPsdz` AOS 模式离线证书链交付）
 - **版本自适应降级与 Fail-Closed**：目标环境中缺少较新模块时将该模块标记为 `NotPresent` 并跳过（如早期 4.4x 仅修补 `RheingoldProgramming.dll`）；存在模块但无法识别结构时整批 `Unsupported` 并拒绝写入任何文件。
-- **任意位置启动安装器**：`release/SFA安全认证补丁.exe` 支持自动检测本机 ISTA（设置记忆、注册表与常见目录）或通过「选择目录…」手动指定根目录，界面实时显示目标版本、6 项模块兼容性与三语切换。
+- **任意位置启动安装器**：`release/ISTA离线工作台.exe` 支持自动检测本机 ISTA（设置记忆、注册表与常见目录）或通过「选择」手动指定根目录，未安装环境首次启动自动进入「补丁」引导页支持一键部署（补丁 + 4 组 41 项离线优化 + 桌面快捷方式）、旧版补丁无缝更新与 4 页签（工作台 / 验包 / 补丁 / 优化）实时三语切换。
 
 ## 构建环境与命令
 
@@ -36,10 +36,10 @@ SFA安全认证补丁的源代码。为 ISTA 提供跨版本结构化 IL 适配�
 
 ## 安装与恢复
 
-交付文件为 [SFA安全认证补丁.exe](release/SFA%E5%AE%89%E5%85%A8%E8%AE%A4%E8%AF%81%E8%A1%A5%E4%B8%81.exe) 与 [使用说明.txt](release/%E4%BD%BF%E7%94%A8%E8%AF%B4%E6%98%8E.txt)。关闭 ISTA，可在任意目录运行补丁程序选择 ISTA 根目录，检查通过后点击「安装」；恢复原版时关闭 ISTA 后点击「恢复」（保留 `_manual-auth-backup`）。
+交付文件为 [ISTA离线工作台.exe](release/ISTA%E7%A6%BB%E7%BA%BF%E5%B7%A5%E4%BD%9C%E5%8F%B0.exe) 与 [使用说明.txt](release/%E4%BD%BF%E7%94%A8%E8%AF%B4%E6%98%8E.txt)。关闭 ISTA，可在任意目录运行工作台程序选择 ISTA 根目录，首次引导页默认勾选同步优化与桌面快捷方式，点击「一键部署」即可完成安装；恢复原版时关闭 ISTA 后切至「补丁」页点击「恢复」（保留 `_manual-auth-backup`）。
 
 ## 验证状态（2026-11-27）
 
 - 主套件 `.\tests\run.ps1 -Ui` 全量通过（704 项独立检查）：21 个接入方法 CLR 强名称验签与 JIT 准备、44 项核心检查、393 项适配器检查、145 项静态 IL 路由检查、10 组回滚安全检查、14 项真实修补 DLL 全离线原生执行检查（覆盖 9 条真实原生调用链及 `.zip` 监听自动导入）、WPF UI/剪切板/监听文件夹/三语切换/600 秒倒计时冒烟检查。
 - 安装器套件 `.\installer\tests\run.ps1` + `StartupTests.ps1` 全量通过（223 + 5 项）：权限/联接与重解析点安全、事务原子回滚、旧版 `.Bridge-SfaSettings-*` 拦截、依赖版本解耦及多版本兼容矩阵（26 项，含 V1 基线、V2 未来移位/升版、V3 4.5x 缺失模块跳过、V4 4.4x 无 Sec4Diag/BouncyCastle 仅修补单 DLL、V5/V5b/V5c/V6/V6b 负向 Fail-Closed）检查，以及 5 项任意目录启动与路径检测检查。
-- 本机 `E:\ISTA`（4.60.30.33676）已由旧补丁干净还原原版并核对 SHA-256 后安装最新 `SFA安全认证补丁.exe`，安装目录 21/21 方法 CLR/JIT 通过，`ISTAGUI.exe` 离线冷启动成功创建主窗口并稳定运行，应用事件日志 0 崩溃。详见 [验证记录](docs/VERIFICATION.md) 与 [人工验收](docs/MANUAL-ACCEPTANCE.md)。
+- 本机 `E:\ISTA`（4.60.30.33676）已由旧补丁干净还原原版并核对 SHA-256 后安装最新 `ISTA离线工作台.exe`，安装目录方法 CLR/JIT 通过，`ISTAGUI.exe` 离线冷启动成功创建主窗口并稳定运行，应用事件日志 0 崩溃。详见 [验证记录](docs/VERIFICATION.md) 与 [人工验收](docs/MANUAL-ACCEPTANCE.md)。
