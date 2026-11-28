@@ -8,10 +8,10 @@
 [![Modules: 11 Modules / 41 Methods](https://img.shields.io/badge/IL%20Adaptation-11%20Modules%20%2F%2041%20Methods-107C41.svg)](#11-个结构化能力模块41-个原生方法)
 [![UI Languages: ZH / EN / JA](https://img.shields.io/badge/UI%20Languages-ZH%20%7C%20EN%20%7C%20JA-4B5563.svg)](#4-标签页离线工作台ista离线工作台exe)
 
-**Tokenizier** 是一套面向 ISTA 的跨版本结构化 CIL 适配工具与 **4 标签页离线工作台**（安装器编译产物为 `release\ISTA离线工作台.exe`），用于在无联网账号依赖的本地或台架环境中，完成诊断认证、安全令牌、安全设码、模块证书、FSC/SWT、KDS 防盗等离线请求导出与回复交付，并提供安装前预校验与可逆系统配置管理。
+**Tokenizier** 是一套面向 ISTA 的跨版本结构化 CIL 适配工具与 **4 标签页离线工作台**，用于在无联网账号依赖的本地或台架环境中，完成诊断认证、安全令牌、安全设码、模块证书、FSC/SWT、KDS 防盗等离线请求导出与回复交付，并提供安装前预校验与可逆系统配置管理。
 
 > [!NOTE]
-> **技术边界说明**：本仓库仅包含工具源码与公开的构建/校验脚本，不含任何第三方专有程序集、签名私钥或凭证。构建与运行时所需的官方原始程序集需由用户在本地合法提供；所有请求签名、车架号（VIN）核对、会话绑定、公钥验证及证书有效期校验均继续由 ISTA 原生流程判断，格式预校验或加密落盘通过不代表终端认证授权完成。
+> **技术边界说明**：本仓库仅包含工具源码与公开的构建/校验脚本，不含任何第三方专有程序集、签名私钥或凭证。构建与运行时所需的官方原始程序集需由用户在本地合法提供；所有请求签名、车架号（VIN）核对、会话绑定、公钥验证及证书有效期校验均继续由原生流程判断。
 
 ---
 
@@ -38,7 +38,7 @@
 - **零外部程序集强耦合**：运行期助手 `Bridge.IstaManualAuth.dll` 不引用任何 ISTA 程序集、`Newtonsoft.Json`、`BouncyCastle` 或 `WebView2`，仅保留一个通过 `Mono.Cecil` 校验的非框架依赖 `QRCoder.dll`；内部自建严格 JSON 解析（[StrictJson.cs](src/StrictJson.cs)，拒绝重复键与尾随噪声）与原生 WPF 二维码交互界面（[AuthWindow.cs](src/AuthWindow.cs)）。
 - **自适应降级与 Fail-Closed**：当早期版本 ISTA 缺少较新模块时标记 `NotPresent` 并跳过；若目标模块存在但结构无法识别，则整批置为 `Unsupported`，在修改任何磁盘文件前中止并保持原状。
 
-### 4 标签页离线工作台（`ISTA离线工作台.exe`）
+### 4 标签页离线工作台
 
 采用 `620×580` 无边框扁平窗口（支持高 DPI 缩放、多显示器可见区域定位、最小化按钮与重复打开自动唤醒置顶），支持 **中文 / English / 日本語** 实时热切换：
 
@@ -62,7 +62,7 @@
 
 ```mermaid
 flowchart LR
-    WB["4 标签页离线工作台 (工作台 / 验包 / 补丁 / 优化)"] -->|"VehicleBags + WatchFolder + 偏好设置"| HOOK["11 模块结构化 IL 适配层 (41 个原生方法)"]
+    WB["4 标签页离线工作台 (工作台 / 验包 / 补丁 / 优化)"] -->|"VehicleBags + WatchFolder + 偏好设置"| HOOK["11 模块结构化 IL 适配层"]
     PRE["PackageInspector + IbacVerifier 离线预校验"] -->|"校验通过存入车辆资料袋"| WB
     HOOK -->|"命中资料袋或监听目录自动喂入"| NATIVE["ISTA 原生校验链 (签名 / VIN / 会话 / 公钥 / 有效期)"]
     HOOK -->|"未命中时弹出人工交互"| AUTH["AuthWindow 交付窗口 (WPF QR / 粘贴 / 导入 / 监听)"]
@@ -87,8 +87,8 @@ flowchart LR
 ### 环境要求
 
 - Windows x64、Windows PowerShell 5.1
-- .NET Framework 4.x（内置 `csc.exe`，C# 5.0 语法与 `/warnaserror+` 零警告编译）
-- Python 3（用于运行代码注释与客户文案门禁 `tests\ui_code_gate.py`）
+- .NET Framework 4.x
+- Python 3
 - 本地准备原始输入程序集（未随仓库分发，默认位置如下）：
   - `inputs\originals\RheingoldVehicleCommunication.dll`
   - `inputs\originals\RheingoldProgramming.dll`
@@ -107,13 +107,6 @@ python tests\ui_code_gate.py --check-comments . --check-cs-ui src\Localization.c
 ```
 
 构建成功后将在本地生成未入库的单文件安装包 `release\ISTA离线工作台.exe` 及对应的 `release\installer-package.json`。
-
-### 当前验证基线（2026-11-28）
-
-- **IL 构建与 CLR/JIT**：11 模块共 **41** 个原生接入方法全部通过隔离 CLR 强名称验签与 JIT 准备。
-- **主测试套件**（`.\tests\run.ps1 -Ui`）：Core **106** · PackageInspector **158**（含 13 密钥版本 IBAC） · Adapter **541** · Static **167** · Rollback **13** · OfflineNative **89**（含实库 `IBacVrf1`、`ProgrammingUtils.IsExpertModeEnabled` 与 4 类电池 `VoltageThreshold` 验证） · UI 冒烟全部通过；代码门禁 **0** 违规。
-- **安装器与兼容性矩阵**（`.\installer\tests\run.ps1` + `StartupTests.ps1`）：OptimizerTests **79** · MultiVersion **56** · Installer **19248** · Startup **6** 全部通过。
-- **本机实机安装基线**：已在 `E:\ISTA`（`4.60.30.33676`）实测升级交付、41/41 CLR/JIT 与 `ISTAGUI.exe` 冷启动稳定运行（详见 [VERIFICATION.md](docs/VERIFICATION.md) 与 [MANUAL-ACCEPTANCE.md](docs/MANUAL-ACCEPTANCE.md)）。
 
 ---
 
