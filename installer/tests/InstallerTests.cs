@@ -44,13 +44,20 @@ internal static class InstallerTests
             string copy=Path.Combine(cache,name);File.Copy(source,copy);dependencies.Add(copy);
         }
     }
+    private static string ResolveInputsRoot()
+    {
+        string envInputs=Environment.GetEnvironmentVariable("ISTA_INPUTS_DIR");
+        if(!String.IsNullOrWhiteSpace(envInputs) && Directory.Exists(envInputs)) return envInputs;
+        return Path.Combine(stage,"inputs");
+    }
     private static string Fixture()
     {
         string path=Path.Combine(root,"ISTA '中文 & $() [x] "+Guid.NewGuid().ToString("N"));
         string bin=Path.Combine(path,@"TesterGUI\bin\Release");Directory.CreateDirectory(bin);
+        string inputsRoot=ResolveInputsRoot();
         foreach(Payload file in package.files.Where(f=>f.action=="replace")) {
-            string original=file.name=="RheingoldSessionController.dll"?Path.Combine(stage,@"inputs\"+file.name):
-                Path.Combine(stage,@"inputs\originals\"+file.name);
+            string original=file.name=="RheingoldSessionController.dll"?Path.Combine(inputsRoot,file.name):
+                Path.Combine(inputsRoot,@"originals\"+file.name);
             File.Copy(original,Path.Combine(bin,file.name));
         }
         foreach(Payload file in package.requirements) File.Copy(Path.Combine(@"E:\ISTA\TesterGUI\bin\Release",file.name),Path.Combine(bin,file.name));
@@ -459,13 +466,29 @@ internal static class InstallerTests
             return LastWatcher;
         }
     }
+    private sealed class MockVciNetworkProbe : INetworkAdapterProbe
+    {
+        internal readonly List<EthernetAdapterInfo> Adapters = new List<EthernetAdapterInfo>();
+        public IList<EthernetAdapterInfo> GetEthernetAdapters() { return Adapters; }
+    }
+    private sealed class MockVciSerialProbe : ISerialPortProbe
+    {
+        internal string[] Ports = new string[0];
+        public string[] GetAvailableComPorts() { return Ports; }
+    }
+    private sealed class MockVciPassThruProbe : IPassThruProbe
+    {
+        internal readonly List<PassThruDeviceInfo> Devices = new List<PassThruDeviceInfo>();
+        public IList<PassThruDeviceInfo> GetPassThruDevices() { return Devices; }
+    }
     private static void VerifyCustomerCopyGate()
     {
         string saved=InstallerText.CurrentLanguage;
         try {
             string[] langs={"zh-CN","en-US","ja-JP"};
             string[] allKeys={
-                "Title","TabWorkbench","TabVerify","TabPatch","TabOptimize",
+                "Title","TabWorkbench","TabVerify","TabPatch","TabOptimize","TabTools",
+                "TabExtVci","TabExtSdp","TabExtVo","TabExtRescue",
                 "LaunchIstaBtn","BagTitle","BagAddBtn","BagPasteBtn","BagExportBtn","BagDeleteBtn","BagClearAllBtn","BagOpenDirBtn","BagEmpty",
                 "BagFileCount","BagImported","BagExported","BagCleared","BagDeleted","BagCountBadge","BagCertAlert","BagDetailsTitle",
                 "ConfirmClearAllBags","ConfirmUnpatchedLaunch","WbPatchOn","WbPatchUpgrade","WbPatchOff","WbOptSummary",
@@ -475,6 +498,7 @@ internal static class InstallerTests
                 "CapsuleExpandBtn","CapsuleRunning","CapsuleRunningVin",
                 "BrowseTitle","Browse","Install","DeployOneClickBtn","DeployUpgradeBtn","CreateShortcutBtn","ShortcutCreated","Restore","Close","Checking","Applying","Reverting",
                 "DeployChkOpt","DeployChkShortcut","DeployChkRestoreOpt","StatusUpgradeReady",
+                "Mod_VehicleOrderOffline","Mod_ZgwOfflineRescue",
                 "ModApplied","ModNotPresent","ModUnsupported","OptEnetTitle","OptQuickTitle","OptDiagTitle","OptHygieneTitle","OptSingleTitle","OptBenchTitle",
                 "OptEnetDesc","OptQuickDesc","OptDiagDesc","OptHygieneDesc","OptSingleDesc","OptBenchDesc",
                 "OptPreset5mBtn","OptPreset10mBtn","OptPreset30mBtn",
@@ -495,12 +519,28 @@ internal static class InstallerTests
                 "ErrPkgFscInvalid","ErrPkgFscTooShort","ErrPkgFscNeedCert","ErrPkgFscBadSig","ErrPkgCertInvalid",
                 "ErrPkgCertNotYetValid","ErrPkgCertExpired",
                 "ErrPkgIbacVinRequired","ErrPkgIbacFormat","ErrPkgIbacKeyVersion","ErrPkgIbacInvalid","ErrPkgIbacOrderFormat","ErrPkgIbacOrderMismatch","ErrPkgIbacExpired",
-                "WarnPkgNonZeroOverall","WarnPkgNoFpXml","WarnPkgCertSoon","WarnPkgCertUnparsed","WarnPkgIbacSoon",
+                "WarnPkgNonZeroOverall","WarnPkgNoFpXml","WarnPkgCertSoon","WarnPkgCertUnparsed","WarnPkgIbacSoon","WarnPkgVoNoVin",
+                "ErrVoEmpty","ErrVoTooLarge","ErrVoInvalid","ErrVoVinInvalid","ErrVoOptionCode",
+                "ErrRescueEmpty","ErrRescueTooLarge","ErrRescueJsonInvalid","ErrRescueSchema","ErrRescueVinInvalid","ErrRescueSeriesInvalid",
+                "ErrRescueTypeKeyInvalid","ErrRescueILevelInvalid","ErrRescueTargetILevelInvalid","ErrRescueEcuListInvalid","ErrRescueSvkInvalid",
+                "ErrRescueFaXmlInvalid","ErrRescueSvtXmlInvalid","ErrRescueAttachUnknown",
+                "VciEnvTitle","VciModeLabel","VciHostLabel","VciPortLabel","VciComLabel","VciSuppressLoss","VciCheckBtn","VciApplyBtn","VciRestoreBtn",
+                "VciModeUnknown","VciChecked","VciApplied","VciRestored","VciEnvModeLine","VciEnvNicLine","VciEnvComLine","VciEnvPtLine",
+                "VciNoneDetected","VciReadyTag","VciMissingTag","ErrVciNeedIsta","ErrVciEdiabasMissing","ErrVciInvalidParam","ErrVciFailed",
+                "SdpStatusTitle","SdpBadgeExternal","SdpBadgeBuiltin","SdpBadgeMissing","SdpStatsLine","SdpBrowseTitle","SdpBrowseBtn","SdpMountBtn","SdpRestoreBtn",
+                "SdpMounted","SdpRestored","SdpCheckTitle","SdpSelectPlanBtn","SdpExportBtn","SdpPlanFilter","SdpExportFilter","SdpCheckEmpty","SdpCheckComplete","SdpCheckMissing","SdpExported",
+                "ErrSdpPathEmpty","ErrSdpNetworkPath","ErrSdpPathInvalid","ErrSdpDriveRoot","ErrSdpNotFound","ErrSdpReparse","ErrSdpSystemDir","ErrSdpInsideIsta","ErrSdpMissingMarkers","ErrSdpCheckFailed",
+                "VoLoadBtn","VoPasteBtn","VoSaveBagBtn","VoSaveIstaBtn","VoSaveEsysBtn","VoFileFilter","VoXmlSaveFilter",
+                "VoSeriesLbl","VoTypeKeyLbl","VoDateLbl","VoPaintLbl","VoUpholLbl","VoSaLbl","VoEWordLbl","VoHoWordLbl",
+                "VoDiffNone","VoDiffSummary","VoLoaded","VoExported","VoSavedBag",
+                "RescueTitle","RescueBuildILvlLbl","RescueTargetILvlLbl","RescueEcuLbl","RescueAttachBtn","RescueClearAttachBtn","RescueAttachNone","RescueAttachStatus",
+                "RescueAttachFilter","RescuePreviewLbl","RescueSaveBagBtn","RescueExportBtn","RescueExportFilter","RescueSavedBag","RescueExported","RescueAttachedOk",
                 "PkgLabelKind","PkgLabelValid","PkgLabelVin","PkgLabelVinCheck","PkgLabelItems","PkgLabelStatus","PkgLabelTargets",
                 "PkgLabelCert","PkgLabelErrors","PkgLabelWarnings","PkgValidYes","PkgValidNo","PkgStatusOk","PkgStatusCode","PkgVinMatch","PkgVinMismatch","PkgMoreCount","PkgIbacTarget",
-                "BagPill_Sfa","BagPill_Kds","BagPill_Prot","BagPill_Diag","BagPill_Coding","BagPill_Ecu","BagPill_Fsc","BagPill_X509",
+                "BagPill_Sfa","BagPill_Kds","BagPill_Prot","BagPill_Diag","BagPill_Coding","BagPill_Ecu","BagPill_Fsc","BagPill_X509","BagPill_Vo","BagPill_Rescue",
                 "PkgKind_Unknown","PkgKind_SfaToken","PkgKind_KdsOffline","PkgKind_ProgrammingProtection","PkgKind_Sec4Diag",
                 "PkgKind_SecureCodingJson","PkgKind_SecureCodingNcdZip","PkgKind_EcuValidation","PkgKind_FscSwt","PkgKind_X509Certificate","PkgKind_IbacActivationCode",
+                "PkgKind_VehicleOrderXml","PkgKind_BlankGatewayRescue",
                 "PkgCert_NotApplicable","PkgCert_Valid","PkgCert_ExpiringSoon","PkgCert_NotYetValid","PkgCert_Expired","PkgCert_Invalid",
                 "PkgCertRole_leaf","PkgCertRole_chain","PkgCertRole_pem","PkgCertRole_x509","PkgCertRole_fsc","PkgCertRole_ecu","PkgCertRole_ibac"
             };
@@ -511,11 +551,16 @@ internal static class InstallerTests
                 "VIN17","NotBefore","NotAfter","SCB JSON","NCD ZIP","Result: 0"
             };
             string[] buttonKeys={
-                "TabWorkbench","TabVerify","TabPatch","TabOptimize",
+                "TabWorkbench","TabVerify","TabPatch","TabOptimize","TabTools",
+                "TabExtVci","TabExtSdp","TabExtVo","TabExtRescue",
                 "LaunchIstaBtn","BagAddBtn","BagPasteBtn","BagExportBtn","BagDeleteBtn","BagClearAllBtn","BagOpenDirBtn",
                 "VerifySaveBagBtn","CapsuleExpandBtn",
                 "OptPreset5mBtn","OptPreset10mBtn","OptPreset30mBtn",
                 "RecentReqBtn","ReqExportBtn","ReqCopyBtn","ReqClearBtn",
+                "VciCheckBtn","VciApplyBtn","VciRestoreBtn",
+                "SdpBrowseBtn","SdpMountBtn","SdpRestoreBtn","SdpSelectPlanBtn","SdpExportBtn",
+                "VoLoadBtn","VoPasteBtn","VoSaveBagBtn","VoSaveIstaBtn","VoSaveEsysBtn",
+                "RescueAttachBtn","RescueClearAttachBtn","RescueSaveBagBtn","RescueExportBtn",
                 "Browse","Install","DeployOneClickBtn","DeployUpgradeBtn","CreateShortcutBtn","Restore","Close","OptApply","OptRestore","ToolOpenDir","ToolOpenFile","ToolInspectPaste"
             };
             foreach(string lang in langs) {
@@ -570,8 +615,38 @@ internal static class InstallerTests
         MockWindowRegistryStore mockStore=new MockWindowRegistryStore();
         string optBackupPath=Path.Combine(root,"ui-opt-backup","registry-optimization-backup.json");
         IstaOptimizer mockOpt=new IstaOptimizer(mockStore,optBackupPath,delegate { return false; },false);
+        MockWindowRegistryStore mockVciStore=new MockWindowRegistryStore();
+        string vciBackupPath=Path.Combine(root,"ui-vci-backup","vci-config-backup.json");
+        MockVciNetworkProbe mockNetProbe=new MockVciNetworkProbe();
+        mockNetProbe.Adapters.Add(new EthernetAdapterInfo("Ethernet 1","Intel I225-V",true,new[] {"169.254.42.10"}));
+        MockVciSerialProbe mockSerProbe=new MockVciSerialProbe { Ports=new[] {"COM1","COM3"} };
+        MockVciPassThruProbe mockPtProbe=new MockVciPassThruProbe();
+        mockPtProbe.Devices.Add(new PassThruDeviceInfo("OpenPort 2.0","Tactrix","op20pt32.dll",false));
+        VciConfigManager mockVci=new VciConfigManager(mockVciStore,vciBackupPath,delegate { return false; },mockNetProbe,mockSerProbe,mockPtProbe,false);
+        MockWindowRegistryStore mockSdpStore=new MockWindowRegistryStore();
+        string sdpBackupPath=Path.Combine(root,"ui-sdp-backup","sdp-mount-backup.json");
+        SdpDataManager mockSdp=new SdpDataManager(mockSdpStore,sdpBackupPath,delegate { return false; },false);
         MockIstaLauncher mockLauncher=new MockIstaLauncher();
-        string path=Fixture();InstallerWindow window=new InstallerWindow(path,mockOpt,mockLauncher);
+        string path=Fixture();
+        string ediabasDir=Path.Combine(path,@"Ediabas\BIN");
+        Directory.CreateDirectory(ediabasDir);
+        File.WriteAllText(Path.Combine(ediabasDir,"EDIABAS.INI"),"[Configuration]\r\nInterface = ENET\r\n[TCP]\r\nRemoteHost = 169.254.92.38\r\nPort = 6801\r\n",Encoding.GetEncoding(28591));
+        File.WriteAllText(Path.Combine(ediabasDir,"Obd.ini"),"[OBD]\r\nPort=COM1\r\n",Encoding.GetEncoding(28591));
+        string extSdpParent=Path.Combine(root,"ui-ext-sdp");
+        Directory.CreateDirectory(Path.Combine(extSdpParent,@"psdzdata\swe\btld"));
+        Directory.CreateDirectory(Path.Combine(extSdpParent,@"psdzdata\swe\cafd"));
+        Directory.CreateDirectory(Path.Combine(extSdpParent,@"psdzdata\mainseries\G020\S18A_24_07_530"));
+        Directory.CreateDirectory(Path.Combine(extSdpParent,@"psdzdata\kiswb"));
+        File.WriteAllBytes(Path.Combine(extSdpParent,@"psdzdata\swe\btld\btld_00001234.bin.001_002_003"),new byte[2048]);
+        File.WriteAllBytes(Path.Combine(extSdpParent,@"psdzdata\swe\cafd\cafd_0000aaaa.caf.001_001_001"),new byte[1024]);
+        string uiTalPath=Path.Combine(root,"ui-tal-plan.xml");
+        File.WriteAllText(uiTalPath,
+            "<?xml version=\"1.0\" encoding=\"UTF-8\"?><tal><talLine><blFlash><blFlashTA><sgbmids>" +
+            "<sgbmid><processClass>BTLD</processClass><id>00001234</id><mainVersion>001</mainVersion><subVersion>002</subVersion><patchVersion>003</patchVersion></sgbmid>" +
+            "<sgbmid><processClass>SWFL</processClass><id>0000DEAD</id><mainVersion>001</mainVersion><subVersion>000</subVersion><patchVersion>000</patchVersion></sgbmid>" +
+            "</sgbmids></blFlashTA></blFlash></talLine></tal>",
+            new UTF8Encoding(false));
+        InstallerWindow window=new InstallerWindow(path,mockOpt,mockLauncher,mockVci,mockSdp);
         window.ExecutablePathOverrideForTest=Path.Combine(stage,@"release\ISTA离线工作台.exe");
         Check(!Directory.Exists(WorkbenchStorage.RecentRequestsRoot),
             "Unpatched InstallerWindow startup defers WorkbenchStorage directory creation");
@@ -594,14 +669,17 @@ internal static class InstallerTests
                 Check(window.Text=="ISTA 离线工作台","workbench window uses expected title");
                 if(phase==0) {
                     Check(window.ActiveTabIndex==2,"unpatched startup auto-routes to Patch onboarding tab (index 2)");
-                    Check(Controls(window).OfType<Label>().Count(l=>l.Text=="✓ 已适配")==11,
-                        "Patch tab renders all 11 module compatibility statuses");
+                    Label[] modReadyLabels=Controls(window).OfType<Label>().Where(l=>l.Text=="✓ 已适配").ToArray();
+                    Check(modReadyLabels.Length==13 && modReadyLabels.All(l=>l.Visible && l.Bottom<=l.Parent.ClientSize.Height),
+                        "Patch tab renders all 13 module compatibility statuses without vertical clipping");
                     Check(Controls(window).OfType<Label>().Any(l=>l.Text=="安全设码 2.0") &&
                         Controls(window).OfType<Label>().Any(l=>l.Text=="模块证书校验") &&
                         Controls(window).OfType<Label>().Any(l=>l.Text=="FSC / SWT 导入") &&
                         Controls(window).OfType<Label>().Any(l=>l.Text=="KDS 离线防盗") &&
-                        Controls(window).OfType<Label>().Any(l=>l.Text=="HDD 导航 FSC"),
-                        "Patch tab shows ZH labels for Modules 7, 8, 9, 10, 11");
+                        Controls(window).OfType<Label>().Any(l=>l.Text=="HDD 导航 FSC") &&
+                        Controls(window).OfType<Label>().Any(l=>l.Text=="配置单导入") &&
+                        Controls(window).OfType<Label>().Any(l=>l.Text=="网关离线急救"),
+                        "Patch tab shows ZH labels for Modules 7 through 13");
                     Check(Controls(window).OfType<Button>().Any(b=>b.Text=="一键部署"),
                         "Patch onboarding primary button defaults to one-click deploy");
                     SaveControlBitmap(window,"installer-tab-deploy-patch.png");
@@ -631,8 +709,9 @@ internal static class InstallerTests
                         Controls(window).OfType<Button>().Any(b=>b.Text=="验包") &&
                         Controls(window).OfType<Button>().Any(b=>b.Text=="补丁") &&
                         Controls(window).OfType<Button>().Any(b=>b.Text=="优化") &&
+                        Controls(window).OfType<Button>().Any(b=>b.Text=="扩展") &&
                         Controls(window).OfType<Button>().Any(b=>b.Text=="启动 ISTA"),
-                        "UI shows ZH 4-tab titles and Launch button");
+                        "UI shows ZH 5-tab titles and Launch button");
 
                     Check(Controls(window).OfType<Label>().Any(l=>l.Visible && l.Text=="VIN" && TextRenderer.MeasureText(l.Text,l.Font).Width<=l.ClientSize.Width),
                         "Workbench VIN label fits without clipping");
@@ -640,13 +719,13 @@ internal static class InstallerTests
                     Button langBtn=Controls(window).OfType<Button>().Single(b=>b.Text=="文/A");
                     foreach(string code in new[] {"en-US","ja-JP","zh-CN"}) {
                         langBtn.PerformClick();
-                        Button launchB=Controls(window).OfType<Button>().Single(b=>b.Text==InstallerText.Get("LaunchIstaBtn"));
-                        Button addB=Controls(window).OfType<Button>().Single(b=>b.Text==InstallerText.Get("BagAddBtn"));
-                        Button pasteB=Controls(window).OfType<Button>().Single(b=>b.Text==InstallerText.Get("BagPasteBtn"));
-                        Button expB=Controls(window).OfType<Button>().Single(b=>b.Text==InstallerText.Get("BagExportBtn"));
-                        Button delB=Controls(window).OfType<Button>().Single(b=>b.Text==InstallerText.Get("BagDeleteBtn"));
-                        Button clrB=Controls(window).OfType<Button>().Single(b=>b.Text==InstallerText.Get("BagClearAllBtn"));
-                        Button openB=Controls(window).OfType<Button>().Single(b=>b.Text==InstallerText.Get("BagOpenDirBtn"));
+                        Button launchB=Controls(window).OfType<Button>().Single(b=>b.Visible && b.Text==InstallerText.Get("LaunchIstaBtn"));
+                        Button addB=Controls(window).OfType<Button>().Single(b=>b.Visible && b.Text==InstallerText.Get("BagAddBtn"));
+                        Button pasteB=Controls(window).OfType<Button>().Single(b=>b.Visible && b.Text==InstallerText.Get("BagPasteBtn"));
+                        Button expB=Controls(window).OfType<Button>().Single(b=>b.Visible && b.Text==InstallerText.Get("BagExportBtn"));
+                        Button delB=Controls(window).OfType<Button>().Single(b=>b.Visible && b.Text==InstallerText.Get("BagDeleteBtn"));
+                        Button clrB=Controls(window).OfType<Button>().Single(b=>b.Visible && b.Text==InstallerText.Get("BagClearAllBtn"));
+                        Button openB=Controls(window).OfType<Button>().Single(b=>b.Visible && b.Text==InstallerText.Get("BagOpenDirBtn"));
                         LinkLabel noticeL=Controls(window).OfType<LinkLabel>().FirstOrDefault(ll=>ll.Text==InstallerText.Get("Notices"));
                         Label bagTitleL=Controls(window).OfType<Label>().Single(l=>l.Text==InstallerText.Get("BagTitle"));
                         Label bagStLbl=Controls(window).OfType<Label>().FirstOrDefault(l=>l.Text.StartsWith("✓ ",StringComparison.Ordinal));
@@ -666,16 +745,22 @@ internal static class InstallerTests
                                 Controls(window).OfType<Button>().Any(b=>b.Text=="Verify") &&
                                 Controls(window).OfType<Button>().Any(b=>b.Text=="Patch") &&
                                 Controls(window).OfType<Button>().Any(b=>b.Text=="Optimize") &&
-                                Controls(window).OfType<Label>().Any(l=>l.Text=="KDS Offline"),
-                                "文/A click 1 switches live to English across 4 tabs and saves");
+                                Controls(window).OfType<Button>().Any(b=>b.Text=="Tools") &&
+                                Controls(window).OfType<Label>().Any(l=>l.Text=="KDS Offline") &&
+                                Controls(window).OfType<Label>().Any(l=>l.Text=="VO Import") &&
+                                Controls(window).OfType<Label>().Any(l=>l.Text=="GW Rescue"),
+                                "文/A click 1 switches live to English across 5 tabs and saves");
                             SaveControlBitmap(window,"installer-tab-workbench-en.png");
                         } else if(code=="ja-JP") {
                             Check(window.Text=="ISTA オフラインワークベンチ" && InstallerSettings.Load().Language=="ja-JP" &&
                                 Controls(window).OfType<Button>().Any(b=>b.Text=="検証") &&
                                 Controls(window).OfType<Button>().Any(b=>b.Text=="パッチ") &&
                                 Controls(window).OfType<Button>().Any(b=>b.Text=="最適化") &&
-                                Controls(window).OfType<Label>().Any(l=>l.Text=="HDD ナビ FSC"),
-                                "文/A click 2 switches live to Japanese across 4 tabs and saves");
+                                Controls(window).OfType<Button>().Any(b=>b.Text=="拡張") &&
+                                Controls(window).OfType<Label>().Any(l=>l.Text=="HDD ナビ FSC") &&
+                                Controls(window).OfType<Label>().Any(l=>l.Text=="VO 取込") &&
+                                Controls(window).OfType<Label>().Any(l=>l.Text=="GW 復旧"),
+                                "文/A click 2 switches live to Japanese across 5 tabs and saves");
                             SaveControlBitmap(window,"installer-tab-workbench-ja.png");
                         } else {
                             Check(window.Text=="ISTA 离线工作台" && InstallerSettings.Load().Language=="zh-CN","文/A click 3 restores live Simplified Chinese and saves");
@@ -764,7 +849,7 @@ internal static class InstallerTests
                     string validIbacCode=IbacVerifier.GenerateCode("0084","8901234",DateTime.Now.Date.AddDays(30),5);
                     window.SetToolsInputsForTest("0084:"+validIbacCode,"WBA12345678901234");
                     window.TriggerTextInspectForTest();
-                    Button ibacSaveBtn=Controls(window).OfType<Button>().Single(b=>b.Text==InstallerText.Get("VerifySaveBagBtn"));
+                    Button ibacSaveBtn=Controls(window).OfType<Button>().Single(b=>b.Visible && b.Text==InstallerText.Get("VerifySaveBagBtn"));
                     Check(window.LastInspectReport!=null && window.LastInspectReport.IsValid &&
                         window.LastInspectReport.Kind==InspectedPackageKind.IbacActivationCode &&
                         !ibacSaveBtn.Enabled &&
@@ -842,7 +927,7 @@ internal static class InstallerTests
                     Directory.CreateDirectory(Path.GetDirectoryName(optBackupPath));
                     File.WriteAllText(optBackupPath,"{bad",new UTF8Encoding(false));
                     window.SelectTab(3);
-                    Button optRestoreBtn=Controls(window).OfType<Button>().Single(b=>b.Text==InstallerText.Get("OptRestore"));
+                    Button optRestoreBtn=Controls(window).OfType<Button>().Single(b=>b.Visible && b.Text==InstallerText.Get("OptRestore"));
                     Check(optRestoreBtn.Enabled && Controls(window).OfType<Label>().Any(l=>l.Text==InstallerText.Get("ErrOptBackupCorrupt")),
                         "Corrupt optimization backup keeps Restore enabled and surfaces ErrOptBackupCorrupt");
                     window.SelectTab(2);
@@ -854,6 +939,124 @@ internal static class InstallerTests
                     window.TriggerOptimizeRestoreForTest();
                     Check(!File.Exists(optBackupPath) && !optRestoreBtn.Enabled,
                         "Confirmed Optimize Restore clears corrupt backup cleanly");
+
+                    window.SelectTab(4);
+                    Check(window.ActiveTabIndex==4,"SelectTab(4) switches to Tools tab");
+
+                    window.SelectExtSubTab(0);
+                    Check(window.ActiveExtSubTabIndex==0,"Tools subtab 0 opens VCI view");
+                    window.TriggerVciInspectForTest();
+                    Check(Controls(window).OfType<TextBox>().Any(tb=>tb.Visible && tb.Text.Contains("169.254.42.10") && tb.Text.Contains("COM3") && tb.Text.Contains("OpenPort 2.0")),
+                        "VCI view displays live NIC APIPA, COM ports, and PassThru driver summary");
+                    window.TriggerVciApplyForTest(VciConnectionMode.Icom,"192.168.68.40","6801","",true);
+                    Check(File.Exists(vciBackupPath) && File.ReadAllText(Path.Combine(ediabasDir,"EDIABAS.INI"),Encoding.GetEncoding(28591)).Contains("192.168.68.40"),
+                        "VCI Apply writes ICOM host and creates reversible backup");
+                    SaveControlBitmap(window,"installer-tab-tools-vci.png");
+                    foreach(string code in new[] {"en-US","ja-JP","zh-CN"}) {
+                        langBtn.PerformClick();
+                        Button[] vciBtns=new[] {
+                            Controls(window).OfType<Button>().Single(b=>b.Visible && b.Text==InstallerText.Get("VciCheckBtn")),
+                            Controls(window).OfType<Button>().Single(b=>b.Visible && b.Text==InstallerText.Get("VciApplyBtn")),
+                            Controls(window).OfType<Button>().Single(b=>b.Visible && b.Text==InstallerText.Get("VciRestoreBtn"))
+                        };
+                        Check(vciBtns.All(b=>TextRenderer.MeasureText(b.Text,b.Font).Width+10<=b.ClientSize.Width),
+                            "Tools VCI buttons fit without clipping in "+code);
+                    }
+                    window.TriggerVciRestoreForTest();
+                    Check(!File.Exists(vciBackupPath) && File.ReadAllText(Path.Combine(ediabasDir,"EDIABAS.INI"),Encoding.GetEncoding(28591)).Contains("Interface = ENET"),
+                        "VCI Restore reverts EDIABAS.INI and cleans backup");
+
+                    window.SelectExtSubTab(1);
+                    Check(window.ActiveExtSubTabIndex==1,"Tools subtab 1 opens SDP view");
+                    window.TriggerSdpMountForTest(extSdpParent);
+                    Check(File.Exists(sdpBackupPath) && mockSdpStore.Data.ContainsKey(SdpDataManager.PsdzDataPathKey),
+                        "SDP Mount writes external PsdzDataPath and creates backup");
+                    MissingSweReport uiMissingRep=window.TriggerSdpCheckPlanForTest(uiTalPath);
+                    Check(uiMissingRep!=null && uiMissingRep.PresentCount==1 && uiMissingRep.MissingCount==1,
+                        "SDP Missing-SWE Pre-Check identifies 1 present and 1 missing SWE from TAL XML");
+                    string exportedMissingTxt=Path.Combine(root,"ui-missing-swe.txt");
+                    Check(window.TriggerSdpExportReportForTest(exportedMissingTxt) && File.Exists(exportedMissingTxt) && File.ReadAllText(exportedMissingTxt).Contains("SWFL-0000DEAD"),
+                        "SDP Export writes missing SWE list");
+                    SaveControlBitmap(window,"installer-tab-tools-sdp.png");
+                    foreach(string code in new[] {"en-US","ja-JP","zh-CN"}) {
+                        langBtn.PerformClick();
+                        Button[] sdpBtns=new[] {
+                            Controls(window).OfType<Button>().Single(b=>b.Visible && b.Text==InstallerText.Get("SdpBrowseBtn")),
+                            Controls(window).OfType<Button>().Single(b=>b.Visible && b.Text==InstallerText.Get("SdpMountBtn")),
+                            Controls(window).OfType<Button>().Single(b=>b.Visible && b.Text==InstallerText.Get("SdpRestoreBtn")),
+                            Controls(window).OfType<Button>().Single(b=>b.Visible && b.Text==InstallerText.Get("SdpSelectPlanBtn")),
+                            Controls(window).OfType<Button>().Single(b=>b.Visible && b.Text==InstallerText.Get("SdpExportBtn"))
+                        };
+                        Check(sdpBtns.All(b=>TextRenderer.MeasureText(b.Text,b.Font).Width+10<=b.ClientSize.Width),
+                            "Tools SDP buttons fit without clipping in "+code);
+                    }
+                    window.TriggerSdpRestoreForTest();
+                    Check(!File.Exists(sdpBackupPath) && !mockSdpStore.Data.ContainsKey(SdpDataManager.PsdzDataPathKey),
+                        "SDP Restore reverts registry mount and removes backup");
+
+                    window.SelectExtSubTab(2);
+                    Check(window.ActiveExtSubTabIndex==2,"Tools subtab 2 opens FA/VO view");
+                    string sampleCompactFa="G20#0724*5U91%0300&KGNL$2TB$5AS$6U3-E001+HO01";
+                    Check(window.TriggerVoParseTextForTest(sampleCompactFa),"FA/VO parses compact FA string cleanly");
+                    window.SetVoFieldsForTest("WBA5U91000F123456",null,null,null,null,null,"2TB 5AS 5DF 6U3",null,null);
+                    Check(Controls(window).OfType<Label>().Any(l=>l.Visible && l.Text.Contains("+1")),
+                        "FA/VO live diff label reflects added SA option code");
+                    VehicleBagImportResult voBagRes=window.TriggerVoSaveBagForTest();
+                    Check(voBagRes!=null && voBagRes.Ok && voBagRes.Summary.Items.Any(it=>it.Kind==InspectedPackageKind.VehicleOrderXml),
+                        "FA/VO Save Bag persists validated ISTA VO XML into VehicleBagStore");
+                    string exportedIstaVo=Path.Combine(root,"ui-export-ista-vo.xml");
+                    string exportedEsysVo=Path.Combine(root,"ui-export-esys-fa.xml");
+                    Check(window.TriggerVoExportXmlForTest(true,exportedIstaVo) && File.Exists(exportedIstaVo) && File.ReadAllText(exportedIstaVo).Contains("vehicleOrders") &&
+                        window.TriggerVoExportXmlForTest(false,exportedEsysVo) && File.Exists(exportedEsysVo) && File.ReadAllText(exportedEsysVo).Contains("psdz.data.fa"),
+                        "FA/VO exports both ISTA XML and E-Sys FA XML cleanly");
+                    SaveControlBitmap(window,"installer-tab-tools-vo.png");
+                    foreach(string code in new[] {"en-US","ja-JP","zh-CN"}) {
+                        langBtn.PerformClick();
+                        Button[] voBtns=new[] {
+                            Controls(window).OfType<Button>().Single(b=>b.Visible && b.Text==InstallerText.Get("VoLoadBtn")),
+                            Controls(window).OfType<Button>().Single(b=>b.Visible && b.Text==InstallerText.Get("VoPasteBtn")),
+                            Controls(window).OfType<Button>().Single(b=>b.Visible && b.Text==InstallerText.Get("VoSaveBagBtn")),
+                            Controls(window).OfType<Button>().Single(b=>b.Visible && b.Text==InstallerText.Get("VoSaveIstaBtn")),
+                            Controls(window).OfType<Button>().Single(b=>b.Visible && b.Text==InstallerText.Get("VoSaveEsysBtn"))
+                        };
+                        Check(voBtns.All(b=>TextRenderer.MeasureText(b.Text,b.Font).Width+10<=b.ClientSize.Width) &&
+                            Controls(window).OfType<Label>().Any(l=>l.Visible && l.Text=="VIN" && TextRenderer.MeasureText(l.Text,l.Font).Width<=l.ClientSize.Width),
+                            "Tools FA/VO buttons and VIN label fit without clipping in "+code);
+                    }
+
+                    window.SelectExtSubTab(3);
+                    Check(window.ActiveExtSubTabIndex==3,"Tools subtab 3 opens Rescue view");
+                    window.SetRescueFieldsForTest("WBA5U91000F123456","G20","5U91","S18A-24-07-530","S18A-24-11-530","10, 12, 40");
+                    Check(window.TriggerRescueAttachFileForTest(exportedIstaVo),"Rescue attaches validated VO XML cleanly");
+                    VehicleBagImportResult rescueBagRes=window.TriggerRescueSaveBagForTest();
+                    Check(rescueBagRes!=null && rescueBagRes.Ok && rescueBagRes.Summary.Items.Any(it=>it.Kind==InspectedPackageKind.BlankGatewayRescue),
+                        "Rescue Save Bag persists validated rescue JSON into VehicleBagStore");
+                    string exportedRescueJson=Path.Combine(root,"ui-export-rescue.json");
+                    Check(window.TriggerRescueExportJsonForTest(exportedRescueJson) && File.Exists(exportedRescueJson) && File.ReadAllText(exportedRescueJson).Contains("ista-blank-rescue/1"),
+                        "Rescue exports validated JSON profile cleanly");
+                    SaveControlBitmap(window,"installer-tab-tools-rescue.png");
+                    foreach(string code in new[] {"en-US","ja-JP","zh-CN"}) {
+                        langBtn.PerformClick();
+                        Button[] rescueBtns=new[] {
+                            Controls(window).OfType<Button>().Single(b=>b.Visible && b.Text==InstallerText.Get("RescueAttachBtn")),
+                            Controls(window).OfType<Button>().Single(b=>b.Visible && b.Text==InstallerText.Get("RescueClearAttachBtn")),
+                            Controls(window).OfType<Button>().Single(b=>b.Visible && b.Text==InstallerText.Get("RescueSaveBagBtn")),
+                            Controls(window).OfType<Button>().Single(b=>b.Visible && b.Text==InstallerText.Get("RescueExportBtn"))
+                        };
+                        Button[] subTabBtns=new[] {
+                            Controls(window).OfType<Button>().Single(b=>b.Visible && b.Text==InstallerText.Get("TabExtVci")),
+                            Controls(window).OfType<Button>().Single(b=>b.Visible && b.Text==InstallerText.Get("TabExtSdp")),
+                            Controls(window).OfType<Button>().Single(b=>b.Visible && b.Text==InstallerText.Get("TabExtVo")),
+                            Controls(window).OfType<Button>().Single(b=>b.Visible && b.Text==InstallerText.Get("TabExtRescue"))
+                        };
+                        Check(rescueBtns.All(b=>TextRenderer.MeasureText(b.Text,b.Font).Width+10<=b.ClientSize.Width) &&
+                            subTabBtns.All(b=>TextRenderer.MeasureText(b.Text,b.Font).Width+10<=b.ClientSize.Width) &&
+                            Controls(window).OfType<Label>().Any(l=>l.Visible && l.Text=="VIN" && TextRenderer.MeasureText(l.Text,l.Font).Width<=l.ClientSize.Width),
+                            "Tools Rescue buttons, VIN label, and 4 subtabs fit without clipping in "+code);
+                    }
+
+                    window.SelectTab(0);
+                    SaveControlBitmap(window,"installer-tab-workbench.png");
 
                     window.SelectTab(2);
                     Check(window.LastResult.canInstall && !window.LastResult.canRestore,"UI enables installation only after inspection");
@@ -870,6 +1073,12 @@ internal static class InstallerTests
                     Check(Controls(window).OfType<Label>().Any(l=>l.Text.Contains(InstallerText.Get("WbPatchOn")) && l.Text.Contains("4/6")),
                         "Workbench status bar reflects installed patch and 4/6 optimization state");
                     SaveControlBitmap(window,"installer-"+caption.ToLowerInvariant()+".png");
+                    window.SelectTab(4);
+                    window.SelectExtSubTab(0);
+                    window.TriggerVciApplyForTest(VciConnectionMode.Icom,"192.168.68.55","6801","",true);
+                    window.SelectExtSubTab(1);
+                    window.TriggerSdpMountForTest(extSdpParent);
+                    Check(File.Exists(vciBackupPath) && File.Exists(sdpBackupPath),"VCI and SDP backups exist before full Patch Revert closure test");
                     window.SelectTab(2);
                     Check(window.LastResult.canRestore && !window.LastResult.canInstall,"installed UI offers restoration");
                     File.Delete(lnkPath);
@@ -879,6 +1088,7 @@ internal static class InstallerTests
                     Check(repairScBtn.Enabled,"missing shortcut on patched root enables 1-click CreateShortcutBtn");
                     repairScBtn.PerformClick();
                     Check(File.Exists(lnkPath) && !repairScBtn.Enabled,"1-click CreateShortcutBtn recreates shortcut and disables itself");
+                    timer.Stop();
                     byte[] validHelperBytes=File.ReadAllBytes(Bin(path,"Bridge.IstaManualAuth.dll"));
                     File.WriteAllText(Bin(path,"Bridge.IstaManualAuth.dll"),"external drift block");
                     window.Start("Revert");
@@ -888,13 +1098,17 @@ internal static class InstallerTests
                         Thread.Sleep(20);
                     }
                     Check(window.LastResult!=null && !window.LastResult.ok &&
-                        mockStore.Data.Count>0 && File.Exists(optBackupPath) && File.Exists(lnkPath),
-                        "failed DLL Revert preserves registry optimizations and owned shortcut without premature cleanup");
+                        mockStore.Data.Count>0 && File.Exists(optBackupPath) && File.Exists(lnkPath) && File.Exists(vciBackupPath) && File.Exists(sdpBackupPath),
+                        "failed DLL Revert preserves registry optimizations, VCI/SDP backups, and owned shortcut without premature cleanup");
                     File.WriteAllBytes(Bin(path,"Bridge.IstaManualAuth.dll"),validHelperBytes);
                     window.Start("Revert");
+                    timer.Start();
                 }
                 else {
                     Check(mockStore.Data.Count==0 && !File.Exists(optBackupPath),"Revert with sync option restores registry optimizations cleanly");
+                    Check(!File.Exists(vciBackupPath) && !File.Exists(sdpBackupPath) && !mockSdpStore.Data.ContainsKey(SdpDataManager.PsdzDataPathKey) &&
+                        File.ReadAllText(Path.Combine(ediabasDir,"EDIABAS.INI"),Encoding.GetEncoding(28591)).Contains("Interface = ENET"),
+                        "Revert with sync option closes full restore loop for VCI and SDP backups");
                     Check(!File.Exists(Path.Combine(testDesktop,"ISTA 离线工作台.lnk")),"Revert removes owned desktop shortcut");
                     SaveControlBitmap(window,"installer-"+caption.ToLowerInvariant()+".png");
                     State(path,false);
@@ -906,7 +1120,7 @@ internal static class InstallerTests
                     window.SelectTab(3);
                     window.TriggerOptimizeApplyForTest();
                     window.SelectTab(2);
-                    Button patchRestoreBtn=Controls(window).OfType<Button>().Single(b=>b.Text==InstallerText.Get("Restore"));
+                    Button patchRestoreBtn=Controls(window).OfType<Button>().Single(b=>b.Visible && b.Text==InstallerText.Get("Restore"));
                     Check(patchRestoreBtn.Enabled,"confirmed unpatched state enables composite Restore for owned artifacts and optimizations");
                     string stateJsonFile=Path.Combine(path,@"_manual-auth-backup\state.json");
                     byte[] savedStateJsonBytes=File.ReadAllBytes(stateJsonFile);
@@ -926,7 +1140,7 @@ internal static class InstallerTests
                         File.Exists(lnkPathAfterRev) && ShortcutCreator.HasOwnedArtifacts(path) && mockStore.Data.Count>0,
                         "Start(Revert) refuses cleanup-only shortcut on unverified failed Inspect state");
                     window.SelectTab(3);
-                    Button optTabRestoreBtn=Controls(window).OfType<Button>().Single(b=>b.Text==InstallerText.Get("OptRestore"));
+                    Button optTabRestoreBtn=Controls(window).OfType<Button>().Single(b=>b.Visible && b.Text==InstallerText.Get("OptRestore"));
                     Check(optTabRestoreBtn.Enabled,"Optimize tab Restore remains independently enabled during Patch Inspect error");
                     File.WriteAllBytes(stateJsonFile,savedStateJsonBytes);
                     window.SelectTab(2);
@@ -1007,7 +1221,7 @@ internal static class InstallerTests
         try {
             stage=Path.GetFullPath(args[0]);root=Path.GetFullPath(args[1]);Directory.CreateDirectory(root);
             package=new JavaScriptSerializer().Deserialize<Package>(File.ReadAllText(Path.Combine(stage,@"dist\package.json")));
-            count+=InstallerSecurityTests.Run(root);count+=OptimizerTests.Run(root);PrepareDependencies();EndToEnd();UpgradeFromPreviousBuild();Rejections();TransactionFailures();VersionAndStructure();count+=MultiVersionPatchTests.Run(stage,root);ResourcesAndIsolation();
+            count+=InstallerSecurityTests.Run(root);count+=OptimizerTests.Run(root);count+=EnvToolsTests.Run(root);PrepareDependencies();EndToEnd();UpgradeFromPreviousBuild();Rejections();TransactionFailures();VersionAndStructure();count+=MultiVersionPatchTests.Run(stage,root);ResourcesAndIsolation();
             Application.EnableVisualStyles();Application.SetCompatibleTextRenderingDefault(false);UserInterface();
             Console.WriteLine("Passed "+count+" installer checks. Fixtures: "+root);return 0;
         } catch(Exception error) {Console.Error.WriteLine(error);return 1;}

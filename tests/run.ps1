@@ -51,6 +51,12 @@ if ($LASTEXITCODE -ne 0) { throw 'PackageInspector test compile failed.' }
 $inspectorOutput = @(& $inspectorExe)
 $inspectorOutput | Write-Output
 if ($LASTEXITCODE -ne 0) { throw 'PackageInspector tests failed.' }
+$voExe = Join-Path $PSScriptRoot 'VehicleOrderCodecTests.exe'
+& $compiler /nologo /target:exe /platform:x64 /warnaserror+ ('/out:' + $voExe) ('/reference:' + (Join-Path $project 'dist\Bridge.IstaManualAuth.dll')) ('/reference:' + (Join-Path $framework 'System.dll')) ('/reference:' + (Join-Path $framework 'System.Core.dll')) ('/reference:' + (Join-Path $framework 'System.Xml.dll')) (Join-Path $PSScriptRoot 'VehicleOrderCodecTests.cs')
+if ($LASTEXITCODE -ne 0) { throw 'VehicleOrderCodec test compile failed.' }
+$voOutput = @(& $voExe)
+$voOutput | Write-Output
+if ($LASTEXITCODE -ne 0) { throw 'VehicleOrderCodec tests failed.' }
 $adapterOutput=@(& (Join-Path $PSScriptRoot 'adapter.ps1'))
 $adapterOutput | Write-Output
 $staticArgs = @{}
@@ -87,7 +93,7 @@ $sourceHashes = @($sourceFiles | ForEach-Object {
 $acceptance = [ordered]@{
     completedUtc=[DateTime]::UtcNow.ToString('o')
     nativeModifiedMethods=$expectedMethodCount
-    tests=[ordered]@{totalIndividualChecks=@(@($coreOutput)+@($inspectorOutput)+@($adapterOutput)+@($staticOutput)+@($offlineOutput)+@($uiOutput) | Where-Object {$_ -cmatch "^PASS "}).Count;clrJitMethods=$expectedMethodCount;helperSignatureVerified=$true;uiVerified=[bool]$Ui}
+    tests=[ordered]@{totalIndividualChecks=@(@($coreOutput)+@($inspectorOutput)+@($voOutput)+@($adapterOutput)+@($staticOutput)+@($offlineOutput)+@($uiOutput) | Where-Object {$_ -cmatch "^PASS "}).Count;clrJitMethods=$expectedMethodCount;helperSignatureVerified=$true;uiVerified=[bool]$Ui}
     files=(Get-Content -LiteralPath (Join-Path $project 'dist\package.json') -Raw | ConvertFrom-Json).files
     source=$sourceHashes
 }
