@@ -1042,6 +1042,29 @@ internal static class PackageInspectorTests
         Check(esysOk.IsValid && esysOk.Kind == InspectedPackageKind.VehicleOrderXml && esysOk.VinMatched == true && esysOk.ItemCount == 2,
             "E-Sys FA XML with header vinLong inspects as VehicleOrderXml");
 
+        string esysIdAttrVin = "<?xml version=\"1.0\" encoding=\"utf-8\"?>" +
+            "<faList xmlns=\"http://bmw.com/2005/psdz.data.fa\"><id name=\"FA\" vinLong=\"" + TestVin + "\"><fa><standardFA entwicklungsbaureihe=\"G20\" faVersion=\"3\" lackcode=\"0475\" polstercode=\"KHSW\" typschluessel=\"5U91\" zeitkriterium=\"0720\">" +
+            "<salapa>1CB</salapa><salapa>2TB</salapa></standardFA></fa></id></faList>";
+        InspectedPackageReport esysIdAttrOk = PackageInspector.InspectText(esysIdAttrVin, TestVin, "fa_idattr.xml", FixedNow);
+        Check(esysIdAttrOk.IsValid && esysIdAttrOk.Kind == InspectedPackageKind.VehicleOrderXml && esysIdAttrOk.Vin == TestVin && esysIdAttrOk.VinMatched == true,
+            "E-Sys FA XML extracts vinLong from <id> attribute cleanly");
+        InspectedPackageReport esysIdAttrMismatch = PackageInspector.InspectText(esysIdAttrVin, OtherVin, "fa_idattr.xml", FixedNow);
+        Check(!esysIdAttrMismatch.IsValid && esysIdAttrMismatch.ErrorItems.Any(e => e.Code == "ErrPkgVinMismatch"),
+            "E-Sys FA XML with <id vinLong> rejects mismatched expected VIN");
+
+        string esysConflictVin = "<?xml version=\"1.0\" encoding=\"utf-8\"?>" +
+            "<faList><header vinLong=\"" + TestVin + "\"/><id name=\"FA\" vinLong=\"" + OtherVin + "\"><fa><standardFA entwicklungsbaureihe=\"G20\" faVersion=\"3\" lackcode=\"0475\" polstercode=\"KHSW\" typschluessel=\"5U91\" zeitkriterium=\"0720\">" +
+            "<salapa>1CB</salapa></standardFA></fa></id></faList>";
+        InspectedPackageReport esysConflictRep = PackageInspector.InspectText(esysConflictVin, TestVin, "fa_conflict.xml", FixedNow);
+        Check(!esysConflictRep.IsValid && esysConflictRep.ErrorItems.Any(e => e.Code == "ErrVoVinInvalid"),
+            "E-Sys FA XML rejects conflicting VINs across <header> and <id>");
+
+        string latin1VoStr = istaVoXml.Replace("encoding=\"utf-8\"", "encoding=\"iso-8859-1\"").Replace("location=\"DE\"", "location=\"M\u00fcnchen\"");
+        byte[] latin1VoBytes = Encoding.GetEncoding(28591).GetBytes(latin1VoStr);
+        InspectedPackageReport latin1VoRep = PackageInspector.InspectBytes(latin1VoBytes, "vo_latin1.xml", TestVin, FixedNow);
+        Check(latin1VoRep.IsValid && latin1VoRep.Kind == InspectedPackageKind.VehicleOrderXml && latin1VoRep.VinMatched == true,
+            "PackageInspector accepts ISO-8859-1 BMW ISTA VO XML with non-ASCII bytes");
+
         string esysNoVin = "<?xml version=\"1.0\" encoding=\"utf-8\"?>" +
             "<faList><fa><standardFA entwicklungsbaureihe=\"G20\" faVersion=\"3\" lackcode=\"0475\" polstercode=\"KHSW\" typschluessel=\"5U91\" zeitkriterium=\"0720\">" +
             "<salapa>1CB 2TB</salapa></standardFA></fa></faList>";

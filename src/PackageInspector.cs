@@ -1673,6 +1673,10 @@ namespace Bridge.IstaManualAuth
         private static bool TryDecodeUtf8MarkupOrJson(byte[] bytes, out string text)
         {
             text = null;
+            if (bytes == null || bytes.Length == 0) return false;
+            if (bytes.Length >= 2 && ((bytes[0] == 0xFF && bytes[1] == 0xFE) || (bytes[0] == 0xFE && bytes[1] == 0xFF))) {
+                return OfflineVehicleOrderParser.TryDecodeXmlBytes(bytes, out text);
+            }
             byte[] clean = StripUtf8Bom(bytes);
             if (clean.Length == 0) return false;
             int idx = 0;
@@ -1689,6 +1693,9 @@ namespace Bridge.IstaManualAuth
                        trimmed.StartsWith("-----BEGIN CERTIFICATE-----", StringComparison.OrdinalIgnoreCase);
             }
             catch (Exception) {
+                if (first == (byte)'<') {
+                    return OfflineVehicleOrderParser.TryDecodeXmlBytes(bytes, out text);
+                }
                 return false;
             }
         }

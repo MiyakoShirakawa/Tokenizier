@@ -1947,6 +1947,26 @@ internal static class OfflineNativeExecutionTests
             verify(dlWatchOk && String.Equals((string)GetField(voMgrMatch, "importedTypeCode"), "5U91", StringComparison.Ordinal),
                 "VehicleOrderImportManager.DownloadVo auto-feeds VIN-matched VO XML from WatchFolder");
 
+            foreach (string stale in Directory.GetFiles(watchDir)) { try { File.Delete(stale); } catch (Exception) { } }
+            string latin1Vo = istaVoXml.Replace("encoding=\"utf-8\"", "encoding=\"iso-8859-1\"").Replace("location=\"DE\"", "location=\"M\u00fcnchen\"");
+            File.WriteAllBytes(Path.Combine(watchDir, "latin1_vo.xml"), Encoding.GetEncoding(28591).GetBytes(latin1Vo));
+            object voMgrLatin = FormatterServices.GetUninitializedObject(voMgrType);
+            SetField(voMgrLatin, "programmingSession", progSession);
+            SetField(voMgrLatin, "baureiheReader", Activator.CreateInstance(baureiheType));
+            bool dlLatinOk = (bool)Invoke(voMgrLatin, "DownloadVo");
+            verify(dlLatinOk && String.Equals((string)GetField(voMgrLatin, "importedTypeCode"), "5U91", StringComparison.Ordinal),
+                "VehicleOrderImportManager.DownloadVo decodes ISO-8859-1 VO XML with non-ASCII location from WatchFolder");
+
+            foreach (string stale in Directory.GetFiles(watchDir)) { try { File.Delete(stale); } catch (Exception) { } }
+            string esysIdAttrXml = "<?xml version=\"1.0\" encoding=\"utf-8\"?><faList xmlns=\"http://bmw.com/2005/psdz.data.fa\"><id name=\"FA\" vinLong=\"" + Vin + "\"><fa><standardFA entwicklungsbaureihe=\"G20\" faVersion=\"3\" lackcode=\"0475\" polstercode=\"KHSW\" typschluessel=\"5U91\" zeitkriterium=\"0720\"><salapa>1CB 2TB</salapa></standardFA></fa></id></faList>";
+            File.WriteAllText(Path.Combine(watchDir, "esys_id_attr.xml"), esysIdAttrXml, new UTF8Encoding(false));
+            object voMgrEsysAttr = FormatterServices.GetUninitializedObject(voMgrType);
+            SetField(voMgrEsysAttr, "programmingSession", progSession);
+            SetField(voMgrEsysAttr, "baureiheReader", Activator.CreateInstance(baureiheType));
+            bool dlEsysAttrOk = (bool)Invoke(voMgrEsysAttr, "DownloadVo");
+            verify(dlEsysAttrOk && String.Equals((string)GetField(voMgrEsysAttr, "importedTypeCode"), "5U91", StringComparison.Ordinal),
+                "VehicleOrderImportManager.DownloadVo auto-feeds E-Sys FA XML with <id vinLong> from WatchFolder");
+
             Type errHandlerType = progAsm.GetType("BMW.Rheingold.Programming.Controller.ProgrammingErrorHandler", true);
             object errHandler = FormatterServices.GetUninitializedObject(errHandlerType);
             bool offlineMessageShown = false;

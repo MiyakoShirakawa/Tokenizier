@@ -27,6 +27,11 @@ namespace Bridge.IstaManualAuth
                 return LoadFromZip(info.FullName);
 
             byte[] bytes = File.ReadAllBytes(info.FullName);
+            if (String.Equals(ext, ".xml", StringComparison.OrdinalIgnoreCase)) {
+                string xmlText;
+                if (OfflineVehicleOrderParser.TryDecodeXmlBytes(bytes, out xmlText))
+                    return new[] { xmlText };
+            }
             return new[] { DecodeUtf8Strict(bytes) };
         }
 
@@ -437,6 +442,8 @@ namespace Bridge.IstaManualAuth
                 return true;
             if (request != null && request.Kind == "FscActivate")
                 return IsFscPrimaryExtension(ext) || IsFscCertExtension(ext);
+            if (request != null && request.Kind == "VehicleOrder")
+                return String.Equals(ext, ".xml", StringComparison.OrdinalIgnoreCase);
             return false;
         }
 

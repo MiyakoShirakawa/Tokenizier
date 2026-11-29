@@ -1492,14 +1492,26 @@ namespace Bridge.IstaManualAuth
             return TryScanFilesForBlankRescue(files, vin17);
         }
 
-        private static string[] ListSafeDirectoryFiles(string directory)
+        internal static string[] ListSafeDirectoryFiles(string directory)
         {
-            if (String.IsNullOrWhiteSpace(directory) || !Directory.Exists(directory)) return new string[0];
+            if (String.IsNullOrWhiteSpace(directory)) return new string[0];
+            string trimmed = directory.Trim();
+            if (trimmed.StartsWith("\\\\", StringComparison.Ordinal) || trimmed.StartsWith("//", StringComparison.Ordinal))
+                return new string[0];
             try {
-                EnsureNoReparseAncestors(directory);
-                DirectoryInfo di = new DirectoryInfo(directory);
+                string fullPath = Path.GetFullPath(trimmed);
+                if (fullPath.StartsWith("\\\\", StringComparison.Ordinal) || fullPath.StartsWith("//", StringComparison.Ordinal))
+                    return new string[0];
+                string root = Path.GetPathRoot(fullPath);
+                if (String.IsNullOrEmpty(root) || root.StartsWith("\\\\", StringComparison.Ordinal))
+                    return new string[0];
+                DriveInfo drive = new DriveInfo(root);
+                if (drive.DriveType == DriveType.Network) return new string[0];
+                if (!Directory.Exists(fullPath)) return new string[0];
+                EnsureNoReparseAncestors(fullPath);
+                DirectoryInfo di = new DirectoryInfo(fullPath);
                 if ((di.Attributes & FileAttributes.ReparsePoint) != 0) return new string[0];
-                return Directory.GetFiles(directory);
+                return Directory.GetFiles(fullPath);
             }
             catch (Exception) {
                 return new string[0];
@@ -1544,7 +1556,7 @@ namespace Bridge.IstaManualAuth
                 if (!isXml && !isJson) continue;
                 scanned++;
                 string text;
-                if (!TryReadUtf8Bounded(path, BlankRescueProfile.MaxProfileBytes, out text)) continue;
+                if (!TryReadBoundedText(path, BlankRescueProfile.MaxProfileBytes, isXml, out text)) continue;
                 if (isXml && vo == null) {
                     string rootName;
                     if (!OfflineVehicleOrderParser.IsVehicleOrderXmlRoot(text, out rootName)) continue;
@@ -1585,7 +1597,7 @@ namespace Bridge.IstaManualAuth
                 if (!String.Equals(Path.GetExtension(path), ".json", StringComparison.OrdinalIgnoreCase)) continue;
                 scanned++;
                 string text;
-                if (!TryReadUtf8Bounded(path, BlankRescueProfile.MaxProfileBytes, out text)) continue;
+                if (!TryReadBoundedText(path, BlankRescueProfile.MaxProfileBytes, false, out text)) continue;
                 BlankRescueProfile candidate;
                 string errCode;
                 string errMsg;
@@ -1596,7 +1608,7 @@ namespace Bridge.IstaManualAuth
             return null;
         }
 
-        private static bool TryReadUtf8Bounded(string path, int maxBytes, out string text)
+        private static bool TryReadBoundedText(string path, int maxBytes, bool allowXmlFallback, out string text)
         {
             text = null;
             try {
@@ -1604,6 +1616,10 @@ namespace Bridge.IstaManualAuth
                 if (!fi.Exists || fi.Length <= 0 || fi.Length > maxBytes || (fi.Attributes & FileAttributes.ReparsePoint) != 0)
                     return false;
                 byte[] bytes = File.ReadAllBytes(fi.FullName);
+                if (allowXmlFallback) {
+                    if (!OfflineVehicleOrderParser.TryDecodeXmlBytes(bytes, out text)) return false;
+                    return !String.IsNullOrWhiteSpace(text);
+                }
                 using (MemoryStream ms = new MemoryStream(bytes, false))
                 using (StreamReader sr = new StreamReader(ms, new UTF8Encoding(false, true), true)) {
                     text = sr.ReadToEnd();

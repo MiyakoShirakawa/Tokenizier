@@ -142,6 +142,7 @@ namespace Bridge.IstaManualAuth
             t["StatusSaveFailed"] = new Entry("提交失败", "Submit failed", "送信失敗");
             t["FilterAll"] = new Entry("所有文件 (*.*)|*.*", "All Files (*.*)|*.*", "すべてのファイル (*.*)|*.*");
             t["FilterReply"] = new Entry("回复文件 (*.json;*.zip)|*.json;*.zip|所有文件 (*.*)|*.*", "Reply Files (*.json;*.zip)|*.json;*.zip|All Files (*.*)|*.*", "レスポンス (*.json;*.zip)|*.json;*.zip|すべてのファイル (*.*)|*.*");
+            t["FilterVoReply"] = new Entry("配置单文件 (*.xml;*.json;*.zip)|*.xml;*.json;*.zip|所有文件 (*.*)|*.*", "Vehicle Order Files (*.xml;*.json;*.zip)|*.xml;*.json;*.zip|All Files (*.*)|*.*", "車両オーダー (*.xml;*.json;*.zip)|*.xml;*.json;*.zip|すべてのファイル (*.*)|*.*");
             t["FilterFscReply"] = new Entry("FSC 文件 (*.xml;*.fsc;*.der;*.cer;*.crt;*.zip)|*.xml;*.fsc;*.der;*.cer;*.crt;*.zip|所有文件 (*.*)|*.*", "FSC Files (*.xml;*.fsc;*.der;*.cer;*.crt;*.zip)|*.xml;*.fsc;*.der;*.cer;*.crt;*.zip|All Files (*.*)|*.*", "FSC ファイル (*.xml;*.fsc;*.der;*.cer;*.crt;*.zip)|*.xml;*.fsc;*.der;*.cer;*.crt;*.zip|すべてのファイル (*.*)|*.*");
             t["SelectWatchFolder"] = new Entry("监听目录", "Watch Folder", "監視フォルダ");
 

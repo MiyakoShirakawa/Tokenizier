@@ -692,6 +692,64 @@ namespace Bridge.IstaManualAuth
         private static readonly Regex SaCodeRegex = new Regex("^[A-Z0-9]{3,4}$", RegexOptions.Compiled);
         private static readonly Regex WordCodeRegex = new Regex("^[A-Z0-9]{3,4}$", RegexOptions.Compiled);
 
+        public static bool TryDecodeXmlBytes(byte[] bytes, out string text)
+        {
+            text = null;
+            if (bytes == null || bytes.Length == 0) return false;
+
+            if (bytes.Length >= 3 && bytes[0] == 0xEF && bytes[1] == 0xBB && bytes[2] == 0xBF) {
+                try {
+                    text = new UTF8Encoding(false, true).GetString(bytes, 3, bytes.Length - 3);
+                    return text.TrimStart().StartsWith("<", StringComparison.Ordinal);
+                }
+                catch (Exception) {
+                    return false;
+                }
+            }
+
+            if (bytes.Length >= 2 && bytes[0] == 0xFF && bytes[1] == 0xFE) {
+                if (bytes.Length >= 4 && bytes[2] == 0x00 && bytes[3] == 0x00) return false;
+                try {
+                    text = new UnicodeEncoding(false, false, true).GetString(bytes, 2, bytes.Length - 2);
+                    return text.TrimStart().StartsWith("<", StringComparison.Ordinal);
+                }
+                catch (Exception) {
+                    return false;
+                }
+            }
+
+            if (bytes.Length >= 2 && bytes[0] == 0xFE && bytes[1] == 0xFF) {
+                try {
+                    text = new UnicodeEncoding(true, false, true).GetString(bytes, 2, bytes.Length - 2);
+                    return text.TrimStart().StartsWith("<", StringComparison.Ordinal);
+                }
+                catch (Exception) {
+                    return false;
+                }
+            }
+
+            try {
+                string utf8 = new UTF8Encoding(false, true).GetString(bytes);
+                if (utf8.TrimStart().StartsWith("<", StringComparison.Ordinal)) {
+                    text = utf8;
+                    return true;
+                }
+                return false;
+            }
+            catch (DecoderFallbackException) { }
+            catch (ArgumentException) { }
+
+            try {
+                string latin1 = Encoding.GetEncoding(28591).GetString(bytes);
+                if (latin1.TrimStart().StartsWith("<", StringComparison.Ordinal)) {
+                    text = latin1;
+                    return true;
+                }
+            }
+            catch (Exception) { }
+            return false;
+        }
+
         public static bool IsVehicleOrderXmlRoot(string xmlText, out string rootLocalName)
         {
             rootLocalName = String.Empty;
@@ -892,31 +950,52 @@ namespace Bridge.IstaManualAuth
                 return false;
             }
 
-            string vinCandidate = String.Empty;
-            XmlElement headerEl = FindDescendant(root, "header");
-            if (headerEl != null) {
-                vinCandidate = GetAttrIgnoreCase(headerEl, "vinLong") ?? GetAttrIgnoreCase(headerEl, "vin") ?? String.Empty;
+            List<string> vinCandidates = new List<string>();
+            CollectVinAttrs(root, vinCandidates);
+            if (faEl != null) CollectVinAttrs(faEl, vinCandidates);
+            CollectVinAttrs(stdEl, vinCandidates);
+
+            List<XmlElement> headerEls = new List<XmlElement>();
+            CollectDescendants(root, "header", headerEls);
+            for (int i = 0; i < headerEls.Count; i++) {
+                XmlElement headerEl = headerEls[i];
+                CollectVinAttrs(headerEl, vinCandidates);
+                XmlElement vlChild = FindFirstChild(headerEl, "vinLong");
+                if (vlChild != null && !String.IsNullOrWhiteSpace(vlChild.InnerText)) vinCandidates.Add(vlChild.InnerText.Trim());
+                XmlElement vChild = FindFirstChild(headerEl, "vin");
+                if (vChild != null && !String.IsNullOrWhiteSpace(vChild.InnerText)) vinCandidates.Add(vChild.InnerText.Trim());
             }
-            if (String.IsNullOrWhiteSpace(vinCandidate)) {
-                XmlElement idEl = FindFirstChild(root, "id");
-                if (idEl == null && faEl != null) idEl = FindFirstChild(faEl, "id");
-                if (idEl != null) {
+
+            List<XmlElement> idEls = new List<XmlElement>();
+            CollectDirectChildren(root, "id", idEls);
+            if (faEl != null) CollectDirectChildren(faEl, "id", idEls);
+            for (int i = 0; i < idEls.Count; i++) {
+                XmlElement idEl = idEls[i];
+                CollectVinAttrs(idEl, vinCandidates);
+                if (!HasChildElement(idEl)) {
                     string idText = (idEl.InnerText ?? String.Empty).Trim().ToUpperInvariant();
                     if (BlankRescueProfile.IsValidVin17(idText)) {
-                        vinCandidate = idText;
+                        vinCandidates.Add(idText);
                     }
                 }
             }
-            if (String.IsNullOrWhiteSpace(vinCandidate)) {
-                string attrVin = GetAttrIgnoreCase(root, "vinLong") ?? GetAttrIgnoreCase(root, "vin") ??
-                    (faEl != null ? (GetAttrIgnoreCase(faEl, "vinLong") ?? GetAttrIgnoreCase(faEl, "vin")) : null);
-                if (!String.IsNullOrWhiteSpace(attrVin)) vinCandidate = attrVin;
-            }
-            string vin17 = (vinCandidate ?? String.Empty).Trim().ToUpperInvariant();
-            if (!String.IsNullOrEmpty(vin17) && !BlankRescueProfile.IsValidVin17(vin17)) {
-                errorCode = "ErrVoVinInvalid";
-                errorMessage = "E-Sys FA XML contains an invalid VIN17.";
-                return false;
+
+            string vin17 = String.Empty;
+            for (int i = 0; i < vinCandidates.Count; i++) {
+                string cand = (vinCandidates[i] ?? String.Empty).Trim().ToUpperInvariant();
+                if (String.IsNullOrEmpty(cand)) continue;
+                if (!BlankRescueProfile.IsValidVin17(cand)) {
+                    errorCode = "ErrVoVinInvalid";
+                    errorMessage = "E-Sys FA XML contains an invalid VIN17.";
+                    return false;
+                }
+                if (String.IsNullOrEmpty(vin17)) {
+                    vin17 = cand;
+                } else if (!String.Equals(vin17, cand, StringComparison.Ordinal)) {
+                    errorCode = "ErrVoVinInvalid";
+                    errorMessage = "E-Sys FA XML contains conflicting VIN17 values.";
+                    return false;
+                }
             }
 
             string series = (GetAttrIgnoreCase(stdEl, "entwicklungsbaureihe") ?? String.Empty).Trim().ToUpperInvariant();
@@ -1096,6 +1175,48 @@ namespace Bridge.IstaManualAuth
                 }
             }
             return true;
+        }
+
+        private static void CollectVinAttrs(XmlElement el, List<string> dest)
+        {
+            if (el == null) return;
+            string vl = GetAttrIgnoreCase(el, "vinLong");
+            if (!String.IsNullOrWhiteSpace(vl)) dest.Add(vl.Trim());
+            string v = GetAttrIgnoreCase(el, "vin");
+            if (!String.IsNullOrWhiteSpace(v)) dest.Add(v.Trim());
+        }
+
+        private static void CollectDirectChildren(XmlElement parent, string localName, List<XmlElement> dest)
+        {
+            if (parent == null) return;
+            for (XmlNode n = parent.FirstChild; n != null; n = n.NextSibling) {
+                XmlElement el = n as XmlElement;
+                if (el != null && String.Equals(el.LocalName, localName, StringComparison.OrdinalIgnoreCase)) {
+                    dest.Add(el);
+                }
+            }
+        }
+
+        private static void CollectDescendants(XmlElement parent, string localName, List<XmlElement> dest)
+        {
+            if (parent == null) return;
+            for (XmlNode n = parent.FirstChild; n != null; n = n.NextSibling) {
+                XmlElement el = n as XmlElement;
+                if (el == null) continue;
+                if (String.Equals(el.LocalName, localName, StringComparison.OrdinalIgnoreCase)) {
+                    dest.Add(el);
+                }
+                CollectDescendants(el, localName, dest);
+            }
+        }
+
+        private static bool HasChildElement(XmlElement parent)
+        {
+            if (parent == null) return false;
+            for (XmlNode n = parent.FirstChild; n != null; n = n.NextSibling) {
+                if (n is XmlElement) return true;
+            }
+            return false;
         }
 
         private static XmlElement FindFirstChild(XmlElement parent, string localName)

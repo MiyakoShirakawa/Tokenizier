@@ -817,6 +817,39 @@ internal static class CoreTests
                 }, out matchedResRaw, out matchedResRep);
                 Check(resFed && matchedResRep != null && matchedResRep.BlankRescueData != null && matchedResRep.BlankRescueData.BuildILevel == "S18A-20-07-500",
                     "VehicleBagFeeder auto-feeds BlankGatewayRescue from per-VIN bag");
+
+                string[] uncBack = EntryPoints.ListSafeDirectoryFiles(@"\\127.0.0.1\invalid_share\watch");
+                string[] uncFwd = EntryPoints.ListSafeDirectoryFiles("//127.0.0.1/invalid_share/watch");
+                Check(uncBack.Length == 0 && uncFwd.Length == 0,
+                    "EntryPoints.ListSafeDirectoryFiles rejects UNC network paths");
+
+                string voWatchDir = Path.Combine(root, "vo-watch-live");
+                Directory.CreateDirectory(voWatchDir);
+                List<string[]> deliveredVo = new List<string[]>();
+                using (WatchFolderMonitor voMon = new WatchFolderMonitor(voWatchDir, voReq, false, delegate(string[] cands) { deliveredVo.Add(cands); })) {
+                    string latin1VoStr = voXml.Replace("encoding=\"utf-8\"", "encoding=\"iso-8859-1\"").Replace("location=\"DE\"", "location=\"M\u00fcnchen\"");
+                    byte[] latin1Bytes = Encoding.GetEncoding(28591).GetBytes(latin1VoStr);
+                    File.WriteAllBytes(Path.Combine(voWatchDir, "vo_drop.xml"), latin1Bytes);
+                    voMon.ScanNow();
+                }
+                BlankRescueProfile unusedRescue;
+                bool voWatchOk = deliveredVo.Count == 1 && deliveredVo[0].Length == 1 &&
+                    ReplyAdapter.ParseVehicleOrder(voReq, deliveredVo[0][0], out unusedRescue).TypeKey == "5U91";
+                Check(voWatchOk, "WatchFolderMonitor accepts and decodes ISO-8859-1 .xml files for VehicleOrder");
+
+                UiLanguage savedLang = Strings.CurrentLanguage;
+                try {
+                    Strings.CurrentLanguage = UiLanguage.ZhCn;
+                    bool fZh = Strings.Get("FilterVoReply").IndexOf("*.xml", StringComparison.OrdinalIgnoreCase) >= 0;
+                    Strings.CurrentLanguage = UiLanguage.EnUs;
+                    bool fEn = Strings.Get("FilterVoReply").IndexOf("*.xml", StringComparison.OrdinalIgnoreCase) >= 0;
+                    Strings.CurrentLanguage = UiLanguage.JaJp;
+                    bool fJa = Strings.Get("FilterVoReply").IndexOf("*.xml", StringComparison.OrdinalIgnoreCase) >= 0;
+                    Check(fZh && fEn && fJa, "Localization FilterVoReply includes *.xml across ZH/EN/JA");
+                }
+                finally {
+                    Strings.CurrentLanguage = savedLang;
+                }
             }
             finally {
                 WorkbenchStorage.OverrideRootForTest = prevWb;
