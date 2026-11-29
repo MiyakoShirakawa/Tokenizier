@@ -529,12 +529,14 @@ internal static class InstallerTests
                 "VciNoneDetected","VciReadyTag","VciMissingTag","ErrVciNeedIsta","ErrVciEdiabasMissing","ErrVciInvalidParam","ErrVciFailed",
                 "SdpStatusTitle","SdpBadgeExternal","SdpBadgeBuiltin","SdpBadgeMissing","SdpStatsLine","SdpBrowseTitle","SdpBrowseBtn","SdpMountBtn","SdpRestoreBtn",
                 "SdpMounted","SdpRestored","SdpCheckTitle","SdpSelectPlanBtn","SdpExportBtn","SdpPlanFilter","SdpExportFilter","SdpCheckEmpty","SdpCheckComplete","SdpCheckMissing","SdpExported",
+                "SdpRepFileLbl","SdpRepKindLbl","SdpRepDirLbl","SdpRepMissingHdr","SdpRepAllReady","SdpPlanKind_TalXml","SdpPlanKind_SvtXml","SdpPlanKind_SecureCodingJson","SdpPlanKind_Unknown",
                 "ErrSdpPathEmpty","ErrSdpNetworkPath","ErrSdpPathInvalid","ErrSdpDriveRoot","ErrSdpNotFound","ErrSdpReparse","ErrSdpSystemDir","ErrSdpInsideIsta","ErrSdpMissingMarkers","ErrSdpCheckFailed",
                 "VoLoadBtn","VoPasteBtn","VoSaveBagBtn","VoSaveIstaBtn","VoSaveEsysBtn","VoFileFilter","VoXmlSaveFilter",
                 "VoSeriesLbl","VoTypeKeyLbl","VoDateLbl","VoPaintLbl","VoUpholLbl","VoSaLbl","VoEWordLbl","VoHoWordLbl",
-                "VoDiffNone","VoDiffSummary","VoLoaded","VoExported","VoSavedBag",
+                "VoDiffNone","VoDiffSummary","VoFmtEsys","VoFmtIsta","VoFmtCompact","VoLoaded","VoExported","VoSavedBag",
                 "RescueTitle","RescueBuildILvlLbl","RescueTargetILvlLbl","RescueEcuLbl","RescueAttachBtn","RescueClearAttachBtn","RescueAttachNone","RescueAttachStatus",
-                "RescueAttachFilter","RescuePreviewLbl","RescueSaveBagBtn","RescueExportBtn","RescueExportFilter","RescueSavedBag","RescueExported","RescueAttachedOk",
+                "RescueAttachFilter","RescuePreviewLbl","RescuePrevVin","RescuePrevModel","RescuePrevBuild","RescuePrevTarget","RescuePrevEcus","RescuePrevAttach","RescuePrevReady",
+                "RescueSaveBagBtn","RescueExportBtn","RescueExportFilter","RescueSavedBag","RescueExported","RescueAttachedOk",
                 "PkgLabelKind","PkgLabelValid","PkgLabelVin","PkgLabelVinCheck","PkgLabelItems","PkgLabelStatus","PkgLabelTargets",
                 "PkgLabelCert","PkgLabelErrors","PkgLabelWarnings","PkgValidYes","PkgValidNo","PkgStatusOk","PkgStatusCode","PkgVinMatch","PkgVinMismatch","PkgMoreCount","PkgIbacTarget",
                 "BagPill_Sfa","BagPill_Kds","BagPill_Prot","BagPill_Diag","BagPill_Coding","BagPill_Ecu","BagPill_Fsc","BagPill_X509","BagPill_Vo","BagPill_Rescue",
@@ -974,6 +976,8 @@ internal static class InstallerTests
                     MissingSweReport uiMissingRep=window.TriggerSdpCheckPlanForTest(uiTalPath);
                     Check(uiMissingRep!=null && uiMissingRep.PresentCount==1 && uiMissingRep.MissingCount==1,
                         "SDP Missing-SWE Pre-Check identifies 1 present and 1 missing SWE from TAL XML");
+                    Check(Controls(window).OfType<TextBox>().Any(tb=>tb.Visible && tb.ReadOnly && tb.Text.Contains(InstallerText.Get("SdpPlanKind_TalXml")) && !tb.Text.Contains("TalXml") && !tb.Text.Contains("SweRoot:")),
+                        "SDP Pre-Check UI box renders localized customer-facing report without internal enum names");
                     string exportedMissingTxt=Path.Combine(root,"ui-missing-swe.txt");
                     Check(window.TriggerSdpExportReportForTest(exportedMissingTxt) && File.Exists(exportedMissingTxt) && File.ReadAllText(exportedMissingTxt).Contains("SWFL-0000DEAD"),
                         "SDP Export writes missing SWE list");
@@ -1011,8 +1015,9 @@ internal static class InstallerTests
                     string sampleCompactFa="G20#0724*5U91%0300&KGNL$2TB$5AS$6U3-E001+HO01";
                     Check(window.TriggerVoParseTextForTest(sampleCompactFa),"FA/VO parses compact FA string cleanly");
                     window.SetVoFieldsForTest("WBA5U91000F123456",null,null,null,null,null,"2TB 5AS 5DF 6U3",null,null);
-                    Check(Controls(window).OfType<Label>().Any(l=>l.Visible && l.Text.Contains("+1")),
-                        "FA/VO live diff label reflects added SA option code");
+                    Check(Controls(window).OfType<Label>().Any(l=>l.Visible && l.Text.Contains("+1") && l.Text.Contains("基本信息")) &&
+                        Controls(window).OfType<Label>().Any(l=>l.Visible && l.Text==InstallerText.Get("VoFmtCompact")),
+                        "FA/VO live diff label and source format badge render localized customer-facing copy");
                     VehicleBagImportResult voBagRes=window.TriggerVoSaveBagForTest();
                     Check(voBagRes!=null && voBagRes.Ok && voBagRes.Summary.Items.Any(it=>it.Kind==InspectedPackageKind.VehicleOrderXml),
                         "FA/VO Save Bag persists validated ISTA VO XML into VehicleBagStore");
@@ -1092,6 +1097,8 @@ internal static class InstallerTests
                         "Rescue build rejects >128 ECU addresses as ErrRescueEcuListInvalid");
                     window.SetRescueFieldsForTest("WBA5U91000F123456","G20","5U91","S18A-24-07-530","S18A-24-11-530","10, 12, 40");
                     window.TriggerRescueAttachFileForTest(exportedIstaVo);
+                    Check(Controls(window).OfType<TextBox>().Any(tb=>tb.Visible && tb.ReadOnly && tb.Text.Contains(InstallerText.Get("RescuePrevReady")) && !tb.Text.Contains("\"schema\"") && !tb.Text.Contains("\"vin17\"")),
+                        "Rescue preview box renders localized human-readable summary without raw JSON keys");
                     window.TriggerRescueExportJsonForTest(exportedRescueJson);
                     SaveControlBitmap(window,"installer-tab-tools-rescue.png");
                     foreach(string code in new[] {"en-US","ja-JP","zh-CN"}) {

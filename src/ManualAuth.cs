@@ -1359,49 +1359,74 @@ namespace Bridge.IstaManualAuth
                 });
         }
 
+        internal static string NormalizeAssignedVehicleVin(string raw)
+        {
+            if (String.IsNullOrWhiteSpace(raw)) return String.Empty;
+            string norm = raw.Trim().ToUpperInvariant();
+            if (!BlankRescueProfile.IsValidVin17(norm)) return String.Empty;
+            bool allSame = true;
+            for (int i = 1; i < norm.Length; i++) {
+                if (norm[i] != norm[0]) {
+                    allSame = false;
+                    break;
+                }
+            }
+            return allSame ? String.Empty : norm;
+        }
+
         internal static object ExecuteZgwRescueDto(object vehicle, Type dtoType, string watchDirectory, CaptureStore store, CaptureHandler capture)
         {
             if (dtoType == null) return null;
             try {
-                string vin17 = ReadVinFromVehicle(vehicle);
-                if (String.IsNullOrEmpty(vin17)) return null;
+                string effectiveVin = NormalizeAssignedVehicleVin(ReadVinFromVehicle(vehicle));
 
-                BlankRescueProfile profile = TryFindBlankRescueFromBag(vin17);
-                if (profile != null) {
-                    WorkbenchRuntimeStatus.RecordAutoFeed(vin17, "BlankGatewayRescue");
-                    return HydrateVehicleStateLayerDto(dtoType, vin17, TryParseEmbeddedVo(profile), profile);
+                if (!String.IsNullOrEmpty(effectiveVin)) {
+                    BlankRescueProfile profile = TryFindBlankRescueFromBag(effectiveVin);
+                    if (profile != null) {
+                        WorkbenchRuntimeStatus.RecordAutoFeed(effectiveVin, "BlankGatewayRescue");
+                        return HydrateVehicleStateLayerDto(dtoType, effectiveVin, TryParseEmbeddedVo(profile), profile);
+                    }
+
+                    profile = TryFindBlankRescueFromDirectory(watchDirectory, effectiveVin);
+                    if (profile != null) {
+                        WorkbenchRuntimeStatus.RecordAutoFeed(effectiveVin, "BlankGatewayRescue");
+                        return HydrateVehicleStateLayerDto(dtoType, effectiveVin, TryParseEmbeddedVo(profile), profile);
+                    }
                 }
 
-                profile = TryFindBlankRescueFromDirectory(watchDirectory, vin17);
-                if (profile != null) {
-                    WorkbenchRuntimeStatus.RecordAutoFeed(vin17, "BlankGatewayRescue");
-                    return HydrateVehicleStateLayerDto(dtoType, vin17, TryParseEmbeddedVo(profile), profile);
-                }
-
-                string requestJson = "{\"vin17\":\"" + EscapeJsonText(vin17) + "\",\"flow\":\"BlankGatewayRescue\"}";
-                AuthRequest request = AuthRequest.FromBlankRescue(requestJson, vin17);
+                string requestJson = "{\"vin17\":\"" + EscapeJsonText(effectiveVin) + "\",\"flow\":\"BlankGatewayRescue\"}";
+                AuthRequest request = AuthRequest.FromBlankRescue(requestJson, effectiveVin);
                 if (request == null) return null;
 
-                Action verify = delegate {
+                Action<string> verifyWithCaptured = delegate(string capturedVin) {
                     request.Verify();
-                    string currentVin = ReadVinFromVehicle(vehicle);
-                    if (!String.Equals(request.Vin, currentVin, StringComparison.OrdinalIgnoreCase))
-                        throw new InvalidOperationException(Strings.Get("ErrReqVehicleMismatch"));
+                    string currentVin = NormalizeAssignedVehicleVin(ReadVinFromVehicle(vehicle));
+                    if (!String.IsNullOrEmpty(request.Vin)) {
+                        if (!String.Equals(request.Vin, currentVin, StringComparison.OrdinalIgnoreCase))
+                            throw new InvalidOperationException(Strings.Get("ErrReqVehicleMismatch"));
+                    } else if (!String.IsNullOrEmpty(currentVin)) {
+                        if (String.IsNullOrEmpty(capturedVin) || !String.Equals(currentVin, capturedVin, StringComparison.OrdinalIgnoreCase))
+                            throw new InvalidOperationException(Strings.Get("ErrReqVehicleMismatch"));
+                    }
                 };
-                verify();
+                verifyWithCaptured(null);
 
                 CaptureOutcome outcome = Collect(request, store, delegate(string text) {
-                    verify();
-                    return new PreparedReply { BlankRescueData = ReplyAdapter.ParseBlankRescue(request, text) };
+                    verifyWithCaptured(null);
+                    BlankRescueProfile parsed = ReplyAdapter.ParseBlankRescue(request, text);
+                    verifyWithCaptured(parsed.Vin17);
+                    return new PreparedReply { BlankRescueData = parsed };
                 }, capture);
 
                 try {
-                    verify();
                     if (outcome.Reply == null || outcome.Reply.BlankRescueData == null)
                         throw new InvalidOperationException(Strings.Get("ErrReplyIncomplete"));
                     BlankRescueProfile captured = outcome.Reply.BlankRescueData;
+                    verifyWithCaptured(captured.Vin17);
+                    try { VehicleBagStore.TrySaveVerifiedReply(captured.Vin17, "BlankGatewayRescue", captured.ToJson()); }
+                    catch (Exception) { }
                     DiscardQuietly(store, request, outcome.SessionDirectory);
-                    return HydrateVehicleStateLayerDto(dtoType, vin17, TryParseEmbeddedVo(captured), captured);
+                    return HydrateVehicleStateLayerDto(dtoType, captured.Vin17, TryParseEmbeddedVo(captured), captured);
                 }
                 catch {
                     store.Discard(request, outcome.SessionDirectory);
@@ -1424,7 +1449,7 @@ namespace Bridge.IstaManualAuth
         {
             if (!String.IsNullOrWhiteSpace(configuredBuildILevel)) return configuredBuildILevel;
             try {
-                string vin17 = ReadVinFromVehicle(vehicle);
+                string vin17 = NormalizeAssignedVehicleVin(ReadVinFromVehicle(vehicle));
                 if (String.IsNullOrEmpty(vin17)) return configuredBuildILevel;
                 BlankRescueProfile profile = TryFindBlankRescueFromBag(vin17);
                 if (profile == null) {

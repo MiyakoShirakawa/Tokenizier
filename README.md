@@ -118,8 +118,8 @@ python tests\ui_code_gate.py --check-comments . --check-cs-ui src\Localization.c
 ### 当前验证基线（2026-11-29）
 
 - **IL 构建与 CLR/JIT**：13 模块共 **46** 个原生接入方法全部通过隔离 CLR 强名称验签与 JIT 准备。
-- **主测试套件**（`.\tests\run.ps1 -Ui`）：Core **112** · PackageInspector **181**（含 13 密钥版本 IBAC、VO XML 与急救档案） · VehicleOrderCodec **130** · Adapter **541** · Static **172** · Rollback **13** · OfflineNative **101**（含实库 `IBacVrf1`、`ProgrammingUtils.IsExpertModeEnabled`、4 类电池 `VoltageThreshold` 与离线 VO/网关急救验证） · UI 冒烟全部通过；代码门禁 **0** 违规。
-- **安装器与兼容性矩阵**（`.\installer\tests\run.ps1` + `StartupTests.ps1`）：OptimizerTests **79** · EnvToolsTests **80** · MultiVersion **64** · Installer **28598** · Startup **6** 全部通过。
+- **主测试套件**（`.\tests\run.ps1 -Ui`）：Core **116** · PackageInspector **181**（含 13 密钥版本 IBAC、VO XML 与急救档案） · VehicleOrderCodec **130** · Adapter **541** · Static **172** · Rollback **13** · OfflineNative **104**（含实库 `IBacVrf1`、`ProgrammingUtils.IsExpertModeEnabled`、4 类电池 `VoltageThreshold` 与离线 VO/空白网关急救验证） · UI 冒烟全部通过；代码门禁 **0** 违规。
+- **安装器与兼容性矩阵**（`.\installer\tests\run.ps1` + `StartupTests.ps1`）：OptimizerTests **79** · EnvToolsTests **80** · MultiVersion **64** · Installer **30025** · Startup **6** 全部通过。
 - **本机实机基线**：源码构建与原生程序集测试基线为 `E:\ISTA`（`4.60.30.33676`）（详见 [VERIFICATION.md](docs/VERIFICATION.md) 与 [MANUAL-ACCEPTANCE.md](docs/MANUAL-ACCEPTANCE.md)）。
 
 ---

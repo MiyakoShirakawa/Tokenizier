@@ -443,6 +443,15 @@ namespace Bridge.SfaPatch
                 case "SdpCheckComplete": zh = "✓ 完整 · {0}/{1} 就绪"; en = "✓ Complete · {0}/{1} present"; ja = "✓ 完備 · {0}/{1} 存在"; break;
                 case "SdpCheckMissing": zh = "! 缺失 {0} 项 · 已就绪 {1}/{2}"; en = "! {0} missing · {1}/{2} present"; ja = "! 欠損 {0} 件 · 存在 {1}/{2}"; break;
                 case "SdpExported": zh = "✓ 已导出缺包清单"; en = "✓ Missing list exported"; ja = "✓ 欠損一覧を保存しました"; break;
+                case "SdpRepFileLbl": zh = "计划文件"; en = "Plan File"; ja = "計画ファイル"; break;
+                case "SdpRepKindLbl": zh = "文件类型"; en = "Plan Type"; ja = "計画種別"; break;
+                case "SdpRepDirLbl": zh = "数据目录"; en = "SWE Folder"; ja = "SWE フォルダ"; break;
+                case "SdpRepMissingHdr": zh = "缺失项目（{0} 项）："; en = "Missing items ({0}):"; ja = "欠損項目（{0} 件）："; break;
+                case "SdpRepAllReady": zh = "所需软件包均已齐全。"; en = "All required software files are present."; ja = "必要なデータファイルはすべて揃っています。"; break;
+                case "SdpPlanKind_TalXml": zh = "编程措施计划 (TAL)"; en = "Measures Plan (TAL)"; ja = "措置計画 (TAL)"; break;
+                case "SdpPlanKind_SvtXml": zh = "车辆目标配置 (SVT)"; en = "Vehicle Targets (SVT)"; ja = "目標構成 (SVT)"; break;
+                case "SdpPlanKind_SecureCodingJson": zh = "安全设码请求"; en = "Secure Coding Request"; ja = "セキュアコーディング要求"; break;
+                case "SdpPlanKind_Unknown": zh = "未识别格式"; en = "Unknown Format"; ja = "不明な形式"; break;
                 case "ErrSdpPathEmpty": zh = "请先选择外部数据包目录。"; en = "Select an external PSdZData directory first."; ja = "外部データフォルダを選択してください。"; break;
                 case "ErrSdpNetworkPath": zh = "不支持网络路径或映射盘，请选择本地目录。"; en = "Network paths are not supported; choose a local folder."; ja = "ネットワークパスは非対応です。ローカルフォルダを指定してください。"; break;
                 case "ErrSdpPathInvalid": zh = "数据包路径格式无效。"; en = "PSdZData path is invalid."; ja = "データパスが正しくありません。"; break;
@@ -470,7 +479,10 @@ namespace Bridge.SfaPatch
                 case "VoEWordLbl": zh = "E-Word"; en = "E-Word"; ja = "E-Word"; break;
                 case "VoHoWordLbl": zh = "HO-Word"; en = "HO-Word"; ja = "HO-Word"; break;
                 case "VoDiffNone": zh = "未改动"; en = "No changes"; ja = "変更なし"; break;
-                case "VoDiffSummary": zh = "已修改 {0} 处（头 {1} · +{2} / -{3}）"; en = "{0} change(s) (hdr {1} · +{2} / -{3})"; ja = "{0} 件変更（基本 {1} · +{2} / -{3}）"; break;
+                case "VoDiffSummary": zh = "已修改 {0} 处（基本信息 {1} · +{2} / -{3}）"; en = "{0} change(s) (Header {1} · +{2} / -{3})"; ja = "{0} 件変更（基本項目 {1} · +{2} / -{3}）"; break;
+                case "VoFmtEsys": zh = "E-Sys 配置"; en = "E-Sys XML"; ja = "E-Sys XML"; break;
+                case "VoFmtIsta": zh = "ISTA 配置"; en = "ISTA XML"; ja = "ISTA XML"; break;
+                case "VoFmtCompact": zh = "紧凑文本"; en = "FA String"; ja = "FA 文字列"; break;
                 case "VoLoaded": zh = "✓ 已解析配置单"; en = "✓ Vehicle order loaded"; ja = "✓ 車両オーダーを読み込みました"; break;
                 case "VoExported": zh = "✓ 已导出配置单"; en = "✓ Vehicle order exported"; ja = "✓ 車両オーダーを保存しました"; break;
                 case "VoSavedBag": zh = "✓ 已存入车辆资料袋"; en = "✓ Saved to vehicle bag"; ja = "✓ 車両バッグに保存しました"; break;
@@ -486,6 +498,13 @@ namespace Bridge.SfaPatch
                 case "RescueAttachStatus": zh = "已附加：{0}"; en = "Attached: {0}"; ja = "添付済：{0}"; break;
                 case "RescueAttachFilter": zh = "VO / SVT XML (*.xml)|*.xml|所有文件 (*.*)|*.*"; en = "VO / SVT XML (*.xml)|*.xml|All Files (*.*)|*.*"; ja = "VO / SVT XML (*.xml)|*.xml|すべてのファイル (*.*)|*.*"; break;
                 case "RescuePreviewLbl": zh = "档案预览"; en = "Profile Preview"; ja = "プレビュー"; break;
+                case "RescuePrevVin": zh = "车架号"; en = "VIN"; ja = "車台番号"; break;
+                case "RescuePrevModel": zh = "车系 / 车型码"; en = "Series / TypeKey"; ja = "車系 / 型式"; break;
+                case "RescuePrevBuild": zh = "出厂 I 级"; en = "Build I-Level"; ja = "出荷 I-Level"; break;
+                case "RescuePrevTarget": zh = "目标 I 级"; en = "Target I-Level"; ja = "目標 I-Level"; break;
+                case "RescuePrevEcus": zh = "模块地址（{0} 个）"; en = "ECU Addresses ({0})"; ja = "ECU アドレス（{0} 件）"; break;
+                case "RescuePrevAttach": zh = "附加文件"; en = "Attachments"; ja = "添付ファイル"; break;
+                case "RescuePrevReady": zh = "档案校验通过，可直接存入资料袋或导出。"; en = "Profile validated and ready to save or export."; ja = "プロファイル確認済み（保存・出力可能）。"; break;
                 case "RescueSaveBagBtn": zh = "存资料袋"; en = "Save Bag"; ja = "バッグ保存"; break;
                 case "RescueExportBtn": zh = "导出档案"; en = "Export"; ja = "保存"; break;
                 case "RescueExportFilter": zh = "急救档案 (*.json)|*.json"; en = "Rescue Profile (*.json)|*.json"; ja = "復旧プロファイル (*.json)|*.json"; break;
@@ -770,6 +789,7 @@ namespace Bridge.SfaPatch
         private TextBox voVinBox, voSeriesBox, voTypeKeyBox, voDateBox, voPaintBox, voUpholBox, voSaBox, voEWordBox, voHoWordBox;
         private Button voLoadBtn, voPasteBtn, voSaveBagBtn, voSaveIstaBtn, voSaveEsysBtn;
         private VehicleOrderData voBaseline;
+        private VehicleOrderFormat lastVoSourceFormat = VehicleOrderFormat.Unknown;
         private bool suppressVoEditEvents;
         private string lastVoStatusKey = String.Empty;
         private string lastVoStatusArg = String.Empty;
@@ -4636,6 +4656,7 @@ namespace Bridge.SfaPatch
             voSaveBagBtn.Text = InstallerText.Get("VoSaveBagBtn");
             voSaveIstaBtn.Text = InstallerText.Get("VoSaveIstaBtn");
             voSaveEsysBtn.Text = InstallerText.Get("VoSaveEsysBtn");
+            voFormatBadge.Text = FormatVoSourceFormat(lastVoSourceFormat);
             UpdateVoDiffDisplay();
             RenderVoStatus();
 
@@ -5073,7 +5094,30 @@ namespace Bridge.SfaPatch
                     lastMissingSweReport.TotalRequired);
                 sdpCheckSummaryLabel.ForeColor = StatusAmber;
             }
-            sdpCheckResultBox.Text = SdpDataManager.FormatMissingReportText(lastMissingSweReport);
+            sdpCheckResultBox.Text = FormatLocalizedMissingReport(lastMissingSweReport);
+        }
+
+        private static string FormatLocalizedMissingReport(MissingSweReport report)
+        {
+            if (report == null) return String.Empty;
+            StringBuilder sb = new StringBuilder();
+            string fileName = String.IsNullOrEmpty(report.SourceFile) ? "—" : Path.GetFileName(report.SourceFile);
+            sb.Append(InstallerText.Get("SdpRepFileLbl")).Append(": ").AppendLine(fileName);
+            string kindKey = "SdpPlanKind_" + report.SourceKind.ToString();
+            sb.Append(InstallerText.Get("SdpRepKindLbl")).Append(": ").AppendLine(InstallerText.Get(kindKey, InstallerText.Get("SdpPlanKind_Unknown")));
+            if (!String.IsNullOrEmpty(report.ResolvedSweRoot)) {
+                sb.Append(InstallerText.Get("SdpRepDirLbl")).Append(": ").AppendLine(report.ResolvedSweRoot);
+            }
+            if (report.IsComplete) {
+                sb.Append(InstallerText.Get("SdpRepAllReady"));
+            } else {
+                sb.AppendLine(String.Format(CultureInfo.InvariantCulture, InstallerText.Get("SdpRepMissingHdr"), report.MissingSwes.Count));
+                for (int i = 0; i < report.MissingSwes.Count; i++) {
+                    SgbmIdEntry entry = report.MissingSwes[i];
+                    sb.Append("  - ").AppendLine(entry.DisplayId);
+                }
+            }
+            return sb.ToString().TrimEnd();
         }
 
         private void ExportSdpMissingReportDialog()
@@ -5254,7 +5298,8 @@ namespace Bridge.SfaPatch
             finally {
                 suppressVoEditEvents = false;
             }
-            voFormatBadge.Text = FormatVoSourceFormat(res.Format);
+            lastVoSourceFormat = res.Format;
+            voFormatBadge.Text = FormatVoSourceFormat(lastVoSourceFormat);
             voFormatBadge.ForeColor = PrimaryBlue;
             lastVoStatusKey = "VoLoaded";
             lastVoStatusArg = String.Empty;
@@ -5266,9 +5311,9 @@ namespace Bridge.SfaPatch
 
         private static string FormatVoSourceFormat(VehicleOrderFormat fmt)
         {
-            if (fmt == VehicleOrderFormat.EsysXml) return "E-Sys XML";
-            if (fmt == VehicleOrderFormat.IstaXml) return "ISTA XML";
-            if (fmt == VehicleOrderFormat.CompactFaString) return "FA String";
+            if (fmt == VehicleOrderFormat.EsysXml) return InstallerText.Get("VoFmtEsys");
+            if (fmt == VehicleOrderFormat.IstaXml) return InstallerText.Get("VoFmtIsta");
+            if (fmt == VehicleOrderFormat.CompactFaString) return InstallerText.Get("VoFmtCompact");
             return String.Empty;
         }
 
@@ -5738,11 +5783,33 @@ namespace Bridge.SfaPatch
             if (rescuePreviewBox == null) return;
             BlankRescueProfile profile;
             string errKey;
-            if (TryBuildRescueProfileFromUi(out profile, out errKey)) {
-                rescuePreviewBox.Text = profile.ToJson();
-            } else {
+            if (!TryBuildRescueProfileFromUi(out profile, out errKey)) {
                 rescuePreviewBox.Text = InstallerText.Get(errKey);
+                return;
             }
+            StringBuilder sb = new StringBuilder();
+            sb.Append(InstallerText.Get("RescuePrevVin")).Append(": ").AppendLine(profile.Vin17);
+            sb.Append(InstallerText.Get("RescuePrevModel")).Append(": ").Append(profile.Series).Append(" / ").AppendLine(profile.TypeKey);
+            sb.Append(InstallerText.Get("RescuePrevBuild")).Append(": ").AppendLine(profile.BuildILevel);
+            if (!String.IsNullOrWhiteSpace(profile.TargetILevel)) {
+                sb.Append(InstallerText.Get("RescuePrevTarget")).Append(": ").AppendLine(profile.TargetILevel);
+            }
+            IList<int> ecus = profile.ResolveEffectiveEcuAddresses();
+            if (ecus.Count > 0) {
+                List<string> hexList = new List<string>(ecus.Count);
+                for (int i = 0; i < ecus.Count; i++) {
+                    hexList.Add(BlankRescueProfile.FormatDiagAddressHex(ecus[i]));
+                }
+                sb.Append(String.Format(CultureInfo.InvariantCulture, InstallerText.Get("RescuePrevEcus"), ecus.Count))
+                  .Append(": ").AppendLine(String.Join(", ", hexList.ToArray()));
+            }
+            List<string> attaches = new List<string>();
+            if (!String.IsNullOrWhiteSpace(profile.FaXml)) attaches.Add("VO/FA XML");
+            if (!String.IsNullOrWhiteSpace(profile.SvtXml)) attaches.Add("SVT XML");
+            sb.Append(InstallerText.Get("RescuePrevAttach")).Append(": ")
+              .AppendLine(attaches.Count > 0 ? String.Join(" + ", attaches.ToArray()) : InstallerText.Get("VciNoneDetected"));
+            sb.Append(InstallerText.Get("RescuePrevReady"));
+            rescuePreviewBox.Text = sb.ToString();
         }
 
         private VehicleBagImportResult SaveRescueToBag()

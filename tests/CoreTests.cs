@@ -850,6 +850,60 @@ internal static class CoreTests
                 finally {
                     Strings.CurrentLanguage = savedLang;
                 }
+
+                Check(EntryPoints.NormalizeAssignedVehicleVin("") == "" &&
+                    EntryPoints.NormalizeAssignedVehicleVin("00000000000000000") == "" &&
+                    EntryPoints.NormalizeAssignedVehicleVin("XXXXXXXXXXXXXXXXX") == "" &&
+                    EntryPoints.NormalizeAssignedVehicleVin("UUUUUUUUUUUUUUUUU") == "" &&
+                    EntryPoints.NormalizeAssignedVehicleVin("YYYYYYYYYYYYYYYYY") == "" &&
+                    EntryPoints.NormalizeAssignedVehicleVin("WBA1234567890123I") == "" &&
+                    EntryPoints.NormalizeAssignedVehicleVin("wba5u91000f123456") == "WBA5U91000F123456",
+                    "EntryPoints.NormalizeAssignedVehicleVin filters blank, repeating placeholder, and non-ISO-3779 VINs");
+
+                string blankRescueVin = "WBS31AY010FN98765";
+                BlankRescueProfile blankProf = new BlankRescueProfile {
+                    Vin17 = blankRescueVin,
+                    Series = "G80",
+                    TypeKey = "31AY",
+                    BuildILevel = "S18A-24-07-530"
+                };
+                blankProf.EcuAddresses.Add(0x10);
+                string blankRescueJson = blankProf.ToJson();
+                CaptureStore blankStore = new CaptureStore(Path.Combine(root, "blank-rescue-sessions"));
+                foreach (string rawBlankVin in new[] { "", "XXXXXXXXXXXXXXXXX" }) {
+                    VehicleBagStore.ClearBag(blankRescueVin);
+                    SyntheticBlankVehicle blankVeh = new SyntheticBlankVehicle { VIN17 = rawBlankVin };
+                    string seenReqVin = "UNSET";
+                    object dtoObj = EntryPoints.ExecuteZgwRescueDto(blankVeh, typeof(SyntheticRescueDto), null, blankStore,
+                        delegate(AuthRequest req, CaptureStore st, Func<string, PreparedReply> prepare) {
+                            seenReqVin = req.Vin;
+                            PreparedReply rep = prepare(blankRescueJson);
+                            string sDir = st.Save(req, blankRescueJson, delegate { });
+                            return new CaptureOutcome { Action = CaptureAction.Saved, SessionDirectory = sDir, Reply = rep };
+                        });
+                    SyntheticRescueDto dto = dtoObj as SyntheticRescueDto;
+                    IList<VehicleBagSummary> listedBags = VehicleBagStore.ListBags();
+                    bool savedInBag = false;
+                    for (int bi = 0; bi < listedBags.Count; bi++) {
+                        if (String.Equals(listedBags[bi].Vin, blankRescueVin, StringComparison.OrdinalIgnoreCase)) {
+                            savedInBag = true;
+                            break;
+                        }
+                    }
+                    Check(seenReqVin == "" && dto != null && dto.Vin == blankRescueVin && savedInBag,
+                        "ExecuteZgwRescueDto handles blank/placeholder vehicle VIN '" + rawBlankVin + "', hydrates captured VIN, and persists bag");
+                }
+
+                SyntheticBlankVehicle switchedVeh = new SyntheticBlankVehicle { VIN17 = "XXXXXXXXXXXXXXXXX" };
+                object rejectedSwitched = EntryPoints.ExecuteZgwRescueDto(switchedVeh, typeof(SyntheticRescueDto), null, blankStore,
+                    delegate(AuthRequest req, CaptureStore st, Func<string, PreparedReply> prepare) {
+                        switchedVeh.VIN17 = "WBA99999999999999";
+                        PreparedReply rep = prepare(blankRescueJson);
+                        string sDir = st.Save(req, blankRescueJson, delegate { });
+                        return new CaptureOutcome { Action = CaptureAction.Saved, SessionDirectory = sDir, Reply = rep };
+                    });
+                Check(rejectedSwitched == null,
+                    "ExecuteZgwRescueDto rejects blank-VIN capture if vehicle switches to a conflicting real VIN mid-flight");
             }
             finally {
                 WorkbenchStorage.OverrideRootForTest = prevWb;
@@ -859,6 +913,16 @@ internal static class CoreTests
         finally {
             CaptureStore.OverrideRootForTest = null;
         }
+    }
+
+    private sealed class SyntheticBlankVehicle
+    {
+        public string VIN17 { get; set; }
+    }
+
+    private sealed class SyntheticRescueDto
+    {
+        public string Vin { get; set; }
     }
 
     private static byte[] collidePairCert;

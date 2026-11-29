@@ -1996,6 +1996,56 @@ internal static class OfflineNativeExecutionTests
             catch (Exception) { }
             verify(specialPlanEntered && !offlineMessageShown,
                 "ProgrammingErrorHandler.HandleZgwRepair enters ZGW repair path offline without OfflineMode abort");
+
+            Type vslDtoType = zgwSvcType.GetMethod("GetSvkFromWebservice", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic)
+                .GetMethodBody().LocalVariables
+                .Select(lv => lv.LocalType)
+                .FirstOrDefault(t => t != null && t.Name.EndsWith("VehicleStateLayerDto", StringComparison.Ordinal));
+            verify(vslDtoType != null, "Located native VehicleStateLayerDto type from ZgwRepairService.GetSvkFromWebservice");
+            string blankNativeVin = "WBS31AY010FN98765";
+            Bridge.IstaManualAuth.BlankRescueProfile blankNativeProf = new Bridge.IstaManualAuth.BlankRescueProfile {
+                Vin17 = blankNativeVin,
+                Series = "G20",
+                TypeKey = "5U91",
+                BuildILevel = "S18A-20-07-500",
+                TargetILevel = "S18A-24-11-530",
+                FaXml = istaVoXml.Replace(Vin, blankNativeVin),
+                SvtXml = svtXml
+            };
+            blankNativeProf.EcuAddresses.Add(0x10);
+            blankNativeProf.EcuVariants[0x10] = "ZGW_01";
+            blankNativeProf.EcuSvkMap[0x10] = new List<string> { "BTLD-00001234-001.002.003" };
+            string blankNativeJson = blankNativeProf.ToJson();
+            MethodInfo execZgwMethod = typeof(Bridge.IstaManualAuth.EntryPoints).GetMethod(
+                "ExecuteZgwRescueDto", BindingFlags.Static | BindingFlags.NonPublic | BindingFlags.Public);
+            Type capStoreNativeType = typeof(Bridge.IstaManualAuth.EntryPoints).Assembly.GetType("Bridge.IstaManualAuth.CaptureStore", true);
+            object capStoreNative = Activator.CreateInstance(
+                capStoreNativeType,
+                BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public,
+                null,
+                new object[] { Path.Combine(root, "native-blank-sessions") },
+                null);
+            Type capHandlerType = execZgwMethod.GetParameters()[4].ParameterType;
+            Type outcomeType = typeof(Bridge.IstaManualAuth.EntryPoints).Assembly.GetType("Bridge.IstaManualAuth.CaptureOutcome", true);
+            Type actionEnumType = typeof(Bridge.IstaManualAuth.EntryPoints).Assembly.GetType("Bridge.IstaManualAuth.CaptureAction", true);
+            foreach (string rawBlankVin in new[] { "", "XXXXXXXXXXXXXXXXX" }) {
+                Bridge.IstaManualAuth.VehicleBagStore.ClearBag(blankNativeVin);
+                IVehicle zeroVinVeh = new InterfaceProxy<IVehicle>(delegate(string m, object[] ia, object[] a) {
+                    if (m == "get_VIN17") return rawBlankVin;
+                    if (m == "get_VIN") return rawBlankVin;
+                    if (m == "get_ILevelWerk") return String.Empty;
+                    return null;
+                }).Proxy;
+                MethodInfo saveMethod = capStoreNativeType.GetMethods(BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public)
+                    .First(m => m.Name == "Save" && m.GetParameters().Length == 3);
+                Delegate handlerDel = CreateNativeCaptureDelegate(capHandlerType, outcomeType, actionEnumType, saveMethod, blankNativeJson);
+                object nativeDto = execZgwMethod.Invoke(null, new object[] { zeroVinVeh, vslDtoType, null, capStoreNative, handlerDel });
+                string dtoVin = nativeDto != null ? Convert.ToString(GetProp(nativeDto, "Vin")) : "";
+                bool savedBag = Bridge.IstaManualAuth.VehicleBagStore.ListBags().Any(b => String.Equals(b.Vin, blankNativeVin, StringComparison.OrdinalIgnoreCase));
+                verify(nativeDto != null && String.Equals(dtoVin, blankNativeVin, StringComparison.Ordinal) && savedBag,
+                    "Native ExecuteZgwRescueDto hydrates real VehicleStateLayerDto and saves bag for blank VIN '" + rawBlankVin + "'");
+                Bridge.IstaManualAuth.VehicleBagStore.ClearBag(blankNativeVin);
+            }
         }
         finally {
             Bridge.IstaManualAuth.VehicleBagStore.ClearBag(Vin);
@@ -2003,6 +2053,52 @@ internal static class OfflineNativeExecutionTests
         }
 
         return added;
+    }
+
+    private sealed class NativeCaptureShim
+    {
+        private readonly Type outcomeType;
+        private readonly Type actionEnumType;
+        private readonly MethodInfo saveMethod;
+        private readonly string replyJson;
+
+        internal NativeCaptureShim(Type outcomeType, Type actionEnumType, MethodInfo saveMethod, string replyJson)
+        {
+            this.outcomeType = outcomeType;
+            this.actionEnumType = actionEnumType;
+            this.saveMethod = saveMethod;
+            this.replyJson = replyJson;
+        }
+
+        public object Handle(object request, object store, object prepareDelegate)
+        {
+            object prepared = ((Delegate)prepareDelegate).DynamicInvoke(replyJson);
+            string sessionDir = (string)saveMethod.Invoke(store, new object[] { request, replyJson, (Action)delegate { } });
+            object outcome = Activator.CreateInstance(outcomeType, true);
+            outcomeType.GetField("Action", BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public)
+                .SetValue(outcome, Enum.Parse(actionEnumType, "Saved"));
+            outcomeType.GetField("SessionDirectory", BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public)
+                .SetValue(outcome, sessionDir);
+            outcomeType.GetField("Reply", BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public)
+                .SetValue(outcome, prepared);
+            return outcome;
+        }
+    }
+
+    private static Delegate CreateNativeCaptureDelegate(Type handlerType, Type outcomeType, Type actionEnumType, MethodInfo saveMethod, string replyJson)
+    {
+        NativeCaptureShim shim = new NativeCaptureShim(outcomeType, actionEnumType, saveMethod, replyJson);
+        MethodInfo invokeSig = handlerType.GetMethod("Invoke");
+        ParameterInfo[] pars = invokeSig.GetParameters();
+        var exprPars = pars.Select(p => System.Linq.Expressions.Expression.Parameter(p.ParameterType, p.Name)).ToArray();
+        var call = System.Linq.Expressions.Expression.Call(
+            System.Linq.Expressions.Expression.Constant(shim),
+            typeof(NativeCaptureShim).GetMethod("Handle"),
+            System.Linq.Expressions.Expression.Convert(exprPars[0], typeof(object)),
+            System.Linq.Expressions.Expression.Convert(exprPars[1], typeof(object)),
+            System.Linq.Expressions.Expression.Convert(exprPars[2], typeof(object)));
+        var body = System.Linq.Expressions.Expression.Convert(call, invokeSig.ReturnType);
+        return System.Linq.Expressions.Expression.Lambda(handlerType, body, exprPars).Compile();
     }
 
     private static object CloneSessionWithCancellation(object baseSession, CancellationToken token, IInteractionService interactionOverride)
