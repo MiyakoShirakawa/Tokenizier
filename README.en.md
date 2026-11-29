@@ -34,8 +34,8 @@ Instead of fragile SHA-256 method-body pinning, [PatchTool.cs](src/PatchTool.cs)
 | `FscImport` | SWT / FSC import, watch/bag lookup & single-shot cancellation guard | 9 | `RheingoldProgramming.dll` |
 | `KdsOffline` | KDS anti-theft offline ZIP delivery & session lease directory cleanup | 2 | `RheingoldProgramming.dll` |
 | `HddNavFsc` | Head-unit navigation FSC loading across watch folder and vehicle bags | 3 | `RheingoldProgramming.dll` |
-| `VehicleOrderOffline` | Offline vehicle order (FA / VO) XML ingestion and handoff | 2 | `RheingoldProgramming.dll` |
-| `ZgwOfflineRescue` | Blank gateway offline rescue profile detection & SVT / I-Level / ECU list injection | 3 | `RheingoldProgramming.dll` |
+| `VehicleOrderOffline` | Offline vehicle order (FA / VO) XML ingestion and handoff | 1 | `RheingoldProgramming.dll` |
+| `ZgwOfflineRescue` | Blank gateway offline rescue profile detection & SVT / I-Level / ECU list injection | 4 | `RheingoldProgramming.dll` |
 
 - **Zero compile-time coupling to ISTA assemblies**: `Bridge.IstaManualAuth.dll` removes compile-time references to ISTA assemblies, `Newtonsoft.Json`, `BouncyCastle`, and `WebView2`. `Mono.Cecil` asserts the sole non-framework reference is `QRCoder.dll`, paired with a built-in strict JSON parser ([StrictJson.cs](src/StrictJson.cs)) and native WPF QR UI ([AuthWindow.cs](src/AuthWindow.cs)).
 - **Version-Adaptive Degradation & Fail-Closed**: Missing modules on older builds degrade cleanly as `NotPresent`; any unrecognized structure in a present module marks `Unsupported` and aborts before touching disk files.
@@ -118,7 +118,7 @@ Compiling `.\installer\build.ps1` writes the standalone installer `release\ISTA�
 
 - **IL Build & CLR/JIT**: All **46** native integration methods across 13 modules pass strong-name verification and isolated CLR JIT preparation.
 - **Core & Native Suite** (`.\tests\run.ps1 -Ui`): Core **112** · PackageInspector **181** · VehicleOrderCodec **130** · Adapter **541** · Static **172** · Rollback **13** · OfflineNative **101** · UI smoke passed; `ui_code_gate.py` **0** violations.
-- **Installer & Matrix** (`.\installer\tests\run.ps1` + `StartupTests.ps1`): OptimizerTests **79** · EnvToolsTests **80** · MultiVersion **64** · Installer **28510** · Startup **6** passed.
+- **Installer & Matrix** (`.\installer\tests\run.ps1` + `StartupTests.ps1`): OptimizerTests **79** · EnvToolsTests **80** · MultiVersion **64** · Installer **28598** · Startup **6** passed.
 - **Native Reference Baseline**: Built and tested against `E:\ISTA` (`4.60.30.33676`). See [VERIFICATION.md](docs/VERIFICATION.md) and [MANUAL-ACCEPTANCE.md](docs/MANUAL-ACCEPTANCE.md).
 
 ---

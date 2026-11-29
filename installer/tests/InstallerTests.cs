@@ -523,7 +523,7 @@ internal static class InstallerTests
                 "ErrVoEmpty","ErrVoTooLarge","ErrVoInvalid","ErrVoVinInvalid","ErrVoOptionCode",
                 "ErrRescueEmpty","ErrRescueTooLarge","ErrRescueJsonInvalid","ErrRescueSchema","ErrRescueVinInvalid","ErrRescueSeriesInvalid",
                 "ErrRescueTypeKeyInvalid","ErrRescueILevelInvalid","ErrRescueTargetILevelInvalid","ErrRescueEcuListInvalid","ErrRescueSvkInvalid",
-                "ErrRescueFaXmlInvalid","ErrRescueSvtXmlInvalid","ErrRescueAttachUnknown",
+                "ErrRescueFaXmlInvalid","ErrRescueFaVinMismatch","ErrRescueSvtXmlInvalid","ErrRescueAttachUnknown",
                 "VciEnvTitle","VciModeLabel","VciHostLabel","VciPortLabel","VciComLabel","VciSuppressLoss","VciCheckBtn","VciApplyBtn","VciRestoreBtn",
                 "VciModeUnknown","VciChecked","VciApplied","VciRestored","VciEnvModeLine","VciEnvNicLine","VciEnvComLine","VciEnvPtLine",
                 "VciNoneDetected","VciReadyTag","VciMissingTag","ErrVciNeedIsta","ErrVciEdiabasMissing","ErrVciInvalidParam","ErrVciFailed",
@@ -977,6 +977,18 @@ internal static class InstallerTests
                     string exportedMissingTxt=Path.Combine(root,"ui-missing-swe.txt");
                     Check(window.TriggerSdpExportReportForTest(exportedMissingTxt) && File.Exists(exportedMissingTxt) && File.ReadAllText(exportedMissingTxt).Contains("SWFL-0000DEAD"),
                         "SDP Export writes missing SWE list");
+                    string guardTargetDir=Path.Combine(root,"ui-export-guard-target");
+                    Directory.CreateDirectory(guardTargetDir);
+                    string guardJuncDir=Path.Combine(root,"ui-export-guard-junc");
+                    using(Process jp=Process.Start(new ProcessStartInfo("cmd.exe","/c mklink /J \""+guardJuncDir+"\" \""+guardTargetDir+"\"") {CreateNoWindow=true,UseShellExecute=false})) {
+                        jp.WaitForExit();
+                        Check(jp.ExitCode==0,"created junction fixture for elevated export and attach guard tests");
+                    }
+                    Check(!window.TriggerSdpExportReportForTest(@"\\server\share\swe.txt") &&
+                        !window.TriggerSdpExportReportForTest(Path.Combine(guardJuncDir,"swe.txt")) &&
+                        !File.Exists(Path.Combine(guardTargetDir,"swe.txt")),
+                        "SDP Export rejects UNC and junction paths without writing");
+                    window.TriggerSdpExportReportForTest(exportedMissingTxt);
                     SaveControlBitmap(window,"installer-tab-tools-sdp.png");
                     foreach(string code in new[] {"en-US","ja-JP","zh-CN"}) {
                         langBtn.PerformClick();
@@ -1009,6 +1021,11 @@ internal static class InstallerTests
                     Check(window.TriggerVoExportXmlForTest(true,exportedIstaVo) && File.Exists(exportedIstaVo) && File.ReadAllText(exportedIstaVo).Contains("vehicleOrders") &&
                         window.TriggerVoExportXmlForTest(false,exportedEsysVo) && File.Exists(exportedEsysVo) && File.ReadAllText(exportedEsysVo).Contains("psdz.data.fa"),
                         "FA/VO exports both ISTA XML and E-Sys FA XML cleanly");
+                    Check(!window.TriggerVoExportXmlForTest(true,@"\\server\share\vo.xml") &&
+                        !window.TriggerVoExportXmlForTest(false,Path.Combine(guardJuncDir,"fa.xml")) &&
+                        !File.Exists(Path.Combine(guardTargetDir,"fa.xml")),
+                        "FA/VO Export rejects UNC and junction paths without writing");
+                    window.TriggerVoExportXmlForTest(true,exportedIstaVo);
                     SaveControlBitmap(window,"installer-tab-tools-vo.png");
                     foreach(string code in new[] {"en-US","ja-JP","zh-CN"}) {
                         langBtn.PerformClick();
@@ -1034,6 +1051,48 @@ internal static class InstallerTests
                     string exportedRescueJson=Path.Combine(root,"ui-export-rescue.json");
                     Check(window.TriggerRescueExportJsonForTest(exportedRescueJson) && File.Exists(exportedRescueJson) && File.ReadAllText(exportedRescueJson).Contains("ista-blank-rescue/1"),
                         "Rescue exports validated JSON profile cleanly");
+                    Check(!window.TriggerRescueExportJsonForTest(@"\\server\share\rescue.json") &&
+                        !window.TriggerRescueExportJsonForTest(Path.Combine(guardJuncDir,"rescue.json")) &&
+                        !File.Exists(Path.Combine(guardTargetDir,"rescue.json")),
+                        "Rescue Export rejects UNC and junction paths without writing");
+                    string latin1VoPath=Path.Combine(guardTargetDir,"latin1-vo.xml");
+                    string latin1VoXml=File.ReadAllText(exportedIstaVo,Encoding.UTF8)
+                        .Replace("encoding=\"utf-8\"","encoding=\"ISO-8859-1\"")
+                        .Replace("location=\"OFFLINE\"","location=\"M\u00fcnchen\"");
+                    Check(latin1VoXml.Contains("M\u00fcnchen"),"prepared ISO-8859-1 VO XML test fixture with umlaut");
+                    File.WriteAllBytes(latin1VoPath,Encoding.GetEncoding(28591).GetBytes(latin1VoXml));
+                    Check(!window.TriggerRescueAttachFileForTest(@"\\server\share\vo.xml") &&
+                        !window.TriggerRescueAttachFileForTest(Path.Combine(guardJuncDir,"latin1-vo.xml")),
+                        "Rescue Attach rejects UNC and junction paths");
+                    string emptyAttachPath=Path.Combine(root,"empty-attach.xml");
+                    File.WriteAllBytes(emptyAttachPath,new byte[0]);
+                    Check(!window.TriggerRescueAttachFileForTest(Path.Combine(root,"missing-attach.xml")) &&
+                        Controls(window).OfType<Label>().Any(l=>l.Visible && l.Text==InstallerText.Get("ErrPkgNotFound")),
+                        "Rescue Attach reports ErrPkgNotFound for missing file");
+                    Check(!window.TriggerRescueAttachFileForTest(emptyAttachPath) &&
+                        Controls(window).OfType<Label>().Any(l=>l.Visible && l.Text==InstallerText.Get("ErrPkgEmpty")),
+                        "Rescue Attach reports ErrPkgEmpty for 0-byte file");
+                    Check(window.TriggerRescueAttachFileForTest(latin1VoPath),
+                        "Rescue Attach decodes ISO-8859-1 VO XML cleanly via TryDecodeXmlBytes");
+                    string exportedLatin1Rescue=Path.Combine(root,"ui-export-rescue-latin1.json");
+                    Check(window.TriggerRescueExportJsonForTest(exportedLatin1Rescue),
+                        "Rescue Export writes JSON with attached ISO-8859-1 VO XML");
+                    BlankRescueProfile parsedLatin1Rescue=BlankRescueProfile.Parse(File.ReadAllText(exportedLatin1Rescue,Encoding.UTF8));
+                    Check(parsedLatin1Rescue.FaXml.Contains("M\u00fcnchen") && !parsedLatin1Rescue.FaXml.Contains("\uFFFD"),
+                        "Rescue Export preserves decoded ISO-8859-1 location without UTF-8 corruption");
+                    window.SetRescueFieldsForTest("WBA99999999999999","G20","5U91","S18A-24-07-530","","10, 12");
+                    Check(window.TriggerRescueSaveBagForTest()==null &&
+                        Controls(window).OfType<Label>().Any(l=>l.Visible && l.Text==InstallerText.Get("ErrRescueFaVinMismatch") && !l.Text.Contains("{0}")),
+                        "Rescue build classifies attached FA XML VIN mismatch as ErrRescueFaVinMismatch");
+                    StringBuilder overEcus=new StringBuilder();
+                    for(int ei=0;ei<130;ei++) { if(ei>0) overEcus.Append(','); overEcus.Append(ei.ToString("X2")); }
+                    window.SetRescueFieldsForTest("WBA5U91000F123456","G20","5U91","S18A-24-07-530","",overEcus.ToString());
+                    Check(window.TriggerRescueSaveBagForTest()==null &&
+                        Controls(window).OfType<Label>().Any(l=>l.Visible && l.Text==InstallerText.Get("ErrRescueEcuListInvalid")),
+                        "Rescue build rejects >128 ECU addresses as ErrRescueEcuListInvalid");
+                    window.SetRescueFieldsForTest("WBA5U91000F123456","G20","5U91","S18A-24-07-530","S18A-24-11-530","10, 12, 40");
+                    window.TriggerRescueAttachFileForTest(exportedIstaVo);
+                    window.TriggerRescueExportJsonForTest(exportedRescueJson);
                     SaveControlBitmap(window,"installer-tab-tools-rescue.png");
                     foreach(string code in new[] {"en-US","ja-JP","zh-CN"}) {
                         langBtn.PerformClick();

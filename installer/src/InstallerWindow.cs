@@ -395,6 +395,7 @@ namespace Bridge.SfaPatch
                 case "ErrRescueEcuListInvalid": zh = "模块十六进制地址格式无效（如 10, 12, 40）。"; en = "Invalid ECU hex address (e.g. 10, 12, 40)."; ja = "ECU 16進アドレスの形式が不正です（例：10, 12, 40）。"; break;
                 case "ErrRescueSvkInvalid": zh = "附加的软件版本列表格式无效。"; en = "Attached software version list is invalid."; ja = "添付されたソフトウェアバージョン一覧が不正です。"; break;
                 case "ErrRescueFaXmlInvalid": zh = "附加的配置单 XML 格式无效。"; en = "Attached vehicle order XML is invalid."; ja = "添付された車両オーダー XML が不正です。"; break;
+                case "ErrRescueFaVinMismatch": zh = "附加配置单中的车架号与当前填写不一致。"; en = "Attached vehicle order VIN does not match the entered VIN."; ja = "添付された車両オーダーの車台番号が入力値と一致しません。"; break;
                 case "ErrRescueSvtXmlInvalid": zh = "附加的 SVT XML 格式无效。"; en = "Attached SVT XML is invalid."; ja = "添付された SVT XML が不正です。"; break;
 
                 case "VciEnvTitle": zh = "当前连接环境"; en = "Connection Environment"; ja = "現在の接続環境"; break;
@@ -5087,22 +5088,110 @@ namespace Bridge.SfaPatch
             }
         }
 
+        private static bool TryValidateLocalSafeFilePath(string rawPath, out string fullPath, out string errKey)
+        {
+            fullPath = String.Empty;
+            errKey = String.Empty;
+            if (String.IsNullOrWhiteSpace(rawPath)) {
+                errKey = "ErrPkgPathEmpty";
+                return false;
+            }
+            string trimmed = rawPath.Trim();
+            if (trimmed.StartsWith(@"\\", StringComparison.Ordinal) || trimmed.StartsWith("//", StringComparison.Ordinal)) {
+                errKey = "ErrNetworkDrive";
+                return false;
+            }
+            try {
+                fullPath = Path.GetFullPath(trimmed);
+            }
+            catch (Exception) {
+                errKey = "ErrPkgPathInvalid";
+                return false;
+            }
+            string pathRoot = Path.GetPathRoot(fullPath);
+            if (String.IsNullOrEmpty(pathRoot) || fullPath.StartsWith(@"\\", StringComparison.Ordinal)) {
+                errKey = "ErrNetworkDrive";
+                return false;
+            }
+            try {
+                if (new DriveInfo(pathRoot).DriveType == DriveType.Network) {
+                    errKey = "ErrNetworkDrive";
+                    return false;
+                }
+            }
+            catch (Exception) {
+                errKey = "ErrPkgPathInvalid";
+                return false;
+            }
+            try {
+                InstallerEngine.RejectLinks(fullPath);
+                if (File.Exists(fullPath) && (File.GetAttributes(fullPath) & FileAttributes.ReparsePoint) != 0) {
+                    errKey = "ErrPkgReparse";
+                    return false;
+                }
+            }
+            catch (Exception) {
+                errKey = "ErrPkgReparse";
+                return false;
+            }
+            return true;
+        }
+
+        private static bool TryWriteLocalUtf8File(string rawDestPath, string content, out string errKey)
+        {
+            string fullDest;
+            if (!TryValidateLocalSafeFilePath(rawDestPath, out fullDest, out errKey)) {
+                return false;
+            }
+            string parentDir = Path.GetDirectoryName(fullDest);
+            if (String.IsNullOrEmpty(parentDir) || !Directory.Exists(parentDir)) {
+                errKey = "ErrPkgPathInvalid";
+                return false;
+            }
+            try {
+                using (PathGuard pg = new PathGuard()) {
+                    InstallerEngine.RejectLinks(parentDir);
+                    pg.Pin(parentDir);
+                    InstallerEngine.RejectLinks(fullDest);
+                    if (File.Exists(fullDest) && (File.GetAttributes(fullDest) & FileAttributes.ReparsePoint) != 0) {
+                        errKey = "ErrPkgReparse";
+                        return false;
+                    }
+                    File.WriteAllText(fullDest, content ?? String.Empty, new UTF8Encoding(false));
+                }
+                errKey = String.Empty;
+                return true;
+            }
+            catch (InvalidDataException) {
+                errKey = "ErrPkgReparse";
+                return false;
+            }
+            catch (IOException ex) {
+                errKey = (ex.Message != null && ex.Message.IndexOf("reparse", StringComparison.OrdinalIgnoreCase) >= 0)
+                    ? "ErrPkgReparse"
+                    : "ErrAccessDenied";
+                return false;
+            }
+            catch (Exception) {
+                errKey = "ErrAccessDenied";
+                return false;
+            }
+        }
+
         private bool ExportSdpMissingReportToFile(string destPath)
         {
             if (lastMissingSweReport == null || String.IsNullOrWhiteSpace(destPath)) return false;
-            try {
-                bool asJson = destPath.EndsWith(".json", StringComparison.OrdinalIgnoreCase);
-                string content = SdpDataManager.FormatMissingReport(lastMissingSweReport, asJson);
-                File.WriteAllText(destPath, content, new UTF8Encoding(false));
+            bool asJson = destPath.EndsWith(".json", StringComparison.OrdinalIgnoreCase);
+            string content = SdpDataManager.FormatMissingReport(lastMissingSweReport, asJson);
+            string errKey;
+            if (TryWriteLocalUtf8File(destPath, content, out errKey)) {
                 sdpCheckSummaryLabel.Text = InstallerText.Get("SdpExported");
                 sdpCheckSummaryLabel.ForeColor = StatusGreen;
                 return true;
             }
-            catch (Exception) {
-                sdpCheckSummaryLabel.Text = InstallerText.Get("ErrAccessDenied");
-                sdpCheckSummaryLabel.ForeColor = StatusRed;
-                return false;
-            }
+            sdpCheckSummaryLabel.Text = InstallerText.Get(String.IsNullOrEmpty(errKey) ? "ErrAccessDenied" : errKey);
+            sdpCheckSummaryLabel.ForeColor = StatusRed;
+            return false;
         }
 
         private void LoadVoFileDialog()
@@ -5371,22 +5460,20 @@ namespace Bridge.SfaPatch
                 RenderVoStatus();
                 return false;
             }
-            try {
-                string xml = istaFormat ? VehicleOrderCodec.ToIstaXml(data) : VehicleOrderCodec.ToEsysXml(data);
-                File.WriteAllText(destPath, xml, new UTF8Encoding(false));
+            string xml = istaFormat ? VehicleOrderCodec.ToIstaXml(data) : VehicleOrderCodec.ToEsysXml(data);
+            string writeErr;
+            if (TryWriteLocalUtf8File(destPath, xml, out writeErr)) {
                 lastVoStatusKey = "VoExported";
                 lastVoStatusArg = String.Empty;
                 lastVoError = false;
                 RenderVoStatus();
                 return true;
             }
-            catch (Exception) {
-                lastVoStatusKey = "ErrAccessDenied";
-                lastVoStatusArg = String.Empty;
-                lastVoError = true;
-                RenderVoStatus();
-                return false;
-            }
+            lastVoStatusKey = String.IsNullOrEmpty(writeErr) ? "ErrAccessDenied" : writeErr;
+            lastVoStatusArg = String.Empty;
+            lastVoError = true;
+            RenderVoStatus();
+            return false;
         }
 
         private void RenderVoStatus()
@@ -5417,15 +5504,69 @@ namespace Bridge.SfaPatch
 
         private bool AttachRescueXmlFile(string filePath)
         {
+            string fullPath;
+            string pathErrKey;
+            if (!TryValidateLocalSafeFilePath(filePath, out fullPath, out pathErrKey)) {
+                lastRescueStatusKey = pathErrKey;
+                lastRescueError = true;
+                RenderRescueStatus();
+                return false;
+            }
             try {
-                FileInfo fi = new FileInfo(filePath);
-                if (!fi.Exists || fi.Length <= 0 || fi.Length > BlankRescueProfile.MaxProfileBytes) {
+                string parentDir = Path.GetDirectoryName(fullPath);
+                byte[] rawBytes;
+                using (PathGuard pg = new PathGuard()) {
+                    if (!String.IsNullOrEmpty(parentDir) && Directory.Exists(parentDir)) {
+                        InstallerEngine.RejectLinks(parentDir);
+                        pg.Pin(parentDir);
+                    }
+                    InstallerEngine.RejectLinks(fullPath);
+                    FileInfo fi = new FileInfo(fullPath);
+                    if (!fi.Exists) {
+                        lastRescueStatusKey = "ErrPkgNotFound";
+                        lastRescueError = true;
+                        RenderRescueStatus();
+                        return false;
+                    }
+                    if ((fi.Attributes & FileAttributes.ReparsePoint) != 0) {
+                        lastRescueStatusKey = "ErrPkgReparse";
+                        lastRescueError = true;
+                        RenderRescueStatus();
+                        return false;
+                    }
+                    if (fi.Length <= 0) {
+                        lastRescueStatusKey = "ErrPkgEmpty";
+                        lastRescueError = true;
+                        RenderRescueStatus();
+                        return false;
+                    }
+                    if (fi.Length > BlankRescueProfile.MaxProfileBytes) {
+                        lastRescueStatusKey = "ErrRescueTooLarge";
+                        lastRescueError = true;
+                        RenderRescueStatus();
+                        return false;
+                    }
+                    rawBytes = File.ReadAllBytes(fullPath);
+                }
+                if (rawBytes.Length == 0) {
+                    lastRescueStatusKey = "ErrPkgEmpty";
+                    lastRescueError = true;
+                    RenderRescueStatus();
+                    return false;
+                }
+                if (rawBytes.Length > BlankRescueProfile.MaxProfileBytes) {
                     lastRescueStatusKey = "ErrRescueTooLarge";
                     lastRescueError = true;
                     RenderRescueStatus();
                     return false;
                 }
-                string xmlText = File.ReadAllText(filePath, Encoding.UTF8);
+                string xmlText;
+                if (!OfflineVehicleOrderParser.TryDecodeXmlBytes(rawBytes, out xmlText) || String.IsNullOrWhiteSpace(xmlText)) {
+                    lastRescueStatusKey = "ErrRescueAttachUnknown";
+                    lastRescueError = true;
+                    RenderRescueStatus();
+                    return false;
+                }
                 OfflineVehicleOrderData voData;
                 string voErrCode;
                 string voErrMsg;
@@ -5462,6 +5603,12 @@ namespace Bridge.SfaPatch
                     return true;
                 }
                 lastRescueStatusKey = "ErrRescueAttachUnknown";
+                lastRescueError = true;
+                RenderRescueStatus();
+                return false;
+            }
+            catch (InvalidDataException) {
+                lastRescueStatusKey = "ErrPkgReparse";
                 lastRescueError = true;
                 RenderRescueStatus();
                 return false;
@@ -5541,7 +5688,37 @@ namespace Bridge.SfaPatch
                         errKey = "ErrRescueEcuListInvalid";
                         return false;
                     }
-                    if (seen.Add(addr)) built.EcuAddresses.Add(addr);
+                    if (seen.Add(addr)) {
+                        built.EcuAddresses.Add(addr);
+                        if (built.EcuAddresses.Count > BlankRescueProfile.MaxEcuAddresses) {
+                            errKey = "ErrRescueEcuListInvalid";
+                            return false;
+                        }
+                    }
+                }
+            }
+
+            if (!String.IsNullOrWhiteSpace(built.FaXml)) {
+                OfflineVehicleOrderData voData;
+                string voErrCode;
+                string voErrMsg;
+                if (!OfflineVehicleOrderParser.TryParseXml(built.FaXml, out voData, out voErrCode, out voErrMsg)) {
+                    errKey = "ErrRescueFaXmlInvalid";
+                    return false;
+                }
+                if (!String.IsNullOrEmpty(voData.Vin17) && !String.Equals(voData.Vin17, vin, StringComparison.OrdinalIgnoreCase)) {
+                    errKey = "ErrRescueFaVinMismatch";
+                    return false;
+                }
+            }
+
+            if (!String.IsNullOrWhiteSpace(built.SvtXml)) {
+                IDictionary<int, IList<string>> svtSvk;
+                IDictionary<int, string> svtVariants;
+                string svtErr;
+                if (!OfflineSvtXmlParser.TryParse(built.SvtXml, out svtSvk, out svtVariants, out svtErr)) {
+                    errKey = "ErrRescueSvtXmlInvalid";
+                    return false;
                 }
             }
 
@@ -5549,7 +5726,7 @@ namespace Bridge.SfaPatch
                 built.Validate();
             }
             catch (Exception) {
-                errKey = !String.IsNullOrEmpty(rescueAttachedFaXml) ? "ErrRescueFaXmlInvalid" : "ErrRescueJsonInvalid";
+                errKey = "ErrRescueJsonInvalid";
                 return false;
             }
             profile = built;
@@ -5637,19 +5814,17 @@ namespace Bridge.SfaPatch
                 RenderRescueStatus();
                 return false;
             }
-            try {
-                File.WriteAllText(destPath, profile.ToJson(), new UTF8Encoding(false));
+            string writeErr;
+            if (TryWriteLocalUtf8File(destPath, profile.ToJson(), out writeErr)) {
                 lastRescueStatusKey = "RescueExported";
                 lastRescueError = false;
                 RenderRescueStatus();
                 return true;
             }
-            catch (Exception) {
-                lastRescueStatusKey = "ErrAccessDenied";
-                lastRescueError = true;
-                RenderRescueStatus();
-                return false;
-            }
+            lastRescueStatusKey = String.IsNullOrEmpty(writeErr) ? "ErrAccessDenied" : writeErr;
+            lastRescueError = true;
+            RenderRescueStatus();
+            return false;
         }
 
         private void RenderRescueStatus()

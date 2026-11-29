@@ -34,8 +34,8 @@
 | `FscImport` | SWT / FSC 响应导入、缓存回溯与单次取消状态守卫 | 9 | `RheingoldProgramming.dll` |
 | `KdsOffline` | KDS 部件防盗保护多文件 ZIP 离线导入与临时目录释放清理 | 2 | `RheingoldProgramming.dll` |
 | `HddNavFsc` | 主机导航本地 FSC 加载、监听目录与车辆资料袋联合匹配 | 3 | `RheingoldProgramming.dll` |
-| `VehicleOrderOffline` | 离线车辆配置单（FA / VO）XML 解析与交付 | 2 | `RheingoldProgramming.dll` |
-| `ZgwOfflineRescue` | 空白网关离线急救档案识别与 SVT / I-Level / 模块清单注入 | 3 | `RheingoldProgramming.dll` |
+| `VehicleOrderOffline` | 离线车辆配置单（FA / VO）XML 解析与交付 | 1 | `RheingoldProgramming.dll` |
+| `ZgwOfflineRescue` | 空白网关离线急救档案识别与 SVT / I-Level / 模块清单注入 | 4 | `RheingoldProgramming.dll` |
 
 - **零外部程序集强耦合**：运行期助手 `Bridge.IstaManualAuth.dll` 不引用任何 ISTA 程序集、`Newtonsoft.Json`、`BouncyCastle` 或 `WebView2`，仅保留一个通过 `Mono.Cecil` 校验的非框架依赖 `QRCoder.dll`；内部自建严格 JSON 解析（[StrictJson.cs](src/StrictJson.cs)，拒绝重复键与尾随噪声）与原生 WPF 二维码交互界面（[AuthWindow.cs](src/AuthWindow.cs)）。
 - **自适应降级与 Fail-Closed**：当早期版本 ISTA 缺少较新模块时标记 `NotPresent` 并跳过；若目标模块存在但结构无法识别，则整批置为 `Unsupported`，在修改任何磁盘文件前中止并保持原状。
@@ -119,7 +119,7 @@ python tests\ui_code_gate.py --check-comments . --check-cs-ui src\Localization.c
 
 - **IL 构建与 CLR/JIT**：13 模块共 **46** 个原生接入方法全部通过隔离 CLR 强名称验签与 JIT 准备。
 - **主测试套件**（`.\tests\run.ps1 -Ui`）：Core **112** · PackageInspector **181**（含 13 密钥版本 IBAC、VO XML 与急救档案） · VehicleOrderCodec **130** · Adapter **541** · Static **172** · Rollback **13** · OfflineNative **101**（含实库 `IBacVrf1`、`ProgrammingUtils.IsExpertModeEnabled`、4 类电池 `VoltageThreshold` 与离线 VO/网关急救验证） · UI 冒烟全部通过；代码门禁 **0** 违规。
-- **安装器与兼容性矩阵**（`.\installer\tests\run.ps1` + `StartupTests.ps1`）：OptimizerTests **79** · EnvToolsTests **80** · MultiVersion **64** · Installer **28510** · Startup **6** 全部通过。
+- **安装器与兼容性矩阵**（`.\installer\tests\run.ps1` + `StartupTests.ps1`）：OptimizerTests **79** · EnvToolsTests **80** · MultiVersion **64** · Installer **28598** · Startup **6** 全部通过。
 - **本机实机基线**：源码构建与原生程序集测试基线为 `E:\ISTA`（`4.60.30.33676`）（详见 [VERIFICATION.md](docs/VERIFICATION.md) 与 [MANUAL-ACCEPTANCE.md](docs/MANUAL-ACCEPTANCE.md)）。
 
 ---
