@@ -155,6 +155,8 @@ namespace Bridge.IstaManualAuth
             t["KindSecureCoding"] = new Entry("安全设码", "Secure Coding", "セキュアコーディング");
             t["KindEcuValidation"] = new Entry("模块证书", "ECU Validation", "ECU 証明書");
             t["KindFscActivate"] = new Entry("FSC 激活码", "FSC / SWT", "FSC アクティベーション");
+            t["KindVehicleOrder"] = new Entry("车辆配置单", "Vehicle Order", "車両オーダー");
+            t["KindBlankRescue"] = new Entry("网关救援", "Gateway Rescue", "ゲートウェイ復旧");
             t["TargetsNone"] = new Entry("全车包", "Vehicle-wide", "車両全体");
 
             t["VerdictDiagPass"] = new Entry("诊断认证通过。", "Diagnostic authentication succeeded.", "診断認証に成功しました。");
@@ -212,6 +214,8 @@ namespace Bridge.IstaManualAuth
             t["ErrFscMismatch"] = new Entry("FSC 与当前车辆或所需功能不匹配。", "FSC does not match current vehicle or required features.", "FSC が現在の車両または必要な機能と一致しません。");
             t["ErrScStatus"] = new Entry("安全设码响应状态无效。", "Secure coding reply status is invalid.", "セキュアコーディングのステータスが不正です。");
             t["ErrEcuValStatus"] = new Entry("证书校验响应无效或状态失败。", "ECU validation reply is invalid.", "ECU 証明書のレスポンスが不正です。");
+            t["ErrVoInvalid"] = new Entry("配置单格式无效。", "Vehicle order format is invalid.", "車両オーダーの形式が正しくありません。");
+            t["ErrRescueInvalid"] = new Entry("救援档案格式无效。", "Rescue profile format is invalid.", "復旧プロファイルの形式が正しくありません。");
             t["StatusMultiFilesSelected"] = new Entry("已载入文件：", "Loaded files: ", "読込済ファイル：");
             return t;
         }

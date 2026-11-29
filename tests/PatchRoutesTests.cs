@@ -482,10 +482,39 @@ internal static class PatchRoutesTests
         Check(ipbHook.Offset < ipbBsp.Offset,
             "ExecuteIPBEcuValidation checks ConsumeEcuValidationAborted before BSP fallback");
 
+        var voMgr = Types(module.Types).Single(t => t.FullName == "BMW.Rheingold.Programming.Controller.VehicleOrderImportManager");
+        var downloadVo = voMgr.Methods.Single(m => m.Name == "DownloadVo" && m.Parameters.Count == 0);
+        Check(downloadVo.Body.Instructions.Any(i => Hook(i, "ReceiveVehicleOrderDto")) &&
+            !downloadVo.Body.Instructions.Any(i => Call(i, "GetServiceStateLayer2Update")),
+            "VehicleOrderImportManager.DownloadVo routes via EntryPoints.ReceiveVehicleOrderDto without SSL2 backend");
+
+        var zgwSvc = Types(module.Types).Single(t => t.FullName == "BMW.Rheingold.Programming.Common.ZgwRepairService");
+        var getSvk = zgwSvc.Methods.Single(m => m.Name == "GetSvkFromWebservice" && m.Parameters.Count == 1);
+        var getEcuList = zgwSvc.Methods.Single(m => m.Name == "GetEcuListFromWebService" && m.Parameters.Count == 1);
+        Check(getSvk.Body.Instructions.Any(i => Hook(i, "ReceiveZgwRescueDto")) &&
+            !getSvk.Body.Instructions.Any(i => Call(i, "GetServiceStateLayer2Update")),
+            "ZgwRepairService.GetSvkFromWebservice routes via EntryPoints.ReceiveZgwRescueDto without SSL2 backend");
+        Check(getEcuList.Body.Instructions.Any(i => Hook(i, "ReceiveZgwRescueDto")) &&
+            !getEcuList.Body.Instructions.Any(i => Call(i, "GetServiceStateLayer2Update")),
+            "ZgwRepairService.GetEcuListFromWebService routes via EntryPoints.ReceiveZgwRescueDto without SSL2 backend");
+
+        var progErr = Types(module.Types).Single(t => t.FullName == "BMW.Rheingold.Programming.Controller.ProgrammingErrorHandler");
+        var handleZgw = progErr.Methods.Single(m => m.Name == "HandleZgwRepair" && m.Parameters.Count == 0);
+        Check(!handleZgw.Body.Instructions.Any(i => i.OpCode == OpCodes.Ldstr && String.Equals(i.Operand as string, "BMW.Rheingold.OnlineMode", StringComparison.Ordinal)) &&
+            handleZgw.Body.Instructions.Any(i => Call(i, "StartSpecialPlan")),
+            "ProgrammingErrorHandler.HandleZgwRepair allows offline ZGW repair into StartSpecialPlan");
+
+        var connMgrType = Types(module.Types).Single(t => t.FullName == "BMW.Rheingold.Programming.ConnectionManager");
+        var getBau = connMgrType.Methods.Single(m => m.Name == "GetBauIStufe" && m.Parameters.Count == 0);
+        Check(getBau.Body.Instructions.Any(i => Hook(i, "ResolveRescueBuildILevel")) &&
+            getBau.Body.Instructions.Any(i => i.OpCode == OpCodes.Ldstr && String.Equals(i.Operand as string, "BMW.Rheingold.Programming.BuildILevel", StringComparison.Ordinal)),
+            "ConnectionManager.GetBauIStufe enriches missing BuildILevel via EntryPoints.ResolveRescueBuildILevel");
+
         Dump(dump, calcNcd); Dump(dump, scState); Dump(dump, scAction);
         Dump(dump, checkSrv); Dump(dump, retrieveCerts); Dump(dump, executeIpb);
         Dump(dump, dlRep); Dump(dump, dlNew); Dump(dump, checkState); Dump(dump, fscStart);
         Dump(dump, getSingleFsc); Dump(dump, refreshRefFsc); Dump(dump, retActual);
         Dump(dump, kdsLegacy); Dump(dump, kdsModern); Dump(dump, hddDl); Dump(dump, hddMaps); Dump(dump, hddFscs);
+        Dump(dump, downloadVo); Dump(dump, getSvk); Dump(dump, getEcuList); Dump(dump, handleZgw); Dump(dump, getBau);
     }
 }

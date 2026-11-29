@@ -1,5 +1,9 @@
 ﻿[CmdletBinding()]
-param([switch]$Ui)
+param(
+    [switch]$Ui,
+    [string]$OriginalBin = '',
+    [string]$SessionSource = ''
+)
 $ErrorActionPreference = 'Stop'
 $project = Split-Path -Parent $PSScriptRoot
 $bin = 'E:\ISTA\TesterGUI\bin\Release'
@@ -49,7 +53,10 @@ $inspectorOutput | Write-Output
 if ($LASTEXITCODE -ne 0) { throw 'PackageInspector tests failed.' }
 $adapterOutput=@(& (Join-Path $PSScriptRoot 'adapter.ps1'))
 $adapterOutput | Write-Output
-$staticOutput=@(& (Join-Path $PSScriptRoot 'static.ps1'))
+$staticArgs = @{}
+if ($OriginalBin) { $staticArgs['OriginalBin'] = $OriginalBin }
+if ($SessionSource) { $staticArgs['SessionSource'] = $SessionSource }
+$staticOutput=@(& (Join-Path $PSScriptRoot 'static.ps1') @staticArgs)
 $staticOutput | Write-Output
 & (Join-Path $PSScriptRoot 'Test-InstallRollback.ps1')
 $offlineExe = Join-Path $PSScriptRoot 'OfflineNativeExecutionTests.exe'

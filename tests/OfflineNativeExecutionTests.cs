@@ -725,6 +725,7 @@ internal static class OfflineNativeExecutionTests
 
             count += RunPhase1NativeTests(root, watchDir, progAsm, progSession, sfaSvc, tokGen);
             count += RunPhase2NativeTests(root, watchDir, progAsm, progSession);
+            count += RunVoAndZgwRescueNativeTests(root, watchDir, progAsm, progSession);
             RunStage2NativeTests(progAsm);
 
             Dictionary<string, string> hkcuAfter = ReadHkcuRheingoldValues();
@@ -1798,6 +1799,187 @@ internal static class OfflineNativeExecutionTests
         }
         finally {
             rsa.Dispose();
+        }
+
+        return added;
+    }
+
+    private static int RunVoAndZgwRescueNativeTests(string root, string watchDir, Assembly progAsm, object progSession)
+    {
+        int added = 0;
+        Action<bool, string> verify = delegate(bool cond, string label) {
+            if (!cond) throw new Exception("Assertion failed: " + label);
+            added++;
+            Console.WriteLine("PASS " + label);
+        };
+
+        string istaVoXml = "<?xml version=\"1.0\" encoding=\"utf-8\"?>" +
+            "<vehicleOrders><order><coding vinLong=\"" + Vin + "\" checkDigit=\"0\" location=\"DE\" time=\"2026-06-01T00:00:00Z\">" +
+            "<checksum>0</checksum><model type=\"5U91\" buildVersion=\"0720\">G20</model>" +
+            "<paintCode>0475</paintCode><upholstery>KHSW</upholstery>" +
+            "<options><option>1CB</option><option>2TB</option></options>" +
+            "<eWords><eWord>A090</eWord></eWords><hoWords><hoWord>KLED</hoWord></hoWords>" +
+            "</coding></order></vehicleOrders>";
+
+        string esysNoVinXml = "<?xml version=\"1.0\" encoding=\"utf-8\"?>" +
+            "<faList><fa><standardFA entwicklungsbaureihe=\"G20\" faVersion=\"3\" lackcode=\"0475\" polstercode=\"KHSW\" typschluessel=\"5U91\" zeitkriterium=\"0720\">" +
+            "<salapa>1CB 2TB</salapa><eWort>A090</eWort><hoWort>KLED</hoWort></standardFA></fa></faList>";
+
+        string svtXml = "<svt><ecu><id><diagAddr>63</diagAddr></id><baseVariant>HU_MGU</baseVariant><standardSVK>" +
+            "<partIdentification><processClass>SWFL</processClass><id>0000ABCD</id><mainVersion>1</mainVersion><subVersion>2</subVersion><patchVersion>3</patchVersion></partIdentification>" +
+            "</standardSVK></ecu></svt>";
+
+        Bridge.IstaManualAuth.BlankRescueProfile rescueProfile = new Bridge.IstaManualAuth.BlankRescueProfile {
+            Vin17 = Vin,
+            Series = "G20",
+            TypeKey = "5U91",
+            BuildILevel = "S18A-20-07-500",
+            TargetILevel = "S18A-24-11-530",
+            FaXml = istaVoXml,
+            SvtXml = svtXml
+        };
+        rescueProfile.EcuAddresses.Add(0x10);
+        rescueProfile.EcuVariants[0x10] = "ZGW_01";
+        rescueProfile.EcuSvkMap[0x10] = new List<string> { "BTLD-00001234-001.002.003" };
+        string rescueJson = rescueProfile.ToJson();
+
+        try {
+            Bridge.IstaManualAuth.VehicleBagStore.ClearBag(Vin);
+            foreach (string stale in Directory.GetFiles(watchDir)) { try { File.Delete(stale); } catch (Exception) { } }
+
+            string voStage = Path.Combine(root, "bag_vo.xml");
+            string rescueStage = Path.Combine(root, "bag_rescue.json");
+            File.WriteAllText(voStage, istaVoXml, new UTF8Encoding(false));
+            File.WriteAllText(rescueStage, rescueJson, new UTF8Encoding(false));
+            Bridge.IstaManualAuth.VehicleBagImportResult bagRes = Bridge.IstaManualAuth.VehicleBagStore.ImportFiles(
+                new[] { voStage, rescueStage }, Vin, new DateTime(2026, 6, 1, 0, 0, 0, DateTimeKind.Utc));
+            verify(bagRes.Ok && bagRes.AddedCount == 2,
+                "VehicleBagStore stages VehicleOrderXml and BlankGatewayRescue for native E2E");
+
+            Type voMgrType = progAsm.GetType("BMW.Rheingold.Programming.Controller.VehicleOrderImportManager", true);
+            Type baureiheType = progAsm.GetType("BMW.Rheingold.Programming.Common.BaureiheReader", true);
+            object voMgr = FormatterServices.GetUninitializedObject(voMgrType);
+            SetField(voMgr, "programmingSession", progSession);
+            SetField(voMgr, "baureiheReader", Activator.CreateInstance(baureiheType));
+
+            bool dlOk = (bool)Invoke(voMgr, "DownloadVo");
+            var importedSas = (List<string>)GetField(voMgr, "importedSasVehicleState");
+            var importedEw = (List<string>)GetField(voMgr, "importedEWordsVehicleState");
+            var importedHo = (List<string>)GetField(voMgr, "importedHoWordsVehicleState");
+            var sgbmMap = (IDictionary<int, IList<string>>)GetProp(voMgr, "SgbmIdsList");
+            bool hasTwo = (bool)GetField(voMgr, "hasTwoVehicleOrders");
+            verify(dlOk && !hasTwo &&
+                String.Equals((string)GetField(voMgr, "importedTypeCode"), "5U91", StringComparison.Ordinal) &&
+                String.Equals((string)GetField(voMgr, "importedPaintCode"), "0475", StringComparison.Ordinal) &&
+                String.Equals((string)GetField(voMgr, "importedUpholstery"), "KHSW", StringComparison.Ordinal) &&
+                String.Equals((string)GetField(voMgr, "importedBuildVersionVehicleState"), "0720", StringComparison.Ordinal) &&
+                importedSas != null && importedSas.Contains("1CB") && importedSas.Contains("2TB") &&
+                importedEw != null && importedEw.Contains("A090") &&
+                importedHo != null && importedHo.Contains("KLED") &&
+                sgbmMap != null && sgbmMap.ContainsKey(0x10) && sgbmMap.ContainsKey(0x63),
+                "VehicleOrderImportManager.DownloadVo hydrates VO and SgbmIdsList offline from VehicleBag");
+
+            Invoke(voMgr, "CommitVoImport");
+            object committedFa = GetProp(voMgr, "VehicleOrder");
+            verify(committedFa != null && String.Equals((string)GetProp(committedFa, "Type"), "5U91", StringComparison.Ordinal),
+                "VehicleOrderImportManager.CommitVoImport builds native IFa from offline hydrated VO");
+
+            List<IEcu> addedEcus = new List<IEcu>();
+            IVehicle blankVehicle = new InterfaceProxy<IVehicle>(delegate(string m, object[] ia, object[] a) {
+                if (m == "get_VIN17") return Vin;
+                if (m == "get_ILevelWerk") return String.Empty;
+                if (m == "AddEcu" && a != null && a.Length == 1 && a[0] is IEcu) {
+                    addedEcus.Add((IEcu)a[0]);
+                    return true;
+                }
+                return null;
+            }).Proxy;
+
+            Type zgwSvcType = progAsm.GetType("BMW.Rheingold.Programming.Common.ZgwRepairService", true);
+            object zgwSvc = FormatterServices.GetUninitializedObject(zgwSvcType);
+
+            var svkResult = (IDictionary<int, IList<string>>)Invoke(zgwSvc, "GetSvkFromWebservice", blankVehicle);
+            verify(svkResult != null && svkResult.ContainsKey(0x10) && svkResult[0x10].Contains("BTLD-00001234-001.002.003") &&
+                svkResult.ContainsKey(0x63) && svkResult[0x63].Contains("SWFL-0000ABCD-001.002.003"),
+                "ZgwRepairService.GetSvkFromWebservice hydrates SVK map offline from BlankRescueProfile");
+
+            Invoke(zgwSvc, "GetEcuListFromWebService", blankVehicle);
+            verify(addedEcus.Count == 2 &&
+                addedEcus.Any(e => Convert.ToInt64(GetProp(e, "ID_SG_ADR")) == 0x10 && String.Equals(Convert.ToString(GetProp(e, "ECU_SGBD")), "ZGW_01", StringComparison.Ordinal)) &&
+                addedEcus.Any(e => Convert.ToInt64(GetProp(e, "ID_SG_ADR")) == 0x63 && String.Equals(Convert.ToString(GetProp(e, "ECU_SGBD")), "HU_MGU", StringComparison.Ordinal)),
+                "ZgwRepairService.GetEcuListFromWebService hydrates ECU list offline from BlankRescueProfile");
+
+            Type connMgrType = progAsm.GetType("BMW.Rheingold.Programming.ConnectionManager", true);
+            object connMgr = FormatterServices.GetUninitializedObject(connMgrType);
+            SetField(connMgr, "<Vehicle>k__BackingField", blankVehicle);
+            string resolvedBau = (string)Invoke(connMgr, "GetBauIStufe");
+            verify(String.Equals(resolvedBau, "S18A-20-07-500", StringComparison.Ordinal),
+                "ConnectionManager.GetBauIStufe resolves BuildILevel from BlankRescueProfile when ILevelWerk is empty");
+
+            IVehicle normalVehicle = new InterfaceProxy<IVehicle>(delegate(string m, object[] ia, object[] a) {
+                if (m == "get_VIN17") return Vin;
+                if (m == "get_ILevelWerk") return "S18A-22-11-500";
+                return null;
+            }).Proxy;
+            SetField(connMgr, "<Vehicle>k__BackingField", normalVehicle);
+            string existingBau = (string)Invoke(connMgr, "GetBauIStufe");
+            verify(String.Equals(existingBau, "S18A-22-11-500", StringComparison.Ordinal),
+                "ConnectionManager.GetBauIStufe preserves native ILevelWerk when already present");
+
+            Bridge.IstaManualAuth.VehicleBagStore.ClearBag(Vin);
+            File.WriteAllText(Path.Combine(watchDir, "vinless_esys.xml"), esysNoVinXml, new UTF8Encoding(false));
+            using (CancellationTokenSource cts = new CancellationTokenSource()) {
+                cts.Cancel();
+                object canceledSess = CloneSessionWithCancellation(progSession, cts.Token, null);
+                object voMgrWatch = FormatterServices.GetUninitializedObject(voMgrType);
+                SetField(voMgrWatch, "programmingSession", canceledSess);
+                SetField(voMgrWatch, "baureiheReader", Activator.CreateInstance(baureiheType));
+                bool dlVinless = (bool)Invoke(voMgrWatch, "DownloadVo");
+                verify(!dlVinless,
+                    "VehicleOrderImportManager.DownloadVo refuses VIN-less E-Sys FA XML from shared WatchFolder");
+            }
+
+            File.WriteAllText(Path.Combine(watchDir, "matched_vo.xml"), istaVoXml, new UTF8Encoding(false));
+            object voMgrMatch = FormatterServices.GetUninitializedObject(voMgrType);
+            SetField(voMgrMatch, "programmingSession", progSession);
+            SetField(voMgrMatch, "baureiheReader", Activator.CreateInstance(baureiheType));
+            bool dlWatchOk = (bool)Invoke(voMgrMatch, "DownloadVo");
+            verify(dlWatchOk && String.Equals((string)GetField(voMgrMatch, "importedTypeCode"), "5U91", StringComparison.Ordinal),
+                "VehicleOrderImportManager.DownloadVo auto-feeds VIN-matched VO XML from WatchFolder");
+
+            Type errHandlerType = progAsm.GetType("BMW.Rheingold.Programming.Controller.ProgrammingErrorHandler", true);
+            object errHandler = FormatterServices.GetUninitializedObject(errHandlerType);
+            bool offlineMessageShown = false;
+            bool specialPlanEntered = false;
+            var errInteraction = DelegateInteraction(delegate(string m, object[] a) {
+                if (m == "RegisterMessage" && a != null && a.Length > 0 && Convert.ToString(a[0]).IndexOf("OfflineMode", StringComparison.OrdinalIgnoreCase) >= 0) {
+                    offlineMessageShown = true;
+                }
+                return null;
+            });
+            var errServices = new InterfaceProxy<IOperationServices>(delegate(string m, object[] ia, object[] a) {
+                if (m == "get_InteractionService") return errInteraction;
+                return null;
+            }).Proxy;
+            var errLogic = new InterfaceProxy<ILogic>(delegate(string m, object[] ia, object[] a) {
+                if (m == "get_ProgrammingSession") {
+                    specialPlanEntered = true;
+                    return null;
+                }
+                if (m == "get_Services") return errServices;
+                return null;
+            }).Proxy;
+            SetField(errHandler, "logic", errLogic);
+            try {
+                Invoke(errHandler, "HandleZgwRepair");
+            }
+            catch (Exception) { }
+            verify(specialPlanEntered && !offlineMessageShown,
+                "ProgrammingErrorHandler.HandleZgwRepair enters ZGW repair path offline without OfflineMode abort");
+        }
+        finally {
+            Bridge.IstaManualAuth.VehicleBagStore.ClearBag(Vin);
+            foreach (string stale in Directory.GetFiles(watchDir)) { try { File.Delete(stale); } catch (Exception) { } }
         }
 
         return added;

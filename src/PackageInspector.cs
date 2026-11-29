@@ -21,7 +21,9 @@ namespace Bridge.IstaManualAuth
         EcuValidation = 7,
         FscSwt = 8,
         X509Certificate = 9,
-        IbacActivationCode = 10
+        IbacActivationCode = 10,
+        VehicleOrderXml = 11,
+        BlankGatewayRescue = 12
     }
 
     public enum CertValidityState
@@ -512,8 +514,17 @@ namespace Bridge.IstaManualAuth
 
         private static void InspectJsonObject(JsonObject root, InspectedPackageReport report, DateTime utcNow, string entryPrefix)
         {
+            string schemaVal = GetStringIgnoreCase(root, "schema");
+            if (String.Equals(schemaVal, BlankRescueProfile.SchemaId, StringComparison.OrdinalIgnoreCase)) {
+                if (report.Kind == InspectedPackageKind.Unknown) report.Kind = InspectedPackageKind.BlankGatewayRescue;
+                InspectBlankRescueObject(root, report);
+                return;
+            }
+
             if (HasAnyKeyIgnoreCase(root, "TokenRequests", "certReqProfile", "publicKey", "calculateNcd", "ncdRequest", "calcEcuData", "ecuValidationRequest", "needed")
-                || String.Equals(GetStringIgnoreCase(root, "flow"), "KdsOffline", StringComparison.OrdinalIgnoreCase)) {
+                || String.Equals(GetStringIgnoreCase(root, "flow"), "KdsOffline", StringComparison.OrdinalIgnoreCase)
+                || String.Equals(GetStringIgnoreCase(root, "flow"), "VehicleOrder", StringComparison.OrdinalIgnoreCase)
+                || String.Equals(GetStringIgnoreCase(root, "flow"), "BlankGatewayRescue", StringComparison.OrdinalIgnoreCase)) {
                 AddError(report, "ErrPkgIsRequest", "This appears to be a request file rather than a response package.");
                 return;
             }
@@ -1101,7 +1112,6 @@ namespace Bridge.IstaManualAuth
                         } else if (ext == ".xml") {
                             ExtractZipPathVin(normalizedPath, report, true);
                             fscCount++;
-                            if (report.Kind == InspectedPackageKind.Unknown) report.Kind = InspectedPackageKind.FscSwt;
                             string xmlText;
                             if (TryDecodeUtf8Strict(entryData, normalizedPath, report, out xmlText)) {
                                 InspectXmlText(xmlText, report, utcNow);
@@ -1198,8 +1208,56 @@ namespace Bridge.IstaManualAuth
             }
         }
 
+        private static void InspectBlankRescueObject(JsonObject root, InspectedPackageReport report)
+        {
+            BlankRescueProfile profile;
+            string errCode;
+            string errMsg;
+            if (!BlankRescueProfile.TryParseObject(root, out profile, out errCode, out errMsg)) {
+                AddError(report, String.IsNullOrEmpty(errCode) ? "ErrPkgJsonSchema" : errCode, errMsg);
+                return;
+            }
+            RecordPackageVin(report, profile.Vin17, false);
+            report.OverallStatus = "OK";
+            IList<int> addrs = profile.ResolveEffectiveEcuAddresses();
+            report.ItemCount += addrs.Count > 0 ? addrs.Count : 1;
+            string modelTag = profile.Series + "/" + profile.TypeKey;
+            if (!report.TargetIds.Contains(modelTag)) report.TargetIds.Add(modelTag);
+            if (!report.TargetIds.Contains(profile.BuildILevel)) report.TargetIds.Add(profile.BuildILevel);
+            for (int i = 0; i < addrs.Count && i < 8; i++) {
+                string hex = BlankRescueProfile.FormatDiagAddressHex(addrs[i]);
+                if (!report.TargetIds.Contains(hex)) report.TargetIds.Add(hex);
+            }
+        }
+
         private static void InspectXmlText(string xmlText, InspectedPackageReport report, DateTime utcNow)
         {
+            string rootLocalName;
+            if (OfflineVehicleOrderParser.IsVehicleOrderXmlRoot(xmlText, out rootLocalName)) {
+                if (report.Kind == InspectedPackageKind.Unknown) report.Kind = InspectedPackageKind.VehicleOrderXml;
+                OfflineVehicleOrderData vo;
+                string errCode;
+                string errMsg;
+                if (!OfflineVehicleOrderParser.TryParseXml(xmlText, out vo, out errCode, out errMsg)) {
+                    AddError(report, String.IsNullOrEmpty(errCode) ? "ErrVoInvalid" : errCode, errMsg);
+                    return;
+                }
+                if (!String.IsNullOrEmpty(vo.Vin17)) {
+                    RecordPackageVin(report, vo.Vin17, false);
+                }
+                report.OverallStatus = "OK";
+                report.ItemCount += vo.Options.Count > 0 ? vo.Options.Count : 1;
+                string modelTag = vo.Series + "/" + vo.TypeKey;
+                if (!report.TargetIds.Contains(modelTag)) report.TargetIds.Add(modelTag);
+                string zeitTag = "#" + vo.Zeitkriterium;
+                if (!report.TargetIds.Contains(zeitTag)) report.TargetIds.Add(zeitTag);
+                if (vo.Options.Count > 0) {
+                    string saTag = "SA:" + vo.Options.Count.ToString(CultureInfo.InvariantCulture);
+                    if (!report.TargetIds.Contains(saTag)) report.TargetIds.Add(saTag);
+                }
+                return;
+            }
+
             if (report.Kind == InspectedPackageKind.Unknown) report.Kind = InspectedPackageKind.FscSwt;
 
             XmlReaderSettings settings = CreateSafeXmlSettings();
@@ -1571,8 +1629,13 @@ namespace Bridge.IstaManualAuth
             string cleanExpected = expectedVin == null ? string.Empty : expectedVin.Trim().ToUpperInvariant();
             if (!String.IsNullOrEmpty(cleanExpected)) {
                 if (String.IsNullOrEmpty(report.Vin)) {
-                    report.VinMatched = false;
-                    AddError(report, "ErrPkgVinMissing", "Expected VIN '" + cleanExpected + "' could not be verified because payload contains no VIN.", cleanExpected);
+                    if (report.Kind == InspectedPackageKind.VehicleOrderXml) {
+                        report.VinMatched = null;
+                        AddWarning(report, "WarnPkgVoNoVin", "Vehicle order XML does not contain an embedded VIN.");
+                    } else {
+                        report.VinMatched = false;
+                        AddError(report, "ErrPkgVinMissing", "Expected VIN '" + cleanExpected + "' could not be verified because payload contains no VIN.", cleanExpected);
+                    }
                 } else {
                     bool allowShort = report.Kind == InspectedPackageKind.FscSwt ||
                                       report.Kind == InspectedPackageKind.IbacActivationCode;

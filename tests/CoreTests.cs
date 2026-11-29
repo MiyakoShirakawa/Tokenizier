@@ -767,6 +767,61 @@ internal static class CoreTests
             }
             Check(!Directory.Exists(savedDirs[0]) && remainingSessions <= 3 && File.Exists(Path.Combine(keepDir, "keep.txt")),
                 "CaptureStore.PruneStaleSessions removes >24h and excess sessions while preserving unrelated directories");
+
+            string voBagRoot = Path.Combine(root, "vo-rescue-bag-root");
+            string prevWb = WorkbenchStorage.OverrideRootForTest;
+            bool prevEnf = WorkbenchStorage.EnforceAclsInTest;
+            try {
+                WorkbenchStorage.OverrideRootForTest = voBagRoot;
+                WorkbenchStorage.EnforceAclsInTest = false;
+                string voXml = "<?xml version=\"1.0\" encoding=\"utf-8\"?><vehicleOrders><order><coding vinLong=\"" + vin + "\" checkDigit=\"0\" location=\"DE\" time=\"2026-06-01T00:00:00Z\"><checksum>0</checksum><model type=\"5U91\" buildVersion=\"0720\">G20</model><paintCode>0475</paintCode><upholstery>KHSW</upholstery><options><option>1CB</option><option>2TB</option></options></coding></order></vehicleOrders>";
+                string esysNoVin = "<?xml version=\"1.0\" encoding=\"utf-8\"?><faList><fa><standardFA entwicklungsbaureihe=\"G20\" faVersion=\"3\" lackcode=\"0475\" polstercode=\"KHSW\" typschluessel=\"5U91\" zeitkriterium=\"0720\"><salapa>1CB 2TB</salapa></standardFA></fa></faList>";
+                BlankRescueProfile prof = new BlankRescueProfile { Vin17 = vin, Series = "G20", TypeKey = "5U91", BuildILevel = "S18A-20-07-500", FaXml = voXml };
+                prof.EcuAddresses.Add(0x10);
+                string fVo = Path.Combine(root, "core_vo.xml");
+                string fEsys = Path.Combine(root, "core_esys.xml");
+                string fRescue = Path.Combine(root, "core_rescue.json");
+                File.WriteAllText(fVo, voXml, new UTF8Encoding(false));
+                File.WriteAllText(fEsys, esysNoVin, new UTF8Encoding(false));
+                File.WriteAllText(fRescue, prof.ToJson(), new UTF8Encoding(false));
+
+                VehicleBagImportResult vr = VehicleBagStore.ImportFiles(new[] { fVo, fEsys, fRescue }, vin, DateTime.UtcNow);
+                bool hasBagVo = false;
+                bool hasBagRescue = false;
+                if (vr.Summary != null && vr.Summary.Items != null) {
+                    for (int bi = 0; bi < vr.Summary.Items.Count; bi++) {
+                        if (vr.Summary.Items[bi].Kind == InspectedPackageKind.VehicleOrderXml) hasBagVo = true;
+                        if (vr.Summary.Items[bi].Kind == InspectedPackageKind.BlankGatewayRescue) hasBagRescue = true;
+                    }
+                }
+                Check(vr.Ok && vr.AddedCount == 3 && hasBagVo && hasBagRescue,
+                    "VehicleBagStore imports VehicleOrderXml and BlankGatewayRescue into per-VIN bag");
+
+                VehicleBagFeeder.ResetSessionHistory();
+                AuthRequest voReq = AuthRequest.FromVehicleOrder("{\"vin17\":\"" + vin + "\",\"flow\":\"VehicleOrder\"}", vin);
+                string matchedVoRaw;
+                PreparedReply matchedVoRep;
+                bool voFed = VehicleBagFeeder.TryAutoFeed(voReq, delegate(string txt) {
+                    BlankRescueProfile paired;
+                    OfflineVehicleOrderData parsedVo = ReplyAdapter.ParseVehicleOrder(voReq, txt, out paired);
+                    return new PreparedReply { VehicleOrderData = parsedVo, BlankRescueData = paired };
+                }, out matchedVoRaw, out matchedVoRep);
+                Check(voFed && matchedVoRep != null && matchedVoRep.VehicleOrderData != null && matchedVoRep.VehicleOrderData.TypeKey == "5U91",
+                    "VehicleBagFeeder auto-feeds VehicleOrder from per-VIN bag");
+
+                AuthRequest rescueReq = AuthRequest.FromBlankRescue("{\"vin17\":\"" + vin + "\",\"flow\":\"BlankGatewayRescue\"}", vin);
+                string matchedResRaw;
+                PreparedReply matchedResRep;
+                bool resFed = VehicleBagFeeder.TryAutoFeed(rescueReq, delegate(string txt) {
+                    return new PreparedReply { BlankRescueData = ReplyAdapter.ParseBlankRescue(rescueReq, txt) };
+                }, out matchedResRaw, out matchedResRep);
+                Check(resFed && matchedResRep != null && matchedResRep.BlankRescueData != null && matchedResRep.BlankRescueData.BuildILevel == "S18A-20-07-500",
+                    "VehicleBagFeeder auto-feeds BlankGatewayRescue from per-VIN bag");
+            }
+            finally {
+                WorkbenchStorage.OverrideRootForTest = prevWb;
+                WorkbenchStorage.EnforceAclsInTest = prevEnf;
+            }
         }
         finally {
             CaptureStore.OverrideRootForTest = null;

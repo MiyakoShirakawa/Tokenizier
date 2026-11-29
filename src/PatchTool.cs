@@ -2023,6 +2023,214 @@ internal static class PatchTool
         return delta;
     }
 
+    private static Delta PatchVehicleOrderDownload(ModuleDefinition module, TypeDefinition helper, MethodDefinition m)
+    {
+        if (m.Parameters.Count != 0 || m.ReturnType.MetadataType != MetadataType.Boolean || !m.HasBody)
+            throw new InvalidOperationException("Unexpected VehicleOrderImportManager.DownloadVo signature.");
+        FieldDefinition sessField = FindFieldInHierarchy(m.DeclaringType, new[] { "programmingSession", "session" }, "ProgrammingSession");
+        if (sessField == null)
+            throw new InvalidOperationException("VehicleOrderImportManager.programmingSession field missing.");
+
+        ExpandBranches(m);
+        Delta delta = new Delta(m);
+        Instruction[] o = delta.Original;
+        Dictionary<Instruction, int> stacks = ComputeStackMap(m);
+
+        int callIdx = -1;
+        for (int i = 0; i < o.Length; i++) {
+            if (Calls(o[i], "ServiceStateLayer2Processor", "GetServiceStateLayer2Update")) {
+                if (callIdx >= 0) throw new InvalidOperationException("Multiple GetServiceStateLayer2Update calls in DownloadVo.");
+                callIdx = i;
+            }
+        }
+        if (callIdx < 2 || callIdx + 1 >= o.Length)
+            throw new InvalidOperationException("Missing ServiceStateLayer2Processor.GetServiceStateLayer2Update call in DownloadVo.");
+        VariableDefinition dtoLocal = GetStoredLocal(m, o[callIdx + 1]);
+        TypeReference dtoType = ((MethodReference)o[callIdx].Operand).ReturnType;
+        if (dtoLocal == null || dtoType == null || !dtoType.Name.EndsWith("VehicleStateLayerDto", StringComparison.Ordinal))
+            throw new InvalidOperationException("Unexpected VehicleStateLayerDto local in DownloadVo.");
+
+        int removeStart = FindStatementStart(o, stacks, callIdx, delta.Handlers);
+        bool hasCtor = false;
+        for (int i = removeStart; i < callIdx; i++) {
+            if (o[i].OpCode == OpCodes.Newobj && Calls(o[i], "ServiceStateLayer2Processor", ".ctor")) {
+                hasCtor = true;
+                break;
+            }
+        }
+        if (!hasCtor)
+            throw new InvalidOperationException("Missing ServiceStateLayer2Processor constructor anchor in DownloadVo.");
+
+        MethodReference getTypeFromHandle = module.ImportReference(typeof(Type).GetMethod("GetTypeFromHandle", new[] { typeof(RuntimeTypeHandle) }));
+        MethodReference hook = Hook(module, helper, "ReceiveVehicleOrderDto");
+        ILProcessor il = m.Body.GetILProcessor();
+
+        Instruction firstNew = il.Create(OpCodes.Ldarg_0);
+        InsertBefore(m, o[removeStart], new[] {
+            firstNew,
+            il.Create(OpCodes.Ldfld, module.ImportReference(sessField)),
+            il.Create(OpCodes.Ldtoken, module.ImportReference(dtoType)),
+            il.Create(OpCodes.Call, getTypeFromHandle),
+            il.Create(OpCodes.Call, hook),
+            il.Create(OpCodes.Castclass, module.ImportReference(dtoType))
+        });
+        RedirectBranches(delta, o[removeStart], firstNew);
+        RemoveRange(delta, removeStart, callIdx + 1);
+        ExpandBranches(m);
+        FinalizeDelta(delta);
+        return delta;
+    }
+
+    private static Delta PatchZgwRepairSsl2Fetch(ModuleDefinition module, TypeDefinition helper, MethodDefinition m)
+    {
+        if (m.Parameters.Count != 1 || !m.HasBody || !m.Parameters[0].ParameterType.Name.EndsWith("IVehicle", StringComparison.Ordinal))
+            throw new InvalidOperationException("Unexpected " + m.Name + " signature.");
+
+        ExpandBranches(m);
+        Delta delta = new Delta(m);
+        Instruction[] o = delta.Original;
+        Dictionary<Instruction, int> stacks = ComputeStackMap(m);
+
+        int callIdx = -1;
+        for (int i = 0; i < o.Length; i++) {
+            if (Calls(o[i], "ServiceStateLayer2Processor", "GetServiceStateLayer2Update")) {
+                if (callIdx >= 0) throw new InvalidOperationException("Multiple GetServiceStateLayer2Update calls in " + m.Name + ".");
+                callIdx = i;
+            }
+        }
+        if (callIdx < 2 || callIdx + 1 >= o.Length)
+            throw new InvalidOperationException("Missing ServiceStateLayer2Processor.GetServiceStateLayer2Update call in " + m.Name + ".");
+        VariableDefinition dtoLocal = GetStoredLocal(m, o[callIdx + 1]);
+        TypeReference dtoType = ((MethodReference)o[callIdx].Operand).ReturnType;
+        if (dtoLocal == null || dtoType == null || !dtoType.Name.EndsWith("VehicleStateLayerDto", StringComparison.Ordinal))
+            throw new InvalidOperationException("Unexpected VehicleStateLayerDto local in " + m.Name + ".");
+
+        int removeStart = FindStatementStart(o, stacks, callIdx, delta.Handlers);
+        bool hasCtor = false;
+        bool hasVin = false;
+        for (int i = removeStart; i < callIdx; i++) {
+            if (o[i].OpCode == OpCodes.Newobj && Calls(o[i], "ServiceStateLayer2Processor", ".ctor")) hasCtor = true;
+            if (Calls(o[i], "get_VIN17")) hasVin = true;
+        }
+        if (!hasCtor || !hasVin)
+            throw new InvalidOperationException("Missing ServiceStateLayer2Processor/VIN17 anchors in " + m.Name + ".");
+
+        MethodReference getTypeFromHandle = module.ImportReference(typeof(Type).GetMethod("GetTypeFromHandle", new[] { typeof(RuntimeTypeHandle) }));
+        MethodReference hook = Hook(module, helper, "ReceiveZgwRescueDto");
+        ILProcessor il = m.Body.GetILProcessor();
+
+        Instruction firstNew = il.Create(OpCodes.Ldarg_1);
+        InsertBefore(m, o[removeStart], new[] {
+            firstNew,
+            il.Create(OpCodes.Ldtoken, module.ImportReference(dtoType)),
+            il.Create(OpCodes.Call, getTypeFromHandle),
+            il.Create(OpCodes.Call, hook),
+            il.Create(OpCodes.Castclass, module.ImportReference(dtoType))
+        });
+        RedirectBranches(delta, o[removeStart], firstNew);
+        RemoveRange(delta, removeStart, callIdx + 1);
+        ExpandBranches(m);
+        FinalizeDelta(delta);
+        return delta;
+    }
+
+    private static Delta PatchZgwOfflineModeGate(MethodDefinition m)
+    {
+        if (m.Parameters.Count != 0 || !m.HasBody)
+            throw new InvalidOperationException("Unexpected HandleZgwRepair signature.");
+
+        ExpandBranches(m);
+        Delta delta = new Delta(m);
+        Instruction[] o = delta.Original;
+        Dictionary<Instruction, int> stacks = ComputeStackMap(m);
+
+        int onlineStrIdx = -1;
+        for (int i = 0; i < o.Length; i++) {
+            if (o[i].OpCode == OpCodes.Ldstr && String.Equals(o[i].Operand as string, "BMW.Rheingold.OnlineMode", StringComparison.Ordinal)) {
+                if (onlineStrIdx >= 0) throw new InvalidOperationException("Multiple OnlineMode strings in HandleZgwRepair.");
+                onlineStrIdx = i;
+            }
+        }
+        if (onlineStrIdx < 0 || !stacks.ContainsKey(o[onlineStrIdx]) || stacks[o[onlineStrIdx]] != 0)
+            throw new InvalidOperationException("Missing BMW.Rheingold.OnlineMode gate in HandleZgwRepair.");
+
+        int cfgCallIdx = -1;
+        for (int i = onlineStrIdx + 1; i < Math.Min(onlineStrIdx + 4, o.Length); i++) {
+            if (Calls(o[i], "ConfigSettings", "getConfigStringAsBoolean")) {
+                cfgCallIdx = i;
+                break;
+            }
+        }
+        if (cfgCallIdx < 0 || cfgCallIdx + 1 >= o.Length ||
+            (o[cfgCallIdx + 1].OpCode != OpCodes.Brtrue && o[cfgCallIdx + 1].OpCode != OpCodes.Brtrue_S))
+            throw new InvalidOperationException("Unexpected OnlineMode branch in HandleZgwRepair.");
+
+        bool hasOfflineMsg = o.Any(i => i.OpCode == OpCodes.Ldstr && String.Equals(i.Operand as string, "#ZgwRepairOfflineMode.Title", StringComparison.Ordinal));
+        bool hasStartPlan = o.Any(i => Calls(i, "StartSpecialPlan"));
+        if (!hasOfflineMsg || !hasStartPlan)
+            throw new InvalidOperationException("Missing HandleZgwRepair offline/plan anchors.");
+
+        ILProcessor il = m.Body.GetILProcessor();
+        Instruction firstNew = il.Create(OpCodes.Ldc_I4_1);
+        InsertBefore(m, o[onlineStrIdx], new[] { firstNew });
+        RedirectBranches(delta, o[onlineStrIdx], firstNew);
+        RemoveRange(delta, onlineStrIdx, cfgCallIdx + 1);
+        ExpandBranches(m);
+        FinalizeDelta(delta);
+        return delta;
+    }
+
+    private static Delta PatchConnectionManagerBuildILevel(ModuleDefinition module, TypeDefinition helper, MethodDefinition m)
+    {
+        if (m.Parameters.Count != 0 || m.ReturnType.FullName != "System.String" || !m.HasBody)
+            throw new InvalidOperationException("Unexpected ConnectionManager.GetBauIStufe signature.");
+
+        ExpandBranches(m);
+        Delta delta = new Delta(m);
+        Instruction[] o = delta.Original;
+
+        int keyStrIdx = -1;
+        for (int i = 0; i < o.Length; i++) {
+            if (o[i].OpCode == OpCodes.Ldstr && String.Equals(o[i].Operand as string, "BMW.Rheingold.Programming.BuildILevel", StringComparison.Ordinal)) {
+                if (keyStrIdx >= 0) throw new InvalidOperationException("Multiple BuildILevel keys in GetBauIStufe.");
+                keyStrIdx = i;
+            }
+        }
+        if (keyStrIdx < 0)
+            throw new InvalidOperationException("Missing BMW.Rheingold.Programming.BuildILevel anchor in GetBauIStufe.");
+
+        int cfgCallIdx = -1;
+        for (int i = keyStrIdx + 1; i < Math.Min(keyStrIdx + 4, o.Length); i++) {
+            if (Calls(o[i], "ConfigSettings", "getConfigString")) {
+                cfgCallIdx = i;
+                break;
+            }
+        }
+        if (cfgCallIdx < 0 || cfgCallIdx + 1 >= o.Length)
+            throw new InvalidOperationException("Missing ConfigSettings.getConfigString anchor in GetBauIStufe.");
+
+        VariableDefinition buildLocal = GetStoredLocal(m, o[cfgCallIdx + 1]);
+        if (buildLocal == null || buildLocal.VariableType.FullName != "System.String")
+            throw new InvalidOperationException("Unexpected BuildILevel local in GetBauIStufe.");
+
+        MethodReference getVehicleRef = o.Where(i => Calls(i, "get_Vehicle")).Select(i => (MethodReference)i.Operand).FirstOrDefault();
+        if (getVehicleRef == null)
+            throw new InvalidOperationException("Missing get_Vehicle anchor in GetBauIStufe.");
+
+        MethodReference hook = Hook(module, helper, "ResolveRescueBuildILevel");
+        ILProcessor il = m.Body.GetILProcessor();
+        InsertAfter(m, o[cfgCallIdx + 1], new[] {
+            il.Create(OpCodes.Ldarg_0),
+            il.Create(OpCodes.Callvirt, getVehicleRef),
+            il.Create(OpCodes.Ldloc, buildLocal),
+            il.Create(OpCodes.Call, hook),
+            il.Create(OpCodes.Stloc, buildLocal)
+        });
+        ExpandBranches(m);
+        FinalizeDelta(delta);
+        return delta;
+    }
+
     private static FieldDefinition FindFieldInHierarchy(TypeDefinition type, string[] preferredNames, string typeSuffix)
     {
         for (TypeDefinition cur = type; cur != null; cur = cur.BaseType != null ? cur.BaseType.Resolve() : null) {
@@ -2441,6 +2649,57 @@ internal static class PatchTool
                         if (dlFsc == null || getMaps == null || getFscs == null)
                             throw new InvalidOperationException("HddFscHandler methods incomplete.");
                         List<Delta> deltas = PatchHddNavFsc(prog, helper, dlFsc, getMaps, getFscs);
+                        moduleDeltas["RheingoldProgramming.dll"].AddRange(deltas);
+                        foreach (Delta d in deltas) methods.Add("RheingoldProgramming.dll::" + d.Method.FullName);
+                        return "Applied";
+                    });
+
+                    ApplyCapability(report, "VehicleOrderOffline", modules, moduleDeltas, delegate(List<string> methods) {
+                        ModuleDefinition prog;
+                        if (!modules.TryGetValue("RheingoldProgramming.dll", out prog)) return "NotPresent";
+                        TypeDefinition voMgr = FindType(prog, "BMW.Rheingold.Programming.Controller.VehicleOrderImportManager");
+                        if (voMgr == null) return "NotPresent";
+                        MethodDefinition downloadVo = voMgr.Methods.FirstOrDefault(m => m.Name == "DownloadVo" && m.Parameters.Count == 0 && m.ReturnType.MetadataType == MetadataType.Boolean && m.HasBody);
+                        if (downloadVo == null) {
+                            if (voMgr.Methods.Any(m => m.Name == "DownloadVo" && m.HasBody))
+                                throw new InvalidOperationException("Unsupported VehicleOrderImportManager.DownloadVo signature.");
+                            return "NotPresent";
+                        }
+                        Delta d = PatchVehicleOrderDownload(prog, helper, downloadVo);
+                        moduleDeltas["RheingoldProgramming.dll"].Add(d);
+                        methods.Add("RheingoldProgramming.dll::" + d.Method.FullName);
+                        return "Applied";
+                    });
+
+                    ApplyCapability(report, "ZgwOfflineRescue", modules, moduleDeltas, delegate(List<string> methods) {
+                        ModuleDefinition prog;
+                        if (!modules.TryGetValue("RheingoldProgramming.dll", out prog)) return "NotPresent";
+                        TypeDefinition zgwSvc = FindType(prog, "BMW.Rheingold.Programming.Common.ZgwRepairService");
+                        TypeDefinition errHandler = FindType(prog, "BMW.Rheingold.Programming.Controller.ProgrammingErrorHandler");
+                        MethodDefinition getSvk = zgwSvc == null ? null : zgwSvc.Methods.FirstOrDefault(m => m.Name == "GetSvkFromWebservice" && m.Parameters.Count == 1 && m.HasBody);
+                        MethodDefinition getEcuList = zgwSvc == null ? null : zgwSvc.Methods.FirstOrDefault(m => m.Name == "GetEcuListFromWebService" && m.Parameters.Count == 1 && m.HasBody);
+                        MethodDefinition handleZgw = errHandler == null ? null : errHandler.Methods.FirstOrDefault(m => m.Name == "HandleZgwRepair" && m.Parameters.Count == 0 && m.HasBody);
+                        if (getSvk == null && getEcuList == null && handleZgw == null) {
+                            bool anyDrifted = (zgwSvc != null && zgwSvc.Methods.Any(m => m.HasBody && (m.Name == "GetSvkFromWebservice" || m.Name == "GetEcuListFromWebService"))) ||
+                                              (errHandler != null && errHandler.Methods.Any(m => m.HasBody && m.Name == "HandleZgwRepair"));
+                            if (anyDrifted)
+                                throw new InvalidOperationException("Unsupported ZgwOfflineRescue method signatures.");
+                            return "NotPresent";
+                        }
+                        if (getSvk == null || getEcuList == null || handleZgw == null)
+                            throw new InvalidOperationException("ZgwOfflineRescue methods incomplete.");
+                        List<Delta> deltas = new List<Delta> {
+                            PatchZgwRepairSsl2Fetch(prog, helper, getSvk),
+                            PatchZgwRepairSsl2Fetch(prog, helper, getEcuList),
+                            PatchZgwOfflineModeGate(handleZgw)
+                        };
+                        TypeDefinition connMgr = FindType(prog, "BMW.Rheingold.Programming.ConnectionManager");
+                        MethodDefinition getBau = connMgr == null ? null : connMgr.Methods.FirstOrDefault(m => m.Name == "GetBauIStufe" && m.Parameters.Count == 0 && m.ReturnType.FullName == "System.String" && m.HasBody);
+                        if (getBau == null && connMgr != null && connMgr.Methods.Any(m => m.Name == "GetBauIStufe" && m.HasBody))
+                            throw new InvalidOperationException("Unsupported ConnectionManager.GetBauIStufe signature.");
+                        if (getBau != null && getBau.Body.Instructions.Any(i => i.OpCode == OpCodes.Ldstr && String.Equals(i.Operand as string, "BMW.Rheingold.Programming.BuildILevel", StringComparison.Ordinal))) {
+                            deltas.Add(PatchConnectionManagerBuildILevel(prog, helper, getBau));
+                        }
                         moduleDeltas["RheingoldProgramming.dll"].AddRange(deltas);
                         foreach (Delta d in deltas) methods.Add("RheingoldProgramming.dll::" + d.Method.FullName);
                         return "Applied";

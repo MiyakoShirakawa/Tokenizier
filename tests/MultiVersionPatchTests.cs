@@ -58,16 +58,26 @@ internal static class MultiVersionPatchTests
         File.Move(tmp, path);
     }
 
+    private static string ResolveInputsRoot()
+    {
+        string envInputs = Environment.GetEnvironmentVariable("ISTA_INPUTS_DIR");
+        if (!String.IsNullOrWhiteSpace(envInputs) && Directory.Exists(envInputs)) return envInputs;
+        string localInputs = Path.Combine(stageDir, "inputs");
+        if (Directory.Exists(localInputs)) return localInputs;
+        return localInputs;
+    }
+
     private static string PrepareFixture(string name, bool copyDeps)
     {
         string dir = Path.Combine(rootDir, name);
         string bin = Path.Combine(dir, "bin");
         string output = Path.Combine(dir, "out");
         Directory.CreateDirectory(bin);
+        string inputsRoot = ResolveInputsRoot();
 
-        File.Copy(Path.Combine(stageDir, @"inputs\originals\RheingoldVehicleCommunication.dll"), Path.Combine(bin, "RheingoldVehicleCommunication.dll"), true);
-        File.Copy(Path.Combine(stageDir, @"inputs\originals\RheingoldProgramming.dll"), Path.Combine(bin, "RheingoldProgramming.dll"), true);
-        File.Copy(Path.Combine(stageDir, @"inputs\RheingoldSessionController.dll"), Path.Combine(bin, "RheingoldSessionController.dll"), true);
+        File.Copy(Path.Combine(inputsRoot, @"originals\RheingoldVehicleCommunication.dll"), Path.Combine(bin, "RheingoldVehicleCommunication.dll"), true);
+        File.Copy(Path.Combine(inputsRoot, @"originals\RheingoldProgramming.dll"), Path.Combine(bin, "RheingoldProgramming.dll"), true);
+        File.Copy(Path.Combine(inputsRoot, @"RheingoldSessionController.dll"), Path.Combine(bin, "RheingoldSessionController.dll"), true);
 
         foreach (string dll in Directory.GetFiles(istaBin, "*.dll")) {
             string leaf = Path.GetFileName(dll);
@@ -143,8 +153,8 @@ internal static class MultiVersionPatchTests
             string bin = Path.Combine(v1, "bin"), outDir = Path.Combine(v1, "out"), rep = Path.Combine(v1, "report.json");
             Check(RunNativePatchTool(bin, outDir, rep) == 0, "V1 baseline NativePatchTool succeeds");
             var r = new JavaScriptSerializer().Deserialize<VariantReport>(File.ReadAllText(rep));
-            Check(r.ok && r.modules.Length == 11 && r.modules.All(m => m.status == "Applied") && r.modifiedMethods.Length == 41, "V1 baseline applies all 11 modules (41 methods)");
-            VerifyClrJit(outDir, bin, rep, 41, "V1 baseline");
+            Check(r.ok && r.modules.Length == 13 && r.modules.All(m => m.status == "Applied") && r.modifiedMethods.Length == 46, "V1 baseline applies all 13 modules (46 methods)");
+            VerifyClrJit(outDir, bin, rep, 46, "V1 baseline");
         }
 
         {
@@ -173,6 +183,14 @@ internal static class MultiVersionPatchTests
                 kds.Body.GetILProcessor().InsertBefore(kds.Body.Instructions[0], Instruction.Create(OpCodes.Nop));
                 var hdd = mod.Types.Single(t => t.FullName == "BMW.Rheingold.Programming.Controller.Hdd.HddFscHandler").Methods.Single(m => m.Name == "DownloadFsc");
                 hdd.Body.GetILProcessor().InsertBefore(hdd.Body.Instructions[0], Instruction.Create(OpCodes.Nop));
+                var voDl = mod.Types.Single(t => t.FullName == "BMW.Rheingold.Programming.Controller.VehicleOrderImportManager").Methods.Single(m => m.Name == "DownloadVo");
+                voDl.Body.GetILProcessor().InsertBefore(voDl.Body.Instructions[0], Instruction.Create(OpCodes.Nop));
+                var zgwSvk = mod.Types.Single(t => t.FullName == "BMW.Rheingold.Programming.Common.ZgwRepairService").Methods.Single(m => m.Name == "GetSvkFromWebservice");
+                zgwSvk.Body.GetILProcessor().InsertBefore(zgwSvk.Body.Instructions[0], Instruction.Create(OpCodes.Nop));
+                var zgwGate = mod.Types.Single(t => t.FullName == "BMW.Rheingold.Programming.Controller.ProgrammingErrorHandler").Methods.Single(m => m.Name == "HandleZgwRepair");
+                zgwGate.Body.GetILProcessor().InsertBefore(zgwGate.Body.Instructions[0], Instruction.Create(OpCodes.Nop));
+                var bau = mod.Types.Single(t => t.FullName == "BMW.Rheingold.Programming.ConnectionManager").Methods.Single(m => m.Name == "GetBauIStufe");
+                bau.Body.GetILProcessor().InsertBefore(bau.Body.Instructions[0], Instruction.Create(OpCodes.Nop));
             });
             RewriteModule(Path.Combine(bin, "RheingoldVehicleCommunication.dll"), mod => {
                 foreach (var r in mod.AssemblyReferences.Where(x => x.Name == "RheingoldCoreFramework")) r.Version = new Version(4, 70, 1, 0);
@@ -186,8 +204,8 @@ internal static class MultiVersionPatchTests
             });
             Check(RunNativePatchTool(bin, outDir, rep) == 0, "V2 future 4.6x+ with shifted IL and bumped CoreFramework succeeds");
             var repObj = new JavaScriptSerializer().Deserialize<VariantReport>(File.ReadAllText(rep));
-            Check(repObj.ok && repObj.modules.Length == 11 && repObj.modules.All(m => m.status == "Applied") && repObj.modifiedMethods.Length == 41, "V2 future adapts all 11 modules (41 methods)");
-            VerifyClrJit(outDir, bin, rep, 41, "V2 future");
+            Check(repObj.ok && repObj.modules.Length == 13 && repObj.modules.All(m => m.status == "Applied") && repObj.modifiedMethods.Length == 46, "V2 future adapts all 13 modules (46 methods)");
+            VerifyClrJit(outDir, bin, rep, 46, "V2 future");
         }
 
         {
@@ -212,8 +230,9 @@ internal static class MultiVersionPatchTests
                 ModStatus(r, "SfaPackage") == "Applied" && ModStatus(r, "Sec4DiagDiagnostic") == "Applied" &&
                 ModStatus(r, "SecureCoding") == "Applied" && ModStatus(r, "EcuValidation") == "Applied" &&
                 ModStatus(r, "FscImport") == "Applied" && ModStatus(r, "KdsOffline") == "Applied" && ModStatus(r, "HddNavFsc") == "Applied" &&
-                r.modifiedMethods.Length == 37, "V3 simulated 4.5x marks Protection/AOS NotPresent and patches 37 methods");
-            VerifyClrJit(outDir, bin, rep, 37, "V3 4.5x");
+                ModStatus(r, "VehicleOrderOffline") == "Applied" && ModStatus(r, "ZgwOfflineRescue") == "Applied" &&
+                r.modifiedMethods.Length == 42, "V3 simulated 4.5x marks Protection/AOS NotPresent and patches 42 methods");
+            VerifyClrJit(outDir, bin, rep, 42, "V3 4.5x");
         }
 
         {
@@ -246,9 +265,10 @@ internal static class MultiVersionPatchTests
                 ModStatus(r, "SecureTokenAuto") == "Applied" && ModStatus(r, "SecureTokenManual") == "Applied" && ModStatus(r, "SfaPackage") == "Applied" &&
                 ModStatus(r, "SecureCoding") == "Applied" && ModStatus(r, "EcuValidation") == "Applied" &&
                 ModStatus(r, "FscImport") == "Applied" && ModStatus(r, "KdsOffline") == "Applied" && ModStatus(r, "HddNavFsc") == "Applied" &&
-                r.modifiedMethods.Length == 30 && r.patchedAssemblies.Length == 1 && r.patchedAssemblies[0] == "RheingoldProgramming.dll",
-                "V4 simulated 4.4x patches only RheingoldProgramming.dll (30 methods) with optional online check skipped");
-            VerifyClrJit(outDir, bin, rep, 30, "V4 4.4x");
+                ModStatus(r, "VehicleOrderOffline") == "Applied" && ModStatus(r, "ZgwOfflineRescue") == "Applied" &&
+                r.modifiedMethods.Length == 35 && r.patchedAssemblies.Length == 1 && r.patchedAssemblies[0] == "RheingoldProgramming.dll",
+                "V4 simulated 4.4x patches only RheingoldProgramming.dll (35 methods) with optional online check skipped");
+            VerifyClrJit(outDir, bin, rep, 35, "V4 4.4x");
         }
 
         {
@@ -314,13 +334,20 @@ internal static class MultiVersionPatchTests
                 foreach (var m in kds.Methods.Where(x => x.Name == "ShowWindowAndRunKdsOffline" || x.Name == "ShowWindowAndRunNewAndImprovedKdsOffline").ToArray()) m.Name = "Removed_" + m.Name;
                 var hdd = mod.Types.Single(t => t.FullName == "BMW.Rheingold.Programming.Controller.Hdd.HddFscHandler");
                 foreach (var m in hdd.Methods.Where(x => x.Name == "DownloadFsc" || x.Name == "GetNavigationMapsForExistingFSCs" || x.Name == "GetNavigationFCSs").ToArray()) m.Name = "Removed_" + m.Name;
+                var vo = mod.Types.Single(t => t.FullName == "BMW.Rheingold.Programming.Controller.VehicleOrderImportManager");
+                foreach (var m in vo.Methods.Where(x => x.Name == "DownloadVo").ToArray()) m.Name = "Removed_" + m.Name;
+                var zgw = mod.Types.Single(t => t.FullName == "BMW.Rheingold.Programming.Common.ZgwRepairService");
+                foreach (var m in zgw.Methods.Where(x => x.Name == "GetSvkFromWebservice" || x.Name == "GetEcuListFromWebService").ToArray()) m.Name = "Removed_" + m.Name;
+                var peh = mod.Types.Single(t => t.FullName == "BMW.Rheingold.Programming.Controller.ProgrammingErrorHandler");
+                foreach (var m in peh.Methods.Where(x => x.Name == "HandleZgwRepair").ToArray()) m.Name = "Removed_" + m.Name;
             });
-            Check(RunNativePatchTool(bin, outDir, rep) == 0, "V7 simulated build without Phase 1+2 modules succeeds");
+            Check(RunNativePatchTool(bin, outDir, rep) == 0, "V7 simulated build without Phase 1+2+3 modules succeeds");
             var r = new JavaScriptSerializer().Deserialize<VariantReport>(File.ReadAllText(rep));
             Check(r.ok && ModStatus(r, "SecureCoding") == "NotPresent" && ModStatus(r, "EcuValidation") == "NotPresent" &&
                 ModStatus(r, "FscImport") == "NotPresent" && ModStatus(r, "KdsOffline") == "NotPresent" && ModStatus(r, "HddNavFsc") == "NotPresent" &&
+                ModStatus(r, "VehicleOrderOffline") == "NotPresent" && ModStatus(r, "ZgwOfflineRescue") == "NotPresent" &&
                 r.modifiedMethods.Length == 21,
-                "V7 reports Phase 1+2 modules NotPresent and patches original 21 methods");
+                "V7 reports Phase 1+2+3 modules NotPresent and patches original 21 methods");
             VerifyClrJit(outDir, bin, rep, 21, "V7 legacy");
         }
 
@@ -399,9 +426,10 @@ internal static class MultiVersionPatchTests
             });
             Check(RunNativePatchTool(bin, outDir, rep) == 0, "V11 absent Phase 2 methods skips cleanly");
             var r = new JavaScriptSerializer().Deserialize<VariantReport>(File.ReadAllText(rep));
-            Check(r.ok && ModStatus(r, "FscImport") == "Applied" && ModStatus(r, "KdsOffline") == "NotPresent" && ModStatus(r, "HddNavFsc") == "NotPresent" && r.modifiedMethods.Length == 33,
-                "V11 marks KdsOffline/HddNavFsc NotPresent and skips optional FscImport extensions (33 methods)");
-            VerifyClrJit(outDir, bin, rep, 33, "V11 no-phase2");
+            Check(r.ok && ModStatus(r, "FscImport") == "Applied" && ModStatus(r, "KdsOffline") == "NotPresent" && ModStatus(r, "HddNavFsc") == "NotPresent" &&
+                ModStatus(r, "VehicleOrderOffline") == "Applied" && ModStatus(r, "ZgwOfflineRescue") == "Applied" && r.modifiedMethods.Length == 38,
+                "V11 marks KdsOffline/HddNavFsc NotPresent and skips optional FscImport extensions (38 methods)");
+            VerifyClrJit(outDir, bin, rep, 38, "V11 no-phase2");
         }
 
         {
@@ -530,6 +558,70 @@ internal static class MultiVersionPatchTests
             Check(!r.ok && ModStatus(r, "Sec4DiagDiagnostic") == "Unsupported" &&
                 (r.patchedAssemblies == null || r.patchedAssemblies.Length == 0),
                 "V5c reports Sec4DiagDiagnostic=Unsupported and writes zero files");
+        }
+
+        {
+            string v15 = PrepareFixture("mv-v15", true);
+            string bin = Path.Combine(v15, "bin"), outDir = Path.Combine(v15, "out"), rep = Path.Combine(v15, "report.json");
+            RewriteModule(Path.Combine(bin, "RheingoldProgramming.dll"), mod => {
+                var vo = mod.Types.Single(t => t.FullName == "BMW.Rheingold.Programming.Controller.VehicleOrderImportManager")
+                    .Methods.Single(m => m.Name == "DownloadVo" && m.Parameters.Count == 0);
+                var call = vo.Body.Instructions.First(i => i.Operand is MethodReference && ((MethodReference)i.Operand).Name == "GetServiceStateLayer2Update");
+                ((MethodReference)call.Operand).Name = "MissingSsl2VoFetch";
+            });
+            Check(RunNativePatchTool(bin, outDir, rep) != 0, "V15 broken DownloadVo fails closed");
+            var r = new JavaScriptSerializer().Deserialize<VariantReport>(File.ReadAllText(rep));
+            Check(!r.ok && ModStatus(r, "VehicleOrderOffline") == "Unsupported" &&
+                (!Directory.Exists(outDir) || Directory.GetFiles(outDir, "Rheingold*.dll").Length == 0),
+                "V15 reports VehicleOrderOffline=Unsupported and writes zero files");
+        }
+
+        {
+            string v16 = PrepareFixture("mv-v16", true);
+            string bin = Path.Combine(v16, "bin"), outDir = Path.Combine(v16, "out"), rep = Path.Combine(v16, "report.json");
+            RewriteModule(Path.Combine(bin, "RheingoldProgramming.dll"), mod => {
+                var svk = mod.Types.Single(t => t.FullName == "BMW.Rheingold.Programming.Common.ZgwRepairService")
+                    .Methods.Single(m => m.Name == "GetSvkFromWebservice" && m.Parameters.Count == 1);
+                var call = svk.Body.Instructions.First(i => i.Operand is MethodReference && ((MethodReference)i.Operand).Name == "GetServiceStateLayer2Update");
+                ((MethodReference)call.Operand).Name = "MissingSsl2ZgwFetch";
+            });
+            Check(RunNativePatchTool(bin, outDir, rep) != 0, "V16 broken ZgwRepairService.GetSvkFromWebservice fails closed");
+            var r = new JavaScriptSerializer().Deserialize<VariantReport>(File.ReadAllText(rep));
+            Check(!r.ok && ModStatus(r, "ZgwOfflineRescue") == "Unsupported" &&
+                (!Directory.Exists(outDir) || Directory.GetFiles(outDir, "Rheingold*.dll").Length == 0),
+                "V16 reports ZgwOfflineRescue=Unsupported and writes zero files");
+        }
+
+        {
+            string v17 = PrepareFixture("mv-v17", true);
+            string bin = Path.Combine(v17, "bin"), outDir = Path.Combine(v17, "out"), rep = Path.Combine(v17, "report.json");
+            RewriteModule(Path.Combine(bin, "RheingoldProgramming.dll"), mod => {
+                var hz = mod.Types.Single(t => t.FullName == "BMW.Rheingold.Programming.Controller.ProgrammingErrorHandler")
+                    .Methods.Single(m => m.Name == "HandleZgwRepair" && m.Parameters.Count == 0);
+                var cfg = hz.Body.Instructions.First(i => i.Operand is MethodReference && ((MethodReference)i.Operand).Name == "getConfigStringAsBoolean");
+                ((MethodReference)cfg.Operand).Name = "MissingOnlineModeCfg";
+            });
+            Check(RunNativePatchTool(bin, outDir, rep) != 0, "V17 broken HandleZgwRepair online gate fails closed");
+            var r = new JavaScriptSerializer().Deserialize<VariantReport>(File.ReadAllText(rep));
+            Check(!r.ok && ModStatus(r, "ZgwOfflineRescue") == "Unsupported" &&
+                (!Directory.Exists(outDir) || Directory.GetFiles(outDir, "Rheingold*.dll").Length == 0),
+                "V17 reports ZgwOfflineRescue=Unsupported and writes zero files");
+        }
+
+        {
+            string v18 = PrepareFixture("mv-v18", true);
+            string bin = Path.Combine(v18, "bin"), outDir = Path.Combine(v18, "out"), rep = Path.Combine(v18, "report.json");
+            RewriteModule(Path.Combine(bin, "RheingoldProgramming.dll"), mod => {
+                var bau = mod.Types.Single(t => t.FullName == "BMW.Rheingold.Programming.ConnectionManager")
+                    .Methods.Single(m => m.Name == "GetBauIStufe" && m.Parameters.Count == 0);
+                var cfg = bau.Body.Instructions.First(i => i.Operand is MethodReference && ((MethodReference)i.Operand).Name == "getConfigString");
+                ((MethodReference)cfg.Operand).Name = "MissingBuildILevelCfg";
+            });
+            Check(RunNativePatchTool(bin, outDir, rep) != 0, "V18 broken ConnectionManager.GetBauIStufe anchor fails closed");
+            var r = new JavaScriptSerializer().Deserialize<VariantReport>(File.ReadAllText(rep));
+            Check(!r.ok && ModStatus(r, "ZgwOfflineRescue") == "Unsupported" &&
+                (!Directory.Exists(outDir) || Directory.GetFiles(outDir, "Rheingold*.dll").Length == 0),
+                "V18 reports ZgwOfflineRescue=Unsupported and writes zero files");
         }
 
         Console.WriteLine("Passed " + count + " multi-version compatibility checks.");
