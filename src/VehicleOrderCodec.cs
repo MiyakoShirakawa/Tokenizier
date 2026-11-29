@@ -550,12 +550,10 @@ namespace Bridge.IstaManualAuth
             }
             string text;
             try {
-                byte[] clean = StripUtf8BomBytes(bytes);
-                UTF8Encoding strictUtf8 = new UTF8Encoding(false, true);
-                text = strictUtf8.GetString(clean);
+                text = DecodeTextBytesStrict(bytes);
             }
             catch (Exception ex) {
-                return FailParse("Invalid UTF-8 text payload: " + ex.Message);
+                return FailParse("Invalid text payload encoding: " + ex.Message);
             }
             return Parse(text);
         }
@@ -920,7 +918,9 @@ namespace Bridge.IstaManualAuth
                                 return VehicleOrderFormat.EsysXml;
                             }
                             if (String.Equals(name, "vehicleOrders", StringComparison.Ordinal)) {
-                                return VehicleOrderFormat.IstaXml;
+                                return String.IsNullOrEmpty(reader.NamespaceURI)
+                                    ? VehicleOrderFormat.IstaXml
+                                    : VehicleOrderFormat.Unknown;
                             }
                             return VehicleOrderFormat.Unknown;
                         }
@@ -1074,11 +1074,31 @@ namespace Bridge.IstaManualAuth
             if (!String.IsNullOrEmpty(root.NamespaceURI)) {
                 return FailParse("ISTA VehicleOrder XML must use the empty namespace.", VehicleOrderFormat.IstaXml);
             }
-            XmlElement order = FindFirstDirectChildByLocalName(root, "order");
+            XmlElement order = null;
+            foreach (XmlNode child in root.ChildNodes) {
+                XmlElement elem = child as XmlElement;
+                if (elem == null) continue;
+                if (!String.IsNullOrEmpty(elem.NamespaceURI) || !String.Equals(elem.LocalName, "order", StringComparison.Ordinal)) {
+                    return FailParse("ISTA VehicleOrder XML contains unexpected or namespaced element under '<vehicleOrders>'.", VehicleOrderFormat.IstaXml);
+                }
+                if (order == null) order = elem;
+            }
             if (order == null) {
                 return FailParse("ISTA VehicleOrder XML is missing '<order>' element.", VehicleOrderFormat.IstaXml);
             }
-            XmlElement coding = FindFirstDirectChildByLocalName(order, "coding");
+
+            XmlElement coding = null;
+            foreach (XmlNode child in order.ChildNodes) {
+                XmlElement elem = child as XmlElement;
+                if (elem == null) continue;
+                if (!String.IsNullOrEmpty(elem.NamespaceURI) || !String.Equals(elem.LocalName, "coding", StringComparison.Ordinal)) {
+                    return FailParse("ISTA VehicleOrder XML contains unexpected or namespaced element under '<order>'.", VehicleOrderFormat.IstaXml);
+                }
+                if (coding != null) {
+                    return FailParse("ISTA VehicleOrder XML '<order>' cannot contain multiple '<coding>' elements.", VehicleOrderFormat.IstaXml);
+                }
+                coding = elem;
+            }
             if (coding == null) {
                 return FailParse("ISTA VehicleOrder XML is missing '<coding>' element.", VehicleOrderFormat.IstaXml);
             }
@@ -1087,25 +1107,25 @@ namespace Bridge.IstaManualAuth
             data.SourceFormat = VehicleOrderFormat.IstaXml;
             data.FaVersion = 3;
 
-            string vinLong = GetAttributeByLocalName(coding, "vinLong");
+            string vinLong = GetAttributeNoNs(coding, "vinLong");
             if (String.IsNullOrWhiteSpace(vinLong)) {
                 return FailParse("ISTA VehicleOrder XML '<coding>' is missing required 'vinLong' attribute.", VehicleOrderFormat.IstaXml);
             }
             data.Vin17 = NormalizeCode(vinLong);
 
-            string checkDigit = GetAttributeByLocalName(coding, "checkDigit");
+            string checkDigit = GetAttributeNoNs(coding, "checkDigit");
             if (checkDigit == null) {
                 return FailParse("ISTA VehicleOrder XML '<coding>' is missing required 'checkDigit' attribute.", VehicleOrderFormat.IstaXml);
             }
             data.CheckDigit = checkDigit.Trim();
 
-            string location = GetAttributeByLocalName(coding, "location");
+            string location = GetAttributeNoNs(coding, "location");
             if (location == null) {
                 return FailParse("ISTA VehicleOrder XML '<coding>' is missing required 'location' attribute.", VehicleOrderFormat.IstaXml);
             }
             data.Location = location.Trim();
 
-            string timeAttr = GetAttributeByLocalName(coding, "time");
+            string timeAttr = GetAttributeNoNs(coding, "time");
             if (String.IsNullOrWhiteSpace(timeAttr)) {
                 return FailParse("ISTA VehicleOrder XML '<coding>' is missing required 'time' attribute.", VehicleOrderFormat.IstaXml);
             }
@@ -1117,77 +1137,149 @@ namespace Bridge.IstaManualAuth
                 return FailParse("ISTA VehicleOrder XML '<coding>' has invalid 'time' xs:dateTime attribute: '" + timeAttr + "'.", VehicleOrderFormat.IstaXml);
             }
 
-            XmlElement checksumElem = FindFirstDirectChildByLocalName(coding, "checksum");
+            XmlElement checksumElem = null;
+            XmlElement modelElem = null;
+            XmlElement paintElem = null;
+            XmlElement upholsteryElem = null;
+            XmlElement categoryElem = null;
+            XmlElement controlElem = null;
+            XmlElement optionsElem = null;
+            XmlElement eWordsElem = null;
+            XmlElement hoWordsElem = null;
+
+            int lastOrderIndex = -1;
+            foreach (XmlNode child in coding.ChildNodes) {
+                XmlElement elem = child as XmlElement;
+                if (elem == null) continue;
+                if (!String.IsNullOrEmpty(elem.NamespaceURI)) {
+                    return FailParse("ISTA VehicleOrder XML element '<" + elem.LocalName + ">' must use the empty namespace.", VehicleOrderFormat.IstaXml);
+                }
+                int seqIndex = GetIstaCodingChildOrder(elem.LocalName);
+                if (seqIndex < 0) {
+                    return FailParse("ISTA VehicleOrder XML contains unexpected element '<" + elem.LocalName + ">' under '<coding>'.", VehicleOrderFormat.IstaXml);
+                }
+                if (seqIndex <= lastOrderIndex) {
+                    return FailParse("ISTA VehicleOrder XML element '<" + elem.LocalName + ">' is duplicate or out of XSD sequence order.", VehicleOrderFormat.IstaXml);
+                }
+                lastOrderIndex = seqIndex;
+                switch (seqIndex) {
+                    case 0: checksumElem = elem; break;
+                    case 1: modelElem = elem; break;
+                    case 2: paintElem = elem; break;
+                    case 3: upholsteryElem = elem; break;
+                    case 4: categoryElem = elem; break;
+                    case 5: controlElem = elem; break;
+                    case 6: optionsElem = elem; break;
+                    case 7: eWordsElem = elem; break;
+                    case 8: hoWordsElem = elem; break;
+                }
+            }
+
             if (checksumElem == null) {
                 return FailParse("ISTA VehicleOrder XML is missing required '<checksum>' element.", VehicleOrderFormat.IstaXml);
             }
             data.Checksum = checksumElem.InnerText == null ? String.Empty : checksumElem.InnerText.Trim();
 
-            XmlElement modelElem = FindFirstDirectChildByLocalName(coding, "model");
             if (modelElem == null) {
                 return FailParse("ISTA VehicleOrder XML is missing required '<model>' element.", VehicleOrderFormat.IstaXml);
             }
             data.Series = NormalizeCode(modelElem.InnerText);
-            data.TypeKey = NormalizeCode(GetAttributeByLocalName(modelElem, "type"));
-            data.Zeitkriterium = NormalizeCode(GetAttributeByLocalName(modelElem, "buildVersion"));
+            data.TypeKey = NormalizeCode(GetAttributeNoNs(modelElem, "type"));
+            data.Zeitkriterium = NormalizeCode(GetAttributeNoNs(modelElem, "buildVersion"));
 
-            XmlElement paintElem = FindFirstDirectChildByLocalName(coding, "paintCode");
             if (paintElem == null) {
                 return FailParse("ISTA VehicleOrder XML is missing required '<paintCode>' element.", VehicleOrderFormat.IstaXml);
             }
             data.PaintCode = NormalizeCode(paintElem.InnerText);
 
-            XmlElement upholsteryElem = FindFirstDirectChildByLocalName(coding, "upholstery");
             if (upholsteryElem == null) {
                 return FailParse("ISTA VehicleOrder XML is missing required '<upholstery>' element.", VehicleOrderFormat.IstaXml);
             }
             data.UpholsteryCode = NormalizeCode(upholsteryElem.InnerText);
 
-            XmlElement categoryElem = FindFirstDirectChildByLocalName(coding, "vehicleCategory");
             if (categoryElem != null) {
                 data.VehicleCategory = categoryElem.InnerText == null ? String.Empty : categoryElem.InnerText.Trim();
             }
-
-            XmlElement controlElem = FindFirstDirectChildByLocalName(coding, "controlClass");
             if (controlElem != null) {
                 data.ControlClass = controlElem.InnerText == null ? String.Empty : controlElem.InnerText.Trim();
             }
 
-            XmlElement optionsElem = FindFirstDirectChildByLocalName(coding, "options");
             if (optionsElem == null) {
                 return FailParse("ISTA VehicleOrder XML is missing required '<options>' element.", VehicleOrderFormat.IstaXml);
             }
             foreach (XmlNode child in optionsElem.ChildNodes) {
                 XmlElement elem = child as XmlElement;
-                if (elem != null && String.Equals(elem.LocalName, "option", StringComparison.Ordinal)) {
-                    data.SaCodes.Add(NormalizeCode(elem.InnerText));
+                if (elem == null) continue;
+                if (!String.IsNullOrEmpty(elem.NamespaceURI) || !String.Equals(elem.LocalName, "option", StringComparison.Ordinal)) {
+                    return FailParse("ISTA VehicleOrder XML '<options>' contains unexpected or namespaced child element.", VehicleOrderFormat.IstaXml);
                 }
+                string optCode = NormalizeCode(elem.InnerText);
+                if (optCode.Length != 3 || !IsValidOptionCode(optCode)) {
+                    return FailParse("ISTA VehicleOrder XML '<option>' must be exactly 3 uppercase alphanumeric characters: '" + optCode + "'.", VehicleOrderFormat.IstaXml);
+                }
+                data.SaCodes.Add(optCode);
             }
             if (data.SaCodes.Count == 0) {
                 return FailParse("ISTA VehicleOrder XML '<options>' must contain at least one '<option>' element.", VehicleOrderFormat.IstaXml);
             }
 
-            XmlElement eWordsElem = FindFirstDirectChildByLocalName(coding, "eWords");
             if (eWordsElem != null) {
                 foreach (XmlNode child in eWordsElem.ChildNodes) {
                     XmlElement elem = child as XmlElement;
-                    if (elem != null && String.Equals(elem.LocalName, "eWord", StringComparison.Ordinal)) {
-                        data.EWords.Add(NormalizeCode(elem.InnerText));
+                    if (elem == null) continue;
+                    if (!String.IsNullOrEmpty(elem.NamespaceURI) || !String.Equals(elem.LocalName, "eWord", StringComparison.Ordinal)) {
+                        return FailParse("ISTA VehicleOrder XML '<eWords>' contains unexpected or namespaced child element.", VehicleOrderFormat.IstaXml);
                     }
+                    string eWord = NormalizeCode(elem.InnerText);
+                    if (eWord.Length != 4 || !IsValidOptionCode(eWord)) {
+                        return FailParse("ISTA VehicleOrder XML '<eWord>' must be exactly 4 uppercase alphanumeric characters: '" + eWord + "'.", VehicleOrderFormat.IstaXml);
+                    }
+                    data.EWords.Add(eWord);
                 }
             }
 
-            XmlElement hoWordsElem = FindFirstDirectChildByLocalName(coding, "hoWords");
             if (hoWordsElem != null) {
                 foreach (XmlNode child in hoWordsElem.ChildNodes) {
                     XmlElement elem = child as XmlElement;
-                    if (elem != null && String.Equals(elem.LocalName, "hoWord", StringComparison.Ordinal)) {
-                        data.HoWords.Add(NormalizeCode(elem.InnerText));
+                    if (elem == null) continue;
+                    if (!String.IsNullOrEmpty(elem.NamespaceURI) || !String.Equals(elem.LocalName, "hoWord", StringComparison.Ordinal)) {
+                        return FailParse("ISTA VehicleOrder XML '<hoWords>' contains unexpected or namespaced child element.", VehicleOrderFormat.IstaXml);
                     }
+                    string hoWord = NormalizeCode(elem.InnerText);
+                    if (hoWord.Length != 4 || !IsValidOptionCode(hoWord)) {
+                        return FailParse("ISTA VehicleOrder XML '<hoWord>' must be exactly 4 uppercase alphanumeric characters: '" + hoWord + "'.", VehicleOrderFormat.IstaXml);
+                    }
+                    data.HoWords.Add(hoWord);
                 }
             }
 
             return FinalizeParsedData(data, VehicleOrderFormat.IstaXml);
+        }
+
+        private static int GetIstaCodingChildOrder(string localName)
+        {
+            if (String.Equals(localName, "checksum", StringComparison.Ordinal)) return 0;
+            if (String.Equals(localName, "model", StringComparison.Ordinal)) return 1;
+            if (String.Equals(localName, "paintCode", StringComparison.Ordinal)) return 2;
+            if (String.Equals(localName, "upholstery", StringComparison.Ordinal)) return 3;
+            if (String.Equals(localName, "vehicleCategory", StringComparison.Ordinal)) return 4;
+            if (String.Equals(localName, "controlClass", StringComparison.Ordinal)) return 5;
+            if (String.Equals(localName, "options", StringComparison.Ordinal)) return 6;
+            if (String.Equals(localName, "eWords", StringComparison.Ordinal)) return 7;
+            if (String.Equals(localName, "hoWords", StringComparison.Ordinal)) return 8;
+            return -1;
+        }
+
+        private static string GetAttributeNoNs(XmlElement elem, string name)
+        {
+            if (elem == null || !elem.HasAttributes) return null;
+            for (int i = 0; i < elem.Attributes.Count; i++) {
+                XmlAttribute attr = elem.Attributes[i];
+                if (String.IsNullOrEmpty(attr.NamespaceURI) && String.Equals(attr.LocalName, name, StringComparison.Ordinal)) {
+                    return attr.Value;
+                }
+            }
+            return null;
         }
 
         private static VehicleOrderParseResult ParseCompactFaString(string raw)
@@ -1312,16 +1404,65 @@ namespace Bridge.IstaManualAuth
 
         private static bool LooksLikeXmlBytes(byte[] bytes)
         {
+            if (IsUtf16LeBom(bytes)) {
+                int i = 2;
+                while (i + 1 < bytes.Length) {
+                    char ch = (char)(bytes[i] | (bytes[i + 1] << 8));
+                    if (ch == ' ' || ch == '\t' || ch == '\r' || ch == '\n') {
+                        i += 2;
+                        continue;
+                    }
+                    return ch == '<';
+                }
+                return false;
+            }
+            if (IsUtf16BeBom(bytes)) {
+                int i = 2;
+                while (i + 1 < bytes.Length) {
+                    char ch = (char)((bytes[i] << 8) | bytes[i + 1]);
+                    if (ch == ' ' || ch == '\t' || ch == '\r' || ch == '\n') {
+                        i += 2;
+                        continue;
+                    }
+                    return ch == '<';
+                }
+                return false;
+            }
             int idx = 0;
             if (bytes.Length >= 3 && bytes[0] == 0xEF && bytes[1] == 0xBB && bytes[2] == 0xBF) {
                 idx = 3;
-            } else if (bytes.Length >= 2 && ((bytes[0] == 0xFF && bytes[1] == 0xFE) || (bytes[0] == 0xFE && bytes[1] == 0xFF))) {
-                return true;
             }
             while (idx < bytes.Length && (bytes[idx] == 0x20 || bytes[idx] == 0x09 || bytes[idx] == 0x0D || bytes[idx] == 0x0A)) {
                 idx++;
             }
             return idx < bytes.Length && bytes[idx] == (byte)'<';
+        }
+
+        private static bool IsUtf16LeBom(byte[] bytes)
+        {
+            if (bytes.Length < 2 || bytes[0] != 0xFF || bytes[1] != 0xFE) return false;
+            if (bytes.Length >= 4 && bytes[2] == 0x00 && bytes[3] == 0x00) return false;
+            return true;
+        }
+
+        private static bool IsUtf16BeBom(byte[] bytes)
+        {
+            return bytes.Length >= 2 && bytes[0] == 0xFE && bytes[1] == 0xFF;
+        }
+
+        private static string DecodeTextBytesStrict(byte[] bytes)
+        {
+            if (IsUtf16LeBom(bytes)) {
+                UnicodeEncoding strictLe = new UnicodeEncoding(false, false, true);
+                return strictLe.GetString(bytes, 2, bytes.Length - 2);
+            }
+            if (IsUtf16BeBom(bytes)) {
+                UnicodeEncoding strictBe = new UnicodeEncoding(true, false, true);
+                return strictBe.GetString(bytes, 2, bytes.Length - 2);
+            }
+            byte[] clean = StripUtf8BomBytes(bytes);
+            UTF8Encoding strictUtf8 = new UTF8Encoding(false, true);
+            return strictUtf8.GetString(clean);
         }
 
         private static void CollectEsysVinCandidates(XmlElement root, List<string> candidates)

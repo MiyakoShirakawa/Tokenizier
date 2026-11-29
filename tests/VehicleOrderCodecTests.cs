@@ -219,13 +219,52 @@ internal static class VehicleOrderCodecTests
         CheckThrows<InvalidOperationException>(delegate { VehicleOrderCodec.ToIstaXml(shortEWord, FixedUtc); }, "ToIstaXml throws on 3-char eWord");
 
         string badNsIsta = istaXml.Replace("<vehicleOrders>", "<vehicleOrders xmlns=\"http://example.invalid/vo\">");
+        Check(VehicleOrderCodec.DetectFormat(badNsIsta) == VehicleOrderFormat.Unknown, "DetectFormat rejects namespaced <vehicleOrders>");
         Check(!VehicleOrderCodec.Parse(badNsIsta).Ok, "Parse rejects ISTA XML with unexpected namespace");
+
+        string badChildOrderNs = istaXml.Replace("<order>", "<order xmlns=\"http://example.invalid/vo\">");
+        Check(!VehicleOrderCodec.Parse(badChildOrderNs).Ok, "Parse rejects ISTA XML with namespaced <order>");
+
+        string badCodingNs = istaXml.Replace("<coding ", "<coding xmlns=\"http://example.invalid/vo\" ");
+        Check(!VehicleOrderCodec.Parse(badCodingNs).Ok, "Parse rejects ISTA XML with namespaced <coding>");
+
+        string badOptionNs = istaXml.Replace("<option>1CB</option>", "<option xmlns=\"http://example.invalid/vo\">1CB</option>");
+        Check(!VehicleOrderCodec.Parse(badOptionNs).Ok, "Parse rejects ISTA XML with namespaced <option>");
+
+        string fourCharOptionIsta = istaXml.Replace("<option>1CB</option>", "<option>01CB</option>");
+        Check(!VehicleOrderCodec.Parse(fourCharOptionIsta).Ok, "Parse rejects ISTA XML with 4-char <option>01CB</option>");
+
+        string fourCharNonZeroOptionIsta = istaXml.Replace("<option>1CB</option>", "<option>S1CB</option>");
+        Check(!VehicleOrderCodec.Parse(fourCharNonZeroOptionIsta).Ok, "Parse rejects ISTA XML with 4-char <option>S1CB</option>");
+
+        string threeCharEWordIsta = istaXml.Replace("<eWord>A090</eWord>", "<eWord>A90</eWord>");
+        Check(!VehicleOrderCodec.Parse(threeCharEWordIsta).Ok, "Parse rejects ISTA XML with 3-char <eWord>");
+
+        string threeCharHoWordIsta = istaXml.Replace("<hoWord>KLED</hoWord>", "<hoWord>KLE</hoWord>");
+        Check(!VehicleOrderCodec.Parse(threeCharHoWordIsta).Ok, "Parse rejects ISTA XML with 3-char <hoWord>");
+
+        string outOfOrderIsta = "<vehicleOrders><order><coding vinLong=\"" + ValidVin + "\" checkDigit=\"0\" location=\"OFFLINE\" time=\"2026-07-15T10:30:00Z\"><checksum>0</checksum><paintCode>0475</paintCode><model type=\"5U91\" buildVersion=\"0720\">G20</model><upholstery>KHSW</upholstery><options><option>1CB</option></options></coding></order></vehicleOrders>";
+        Check(!VehicleOrderCodec.Parse(outOfOrderIsta).Ok, "Parse rejects ISTA XML with out-of-order XSD sequence");
 
         string badTimeIsta = istaXml.Replace("2026-07-15T10:30:00Z", "not-a-date");
         Check(!VehicleOrderCodec.Parse(badTimeIsta).Ok, "Parse rejects ISTA XML with invalid xs:dateTime");
 
         string emptyOptionsIsta = "<vehicleOrders><order><coding vinLong=\"" + ValidVin + "\" checkDigit=\"0\" location=\"OFFLINE\" time=\"2026-07-15T10:30:00Z\"><checksum>0</checksum><model type=\"5U91\" buildVersion=\"0720\">G20</model><paintCode>0475</paintCode><upholstery>KHSW</upholstery><options></options></coding></order></vehicleOrders>";
         Check(!VehicleOrderCodec.Parse(emptyOptionsIsta).Ok, "Parse rejects ISTA XML with empty <options>");
+
+        byte[] utf16LeXmlBytes = CombineBytes(Encoding.Unicode.GetPreamble(), Encoding.Unicode.GetBytes(istaXml.Replace("encoding=\"utf-8\"", "encoding=\"utf-16\"")));
+        VehicleOrderParseResult utf16XmlRes = VehicleOrderCodec.ParseBytes(utf16LeXmlBytes);
+        Check(utf16XmlRes.Ok && utf16XmlRes.Format == VehicleOrderFormat.IstaXml && utf16XmlRes.Data.Vin17 == ValidVin, "ParseBytes reads UTF-16 LE BOM ISTA XML");
+
+        string utf16CompactPath = Path.Combine(tempRoot, "compact-utf16le.txt");
+        byte[] utf16LeCompactBytes = CombineBytes(Encoding.Unicode.GetPreamble(), Encoding.Unicode.GetBytes("G20#0720*5U91%0475&KHSW$1CB$2TB-A090+KLED"));
+        File.WriteAllBytes(utf16CompactPath, utf16LeCompactBytes);
+        VehicleOrderParseResult utf16LeCompactRes = VehicleOrderCodec.ParseFile(utf16CompactPath);
+        Check(utf16LeCompactRes.Ok && utf16LeCompactRes.Format == VehicleOrderFormat.CompactFaString && utf16LeCompactRes.Data.Series == "G20", "ParseFile reads UTF-16 LE BOM compact FA string");
+
+        byte[] utf16BeCompactBytes = CombineBytes(Encoding.BigEndianUnicode.GetPreamble(), Encoding.BigEndianUnicode.GetBytes("  G20_#0720&KHSW%0475*5U91$1CB  "));
+        VehicleOrderParseResult utf16BeCompactRes = VehicleOrderCodec.ParseBytes(utf16BeCompactBytes);
+        Check(utf16BeCompactRes.Ok && utf16BeCompactRes.Format == VehicleOrderFormat.CompactFaString && utf16BeCompactRes.Data.TypeKey == "5U91", "ParseBytes reads UTF-16 BE BOM compact FA string");
     }
 
     private static void RunCompactFaStringTests()
@@ -460,6 +499,14 @@ internal static class VehicleOrderCodecTests
             while (reader.Read()) { }
         }
         return isValid;
+    }
+
+    private static byte[] CombineBytes(byte[] a, byte[] b)
+    {
+        byte[] result = new byte[a.Length + b.Length];
+        Buffer.BlockCopy(a, 0, result, 0, a.Length);
+        Buffer.BlockCopy(b, 0, result, a.Length, b.Length);
+        return result;
     }
 
     private static bool SequenceEquals(IList<string> actual, string[] expected)
