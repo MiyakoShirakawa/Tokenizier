@@ -440,14 +440,16 @@ namespace Bridge.SfaPatch
                 Dock = DockStyle.Fill,
                 ForeColor = StatusGreenDot,
                 Font = dotFont,
-                TextAlign = ContentAlignment.MiddleCenter
+                TextAlign = ContentAlignment.MiddleCenter,
+                UseMnemonic = false
             };
             statusLabel = new Label {
                 Dock = DockStyle.Fill,
                 ForeColor = Color.White,
                 Font = textFont,
                 TextAlign = ContentAlignment.MiddleLeft,
-                AutoEllipsis = true
+                AutoEllipsis = true,
+                UseMnemonic = false
             };
 
             dotLabel.MouseDown += BeginDrag;
@@ -461,7 +463,8 @@ namespace Bridge.SfaPatch
                 ForeColor = Color.White,
                 Font = buttonFont,
                 Margin = DpiHelper.ScalePadding(6, 2, 0, 2, dpiScale),
-                TabStop = false
+                TabStop = false,
+                UseMnemonic = false
             };
             expandButton.FlatAppearance.BorderSize = 0;
             expandButton.FlatAppearance.MouseOverBackColor = NavyButtonHover;

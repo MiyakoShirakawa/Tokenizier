@@ -197,7 +197,7 @@ internal static class EnvToolsTests
             VerifyVciSwitchingBackupAndLosslessRestore(tempRoot);
             VerifyVciSecurityAndValidation(tempRoot, junctionsToClean);
             VerifySdpMountValidationBackupAndRestore(tempRoot, junctionsToClean);
-            VerifySdpDatabaseScan(tempRoot);
+            VerifySdpDatabaseScan(tempRoot, junctionsToClean);
             VerifySdpMissingSweChecksAndReports(tempRoot, junctionsToClean);
             Console.WriteLine("Total EnvToolsTests checks passed: " + checks);
             return checks;
@@ -500,7 +500,7 @@ internal static class EnvToolsTests
         ExpectThrows<IOException>(delegate { corruptMgr.RestoreMount(); }, "SDP RestoreMount fails closed on corrupt backup");
     }
 
-    private static void VerifySdpDatabaseScan(string tempRoot)
+    private static void VerifySdpDatabaseScan(string tempRoot, List<string> junctionsToClean)
     {
         string istaDefault = CreateFakeIsta(Path.Combine(tempRoot, "ista-scan-default"), false);
         CreateFakePsdzParent(Path.Combine(istaDefault, @"PSdZ\data"), true);
@@ -545,6 +545,52 @@ internal static class EnvToolsTests
         SdpDatabaseReport stockAbsRep = stockAbsMgr.ScanDatabase(istaDefault);
         Check(!stockAbsRep.IsMountedExternal && stockAbsRep.Exists && stockAbsRep.TotalSweFiles == 7,
             "ScanDatabase reports IsMountedExternal=false for stock absolute in-tree PsdzDataPath");
+
+        string extJuncTarget = CreateFakePsdzParent(Path.Combine(tempRoot, "SiblingJuncTarget"), true);
+        string istaWithSiblingJunc = CreateFakeIsta(Path.Combine(tempRoot, "ista-sibling-junc"), false);
+        CreateFakePsdzParent(Path.Combine(istaWithSiblingJunc, @"PSdZ\data"), true);
+        string dataExternalDir = Path.Combine(istaWithSiblingJunc, @"PSdZ\data_external");
+        Directory.CreateDirectory(dataExternalDir);
+        string dataExternalPsdzJunc = Path.Combine(dataExternalDir, "psdzdata");
+        if (TryCreateJunction(dataExternalPsdzJunc, Path.Combine(extJuncTarget, "psdzdata"))) {
+            junctionsToClean.Add(dataExternalPsdzJunc);
+            SdpDataManager unmountedMgr = new SdpDataManager(new MockRegistryStore(), Path.Combine(tempRoot, "scan-sib", "sdp.json"), delegate { return false; }, false);
+            SdpDatabaseReport sibRep = unmountedMgr.ScanDatabase(istaWithSiblingJunc);
+            Check(!sibRep.IsMountedExternal && sibRep.Exists && sibRep.TotalSweFiles == 7 &&
+                  sibRep.EffectiveMountRoot.EndsWith(@"PSdZ\data", StringComparison.OrdinalIgnoreCase),
+                "Unmounted ScanDatabase inspects valid PSdZ\\data\\psdzdata without throwing for unmounted sibling PSdZ\\data_external junction");
+
+            MockRegistryStore mountedJuncReg = new MockRegistryStore();
+            mountedJuncReg.Data[SdpDataManager.PsdzDataPathKey] = RegistryValueSnapshot.Present(RegistryValueKind.String, dataExternalDir);
+            SdpDataManager mountedJuncMgr = new SdpDataManager(mountedJuncReg, Path.Combine(tempRoot, "scan-mjunc", "sdp.json"), delegate { return false; }, false);
+            ExpectThrows<InvalidDataException>(delegate { mountedJuncMgr.ScanDatabase(istaWithSiblingJunc); },
+                "ScanDatabase still strictly rejects reparse points on mounted HKLM PsdzDataPath");
+        }
+
+        string istaFallbackFromJunc = CreateFakeIsta(Path.Combine(tempRoot, "ista-fallback-junc"), false);
+        CreateFakePsdzParent(Path.Combine(istaFallbackFromJunc, @"PSdZ\data_swi"), true);
+        string juncDataDir = Path.Combine(istaFallbackFromJunc, @"PSdZ\data");
+        Directory.CreateDirectory(juncDataDir);
+        string juncDataPsdz = Path.Combine(juncDataDir, "psdzdata");
+        if (TryCreateJunction(juncDataPsdz, Path.Combine(extJuncTarget, "psdzdata"))) {
+            junctionsToClean.Add(juncDataPsdz);
+            SdpDataManager fbMgr = new SdpDataManager(new MockRegistryStore(), Path.Combine(tempRoot, "scan-fb", "sdp.json"), delegate { return false; }, false);
+            SdpDatabaseReport fbRep = fbMgr.ScanDatabase(istaFallbackFromJunc);
+            Check(!fbRep.IsMountedExternal && fbRep.Exists && fbRep.TotalSweFiles == 7 &&
+                  fbRep.EffectiveMountRoot.EndsWith(@"PSdZ\data_swi", StringComparison.OrdinalIgnoreCase),
+                "Unmounted ScanDatabase skips junction PSdZ\\data\\psdzdata and falls back to non-reparse PSdZ\\data_swi\\psdzdata");
+        }
+
+        string istaOnlyJunc = CreateFakeIsta(Path.Combine(tempRoot, "ista-only-junc"), false);
+        string onlyJuncData = Path.Combine(istaOnlyJunc, @"PSdZ\data");
+        Directory.CreateDirectory(onlyJuncData);
+        string onlyJuncPsdz = Path.Combine(onlyJuncData, "psdzdata");
+        if (TryCreateJunction(onlyJuncPsdz, Path.Combine(extJuncTarget, "psdzdata"))) {
+            junctionsToClean.Add(onlyJuncPsdz);
+            SdpDataManager onlyJuncMgr = new SdpDataManager(new MockRegistryStore(), Path.Combine(tempRoot, "scan-onlyjunc", "sdp.json"), delegate { return false; }, false);
+            ExpectThrows<InvalidDataException>(delegate { onlyJuncMgr.ScanDatabase(istaOnlyJunc); },
+                "ScanDatabase strictly rejects reparse point when the only candidate PSdZ\\data\\psdzdata is a junction");
+        }
     }
 
     private static void VerifySdpMissingSweChecksAndReports(string tempRoot, List<string> junctionsToClean)

@@ -1169,7 +1169,7 @@ namespace Bridge.SfaPatch
         {
             string dataRoot = Path.Combine(istaRoot, @"PSdZ\data");
             string dataPsdz = Path.Combine(dataRoot, "psdzdata");
-            if (Directory.Exists(dataPsdz) && !IsReparsePoint(dataPsdz) && HasAnyPsdzMarkerUnchecked(dataPsdz)) {
+            if (IsSafeNonReparseDirectory(dataPsdz) && HasAnyPsdzMarkerUnchecked(dataPsdz)) {
                 mountRoot = dataRoot;
                 psdzDir = dataPsdz;
                 return;
@@ -1177,19 +1177,19 @@ namespace Bridge.SfaPatch
 
             string swiRoot = Path.Combine(istaRoot, @"PSdZ\data_swi");
             string swiPsdz = Path.Combine(swiRoot, "psdzdata");
-            if (Directory.Exists(swiPsdz) && !IsReparsePoint(swiPsdz) && HasAnyPsdzMarkerUnchecked(swiPsdz)) {
+            if (IsSafeNonReparseDirectory(swiPsdz) && HasAnyPsdzMarkerUnchecked(swiPsdz)) {
                 mountRoot = swiRoot;
                 psdzDir = swiPsdz;
                 return;
             }
 
-            if (Directory.Exists(dataRoot) && !IsReparsePoint(dataRoot) && HasAnyPsdzMarkerUnchecked(dataRoot)) {
+            if (IsSafeNonReparseDirectory(dataRoot) && HasAnyPsdzMarkerUnchecked(dataRoot)) {
                 mountRoot = dataRoot;
                 psdzDir = dataRoot;
                 return;
             }
 
-            if (Directory.Exists(swiRoot) && !IsReparsePoint(swiRoot) && HasAnyPsdzMarkerUnchecked(swiRoot)) {
+            if (IsSafeNonReparseDirectory(swiRoot) && HasAnyPsdzMarkerUnchecked(swiRoot)) {
                 mountRoot = swiRoot;
                 psdzDir = swiRoot;
                 return;
@@ -1197,6 +1197,20 @@ namespace Bridge.SfaPatch
 
             mountRoot = dataRoot;
             psdzDir = dataPsdz;
+        }
+
+        private static bool IsSafeNonReparseDirectory(string dirPath)
+        {
+            if (String.IsNullOrEmpty(dirPath) || !Directory.Exists(dirPath)) {
+                return false;
+            }
+            try {
+                InstallerEngine.RejectLinks(dirPath);
+                return true;
+            }
+            catch (Exception) {
+                return false;
+            }
         }
 
         private static string ResolveConfiguredPath(string configured, string istaRoot)

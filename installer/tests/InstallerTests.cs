@@ -441,6 +441,74 @@ internal static class InstallerTests
 
     private static IEnumerable<Control> Controls(Control owner)
     {foreach(Control control in owner.Controls) {yield return control;foreach(Control nested in Controls(control)) yield return nested;}}
+    private static void VerifyMnemonicsDisabled(Control owner, string context)
+    {
+        List<string> bad=new List<string>();
+        foreach(Control c in Controls(owner)) {
+            Label lbl=c as Label;
+            if(lbl!=null && lbl.UseMnemonic) {
+                bad.Add("Label("+(lbl.Text ?? "")+")");
+            }
+            ButtonBase btn=c as ButtonBase;
+            if(btn!=null && btn.UseMnemonic) {
+                bad.Add(btn.GetType().Name+"("+(btn.Text ?? "")+")");
+            }
+        }
+        Check(bad.Count==0,"All Label/CheckBox/RadioButton/Button controls disable UseMnemonic ("+context+(bad.Count>0?": "+String.Join(", ",bad.ToArray()):"")+")");
+    }
+    private static void ForceLayoutRecursive(Control owner)
+    {
+        owner.PerformLayout();
+        foreach(Control child in owner.Controls) {
+            if(child.Visible) ForceLayoutRecursive(child);
+        }
+    }
+    private static void VerifyAllVisibleControlsFit(Form window, string context)
+    {
+        ForceLayoutRecursive(window);
+        List<string> failures=new List<string>();
+        TextFormatFlags singleFlags=TextFormatFlags.NoPrefix | TextFormatFlags.SingleLine;
+        foreach(Control c in Controls(window)) {
+            if(!c.Visible || String.IsNullOrEmpty(c.Text)) continue;
+            Button btn=c as Button;
+            if(btn!=null) {
+                if(btn.Text=="—" || btn.Text=="×") continue;
+                Size sz=TextRenderer.MeasureText(btn.Text,btn.Font,new Size(int.MaxValue,int.MaxValue),singleFlags);
+                if(sz.Width+8>btn.ClientSize.Width || sz.Height>btn.ClientSize.Height) {
+                    failures.Add("Button["+btn.Text+"] need="+sz.Width+"x"+sz.Height+" avail="+btn.ClientSize.Width+"x"+btn.ClientSize.Height);
+                }
+                continue;
+            }
+            CheckBox cb=c as CheckBox;
+            if(cb!=null) {
+                Size sz=TextRenderer.MeasureText(cb.Text,cb.Font,new Size(int.MaxValue,int.MaxValue),singleFlags);
+                if(sz.Width+20>cb.ClientSize.Width || sz.Height>cb.ClientSize.Height) {
+                    failures.Add("CheckBox["+cb.Text+"] need="+(sz.Width+20)+"x"+sz.Height+" avail="+cb.ClientSize.Width+"x"+cb.ClientSize.Height);
+                }
+                continue;
+            }
+            RadioButton rb=c as RadioButton;
+            if(rb!=null) {
+                Size sz=TextRenderer.MeasureText(rb.Text,rb.Font,new Size(int.MaxValue,int.MaxValue),singleFlags);
+                if(sz.Width+20>rb.ClientSize.Width || sz.Height>rb.ClientSize.Height) {
+                    failures.Add("RadioButton["+rb.Text+"] need="+(sz.Width+20)+"x"+sz.Height+" avail="+rb.ClientSize.Width+"x"+rb.ClientSize.Height);
+                }
+                continue;
+            }
+            Label lbl=c as Label;
+            if(lbl!=null) {
+                if(lbl.AutoEllipsis) continue;
+                if(lbl.TextAlign==ContentAlignment.TopLeft && lbl.Height>=30) continue;
+                int availW=lbl.ClientSize.Width-lbl.Padding.Horizontal;
+                int availH=lbl.ClientSize.Height-lbl.Padding.Vertical;
+                Size sz=TextRenderer.MeasureText(lbl.Text,lbl.Font,new Size(int.MaxValue,int.MaxValue),singleFlags);
+                if(sz.Width>availW || sz.Height>availH) {
+                    failures.Add("Label["+lbl.Text+"] need="+sz.Width+"x"+sz.Height+" avail="+availW+"x"+availH);
+                }
+            }
+        }
+        Check(failures.Count==0,"All visible Labels/CheckBoxes/RadioButtons/Buttons fit without clipping or wrapping ("+context+(failures.Count>0?": "+String.Join("; ",failures.ToArray()):"")+")");
+    }
     private static void SaveControlBitmap(Control window, string fileName)
     {
         using(Bitmap bitmap=new Bitmap(window.Width,window.Height)) {
@@ -684,8 +752,15 @@ internal static class InstallerTests
                         "Patch tab shows ZH labels for Modules 7 through 13");
                     Check(Controls(window).OfType<Button>().Any(b=>b.Text=="一键部署"),
                         "Patch onboarding primary button defaults to one-click deploy");
+                    VerifyMnemonicsDisabled(window,"InstallerWindow");
                     SaveControlBitmap(window,"installer-tab-deploy-patch.png");
                     SaveControlBitmap(window,"installer-ready.png");
+                    Button langBtnInit=Controls(window).OfType<Button>().Single(b=>b.Text=="文/A");
+                    foreach(string code in new[] {"en-US","ja-JP","zh-CN"}) {
+                        langBtnInit.PerformClick();
+                        VerifyAllVisibleControlsFit(window,"TabPatch/"+code);
+                        if(code=="en-US") SaveControlBitmap(window,"installer-tab-patch-en.png");
+                    }
 
                     window.SelectTab(0);
                     Check(window.ActiveTabIndex==0,"SelectTab(0) switches to Workbench tab");
@@ -742,6 +817,7 @@ internal static class InstallerTests
                             noticeL!=null && TextRenderer.MeasureText(noticeL.Text,noticeL.Font).Width<=noticeL.ClientSize.Width &&
                             (bagStLbl==null || bagStLbl.Width>=500),
                             "Workbench buttons and status row fit without clipping in "+code);
+                        VerifyAllVisibleControlsFit(window,"TabWorkbench/"+code);
                         if(code=="en-US") {
                             Check(window.Text=="ISTA Offline Workbench" && InstallerSettings.Load().Language=="en-US" &&
                                 Controls(window).OfType<Button>().Any(b=>b.Text=="Verify") &&
@@ -800,6 +876,7 @@ internal static class InstallerTests
                             Controls(window).OfType<CheckBox>().Where(cb=>cb.Text==InstallerText.Get("ToolWatchEnable")||cb.Text==InstallerText.Get("ToolAutoExport"))
                             .All(cb=>cb.Height>=26 && cb.Height>=TextRenderer.MeasureText(cb.Text,cb.Font).Height+4),
                             "Verify tab CheckBoxes fit height without clipping in "+code);
+                        VerifyAllVisibleControlsFit(window,"TabVerify/"+code);
                         if(code=="en-US") SaveControlBitmap(window,"installer-tab-verify-en.png");
                         else if(code=="ja-JP") SaveControlBitmap(window,"installer-tab-verify-ja.png");
                     }
@@ -906,6 +983,8 @@ internal static class InstallerTests
                             cb.Visible && cb.Bottom<=cb.Parent.ClientSize.Height &&
                             TextRenderer.MeasureText(cb.Text,cb.Font).Width+22<=cb.ClientSize.Width),
                             "All 6 Optimize group checkboxes fit without clipping in "+code);
+                        VerifyAllVisibleControlsFit(window,"TabOptimize/"+code);
+                        if(code=="en-US") SaveControlBitmap(window,"installer-tab-optimize-en.png");
                     }
                     SaveControlBitmap(window,"installer-tab-deploy-optimize.png");
                     window.TriggerOptimizeRestoreForTest();
@@ -963,6 +1042,9 @@ internal static class InstallerTests
                         };
                         Check(vciBtns.All(b=>TextRenderer.MeasureText(b.Text,b.Font).Width+10<=b.ClientSize.Width),
                             "Tools VCI buttons fit without clipping in "+code);
+                        VerifyAllVisibleControlsFit(window,"TabTools/Vci/"+code);
+                        if(code=="en-US") SaveControlBitmap(window,"installer-tab-tools-vci-en.png");
+                        else if(code=="ja-JP") SaveControlBitmap(window,"installer-tab-tools-vci-ja.png");
                     }
                     window.TriggerVciRestoreForTest();
                     Check(!File.Exists(vciBackupPath) && File.ReadAllText(Path.Combine(ediabasDir,"EDIABAS.INI"),Encoding.GetEncoding(28591)).Contains("Interface = ENET"),
@@ -1005,10 +1087,19 @@ internal static class InstallerTests
                         };
                         Check(sdpBtns.All(b=>TextRenderer.MeasureText(b.Text,b.Font).Width+10<=b.ClientSize.Width),
                             "Tools SDP buttons fit without clipping in "+code);
+                        VerifyAllVisibleControlsFit(window,"TabTools/Sdp/"+code);
+                        if(code=="ja-JP") SaveControlBitmap(window,"installer-tab-tools-sdp-ja.png");
                     }
                     window.TriggerSdpRestoreForTest();
                     Check(!File.Exists(sdpBackupPath) && !mockSdpStore.Data.ContainsKey(SdpDataManager.PsdzDataPathKey),
                         "SDP Restore reverts registry mount and removes backup");
+                    mockSdpStore.SetStringValue(SdpDataManager.PsdzDataPathKey,guardJuncDir);
+                    window.TriggerSdpScanForTest();
+                    Check(Controls(window).OfType<Label>().Any(l=>l.Visible && l.Text==InstallerText.Get("ErrSdpReparse")) &&
+                        !Controls(window).OfType<Label>().Any(l=>l.Visible && l.Text==InstallerText.Get("ErrReparse")),
+                        "SDP scan maps ErrReparse from junction PsdzDataPath to ErrSdpReparse");
+                    mockSdpStore.Data.Remove(SdpDataManager.PsdzDataPathKey);
+                    window.TriggerSdpScanForTest();
 
                     window.SelectExtSubTab(2);
                     Check(window.ActiveExtSubTabIndex==2,"Tools subtab 2 opens FA/VO view");
@@ -1044,6 +1135,8 @@ internal static class InstallerTests
                         Check(voBtns.All(b=>TextRenderer.MeasureText(b.Text,b.Font).Width+10<=b.ClientSize.Width) &&
                             Controls(window).OfType<Label>().Any(l=>l.Visible && l.Text=="VIN" && TextRenderer.MeasureText(l.Text,l.Font).Width<=l.ClientSize.Width),
                             "Tools FA/VO buttons and VIN label fit without clipping in "+code);
+                        VerifyAllVisibleControlsFit(window,"TabTools/Vo/"+code);
+                        if(code=="ja-JP") SaveControlBitmap(window,"installer-tab-tools-vo-ja.png");
                     }
 
                     window.SelectExtSubTab(3);
@@ -1119,7 +1212,17 @@ internal static class InstallerTests
                             subTabBtns.All(b=>TextRenderer.MeasureText(b.Text,b.Font).Width+10<=b.ClientSize.Width) &&
                             Controls(window).OfType<Label>().Any(l=>l.Visible && l.Text=="VIN" && TextRenderer.MeasureText(l.Text,l.Font).Width<=l.ClientSize.Width),
                             "Tools Rescue buttons, VIN label, and 4 subtabs fit without clipping in "+code);
+                        VerifyAllVisibleControlsFit(window,"TabTools/Rescue/"+code);
+                        if(code=="ja-JP") SaveControlBitmap(window,"installer-tab-tools-rescue-ja.png");
                     }
+
+                    window.SelectTab(1);
+                    window.SetToolsInputsForTest(File.ReadAllText(exportedIstaVo,Encoding.UTF8),"WBA5U91000F123456");
+                    window.TriggerTextInspectForTest();
+                    Check(window.LastInspectReport!=null && window.LastInspectReport.IsValid &&
+                        window.LastInspectReport.Kind==InspectedPackageKind.VehicleOrderXml,
+                        "Verify tab validates exported ISTA Vehicle Order XML with VIN match");
+                    SaveControlBitmap(window,"installer-tab-verify-vo.png");
 
                     window.SelectTab(0);
                     SaveControlBitmap(window,"installer-tab-workbench.png");

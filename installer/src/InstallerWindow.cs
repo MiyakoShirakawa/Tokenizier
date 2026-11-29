@@ -1017,7 +1017,9 @@ namespace Bridge.SfaPatch
             };
             wbIstaPathLabel = new Label { Dock = DockStyle.Fill, ForeColor = TextMuted, Font = MakeFont("Consolas", 8.5f, FontStyle.Regular), TextAlign = ContentAlignment.MiddleLeft, Cursor = Cursors.Hand };
             wbIstaPathLabel.Click += delegate { SelectTab(2); };
-            wbIstaPathLabel.SizeChanged += delegate { UpdateWorkbenchPathLabel(); };
+            wbIstaPathLabel.SizeChanged += delegate {
+                if (IsHandleCreated && !IsDisposed) BeginInvoke((Action)delegate { if (!IsDisposed) UpdateWorkbenchPathLabel(); });
+            };
             wbLaunchErrorLabel = new Label { Dock = DockStyle.Fill, ForeColor = StatusRed, Font = MakeFont(Font.FontFamily, 8.5f, FontStyle.Bold), TextAlign = ContentAlignment.MiddleLeft, AutoEllipsis = true };
             wbInfoCol.Controls.Add(wbIstaStatusLabel, 0, 0);
             wbInfoCol.Controls.Add(wbIstaPathLabel, 0, 1);
@@ -1177,7 +1179,7 @@ namespace Bridge.SfaPatch
 
             TableLayoutPanel watchRow = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 4, RowCount = 1, Margin = Padding.Empty };
             watchRow.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
-            watchRow.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, S(174)));
+            watchRow.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, S(184)));
             watchRow.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
             watchRow.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, S(76)));
             watchRow.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, S(70)));
@@ -1202,9 +1204,9 @@ namespace Bridge.SfaPatch
 
             TableLayoutPanel timeoutRow = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 7, RowCount = 1, Margin = Padding.Empty };
             timeoutRow.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
-            timeoutRow.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, S(172)));
+            timeoutRow.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, S(164)));
             timeoutRow.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-            timeoutRow.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, S(160)));
+            timeoutRow.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, S(168)));
             timeoutRow.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, S(58)));
             timeoutRow.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, S(48)));
             timeoutRow.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, S(52)));
@@ -1370,7 +1372,9 @@ namespace Bridge.SfaPatch
 
             Panel pathPanel = new Panel { Dock = DockStyle.Fill, BackColor = Color.White, BorderStyle = BorderStyle.None, Margin = SPad(0, 2, 8, 2), Padding = SPad(10, 0, 10, 0) };
             pathDisplayLabel = new Label { Dock = DockStyle.Fill, BackColor = Color.White, ForeColor = TextPrimary, Font = MakeFont("Consolas", 9.5f, FontStyle.Regular), TextAlign = ContentAlignment.MiddleLeft };
-            pathDisplayLabel.SizeChanged += delegate { UpdatePatchPathDisplay(); };
+            pathDisplayLabel.SizeChanged += delegate {
+                if (IsHandleCreated && !IsDisposed) BeginInvoke((Action)delegate { if (!IsDisposed) UpdatePatchPathDisplay(); });
+            };
             pathPanel.Controls.Add(pathDisplayLabel);
 
             browse = FlatButton("", false);
@@ -1430,7 +1434,7 @@ namespace Bridge.SfaPatch
             patchFooter.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
             patchFooter.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, S(96)));
             patchFooter.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, S(8)));
-            patchFooter.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, S(114)));
+            patchFooter.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, S(124)));
             notice = new LinkLabel { AutoSize = true, Anchor = AnchorStyles.Left, LinkColor = TextMuted, ActiveLinkColor = PrimaryBlue, LinkBehavior = LinkBehavior.HoverUnderline };
             notice.LinkClicked += delegate { ShowNotices(); };
             patchFooter.Controls.Add(notice, 0, 0);
@@ -1541,6 +1545,7 @@ namespace Bridge.SfaPatch
             RefreshVehicleBags();
             SelectExtSubTab(0);
             SelectTabInternal(0);
+            DisableMnemonics(this);
             ApplyLocalization();
 
             Shown += delegate {
@@ -1874,6 +1879,23 @@ namespace Bridge.SfaPatch
             }
         }
 
+        private static void DisableMnemonics(Control root)
+        {
+            if (root == null) return;
+            Label lbl = root as Label;
+            if (lbl != null) {
+                lbl.UseMnemonic = false;
+            } else {
+                ButtonBase btn = root as ButtonBase;
+                if (btn != null) {
+                    btn.UseMnemonic = false;
+                }
+            }
+            for (int i = 0; i < root.Controls.Count; i++) {
+                DisableMnemonics(root.Controls[i]);
+            }
+        }
+
         private Button HeaderButton(string text, bool isClose)
         {
             Button btn = new Button {
@@ -1884,7 +1906,8 @@ namespace Bridge.SfaPatch
                 BackColor = NavyHeader,
                 Margin = Padding.Empty,
                 Font = MakeFont(Font.FontFamily, isClose ? 11.5f : 9f, FontStyle.Bold),
-                TabStop = false
+                TabStop = false,
+                UseMnemonic = false
             };
             btn.FlatAppearance.BorderSize = 0;
             btn.FlatAppearance.MouseOverBackColor = isClose ? StatusRed : NavyHover;
@@ -2102,15 +2125,16 @@ namespace Bridge.SfaPatch
         private static string FormatMiddlePath(string path, Label target)
         {
             if (String.IsNullOrEmpty(path)) return String.Empty;
-            int maxWidth = target != null ? Math.Max(120, target.ClientSize.Width - 6) : 360;
-            if (target == null || TextRenderer.MeasureText(path, target.Font, new Size(int.MaxValue, int.MaxValue), TextFormatFlags.NoPadding).Width <= maxWidth) {
+            TextFormatFlags flags = TextFormatFlags.NoPrefix | TextFormatFlags.SingleLine;
+            int maxWidth = target != null && target.ClientSize.Width > 0 ? Math.Max(60, target.ClientSize.Width - 6) : 360;
+            if (target == null || TextRenderer.MeasureText(path, target.Font, new Size(int.MaxValue, int.MaxValue), flags).Width <= maxWidth) {
                 return path;
             }
             if (path.Length <= 16) return path;
             for (int keepRight = Math.Min(26, path.Length / 2); keepRight >= 8; keepRight -= 2) {
                 for (int keepLeft = Math.Min(24, path.Length - keepRight - 3); keepLeft >= 6; keepLeft -= 2) {
                     string candidate = path.Substring(0, keepLeft) + "..." + path.Substring(path.Length - keepRight);
-                    if (TextRenderer.MeasureText(candidate, target.Font, new Size(int.MaxValue, int.MaxValue), TextFormatFlags.NoPadding).Width <= maxWidth) {
+                    if (TextRenderer.MeasureText(candidate, target.Font, new Size(int.MaxValue, int.MaxValue), flags).Width <= maxWidth) {
                         return candidate;
                     }
                 }
@@ -2736,6 +2760,7 @@ namespace Bridge.SfaPatch
                 textWrap.Controls.Add(box);
                 grid.Controls.Add(textWrap, 0, 1);
                 dlg.Controls.Add(grid);
+                DisableMnemonics(dlg);
                 dlg.ShowDialog(this);
             }
         }
@@ -2888,6 +2913,7 @@ namespace Bridge.SfaPatch
 
                 reloadList();
                 dlg.Controls.Add(grid);
+                DisableMnemonics(dlg);
                 dlg.ShowDialog(this);
                 RenderWorkbenchSummary();
             }
@@ -3679,7 +3705,8 @@ namespace Bridge.SfaPatch
                 Dock = DockStyle.Fill,
                 Margin = Padding.Empty,
                 FlatStyle = FlatStyle.Flat,
-                Font = MakeFont(Font, FontStyle.Bold)
+                Font = MakeFont(Font, FontStyle.Bold),
+                UseMnemonic = false
             };
             button.FlatAppearance.BorderSize = 0;
             button.FlatAppearance.MouseOverBackColor = primary ? PrimaryHover : SecondaryHover;
@@ -4123,9 +4150,9 @@ namespace Bridge.SfaPatch
 
             TableLayoutPanel icomRow = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 4, RowCount = 1, Margin = Padding.Empty };
             icomRow.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
-            icomRow.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, S(78)));
+            icomRow.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, S(102)));
             icomRow.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-            icomRow.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, S(54)));
+            icomRow.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, S(64)));
             icomRow.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, S(86)));
             vciHostLabel = new Label { Dock = DockStyle.Fill, ForeColor = TextMuted, TextAlign = ContentAlignment.MiddleLeft };
             Panel hostWrap = new Panel { Dock = DockStyle.Fill, BackColor = CanvasGray, Margin = SPad(0, 3, 8, 3), Padding = SPad(6, 4, 6, 2) };
@@ -4144,7 +4171,7 @@ namespace Bridge.SfaPatch
 
             TableLayoutPanel dcanRow = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 3, RowCount = 1, Margin = Padding.Empty };
             dcanRow.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
-            dcanRow.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, S(78)));
+            dcanRow.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, S(102)));
             dcanRow.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, S(130)));
             dcanRow.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
             vciComLabel = new Label { Dock = DockStyle.Fill, ForeColor = TextMuted, TextAlign = ContentAlignment.MiddleLeft };
@@ -4214,7 +4241,9 @@ namespace Bridge.SfaPatch
             mountGrid.Controls.Add(hdr, 0, 0);
 
             sdpActivePathLabel = new Label { Dock = DockStyle.Fill, ForeColor = TextMuted, Font = MakeFont("Consolas", 8.5f, FontStyle.Regular), TextAlign = ContentAlignment.MiddleLeft };
-            sdpActivePathLabel.SizeChanged += delegate { RenderSdpReport(); };
+            sdpActivePathLabel.SizeChanged += delegate {
+                if (IsHandleCreated && !IsDisposed) BeginInvoke((Action)delegate { if (!IsDisposed) RenderSdpReport(); });
+            };
             mountGrid.Controls.Add(sdpActivePathLabel, 0, 1);
 
             sdpStatsLabel = new Label { Dock = DockStyle.Fill, ForeColor = TextPrimary, TextAlign = ContentAlignment.MiddleLeft, AutoEllipsis = true };
@@ -4224,7 +4253,7 @@ namespace Bridge.SfaPatch
             extRow.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
             extRow.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
             extRow.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, S(74)));
-            extRow.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, S(88)));
+            extRow.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, S(92)));
             extRow.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, S(76)));
             Panel extWrap = new Panel { Dock = DockStyle.Fill, BackColor = CanvasGray, Margin = SPad(0, 1, 6, 1), Padding = SPad(6, 5, 6, 3) };
             sdpExtPathBox = new TextBox { Dock = DockStyle.Fill, BorderStyle = BorderStyle.None, BackColor = CanvasGray, ForeColor = TextPrimary, Font = MakeFont("Consolas", 8.5f, FontStyle.Regular) };
@@ -4309,7 +4338,7 @@ namespace Bridge.SfaPatch
 
             TableLayoutPanel topBar = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 3, RowCount = 1, Margin = Padding.Empty };
             topBar.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
-            topBar.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, S(108)));
+            topBar.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, S(116)));
             topBar.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, S(90)));
             topBar.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
             voLoadBtn = FlatButton("", false, true);
@@ -4326,11 +4355,11 @@ namespace Bridge.SfaPatch
 
             TableLayoutPanel row1 = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 6, RowCount = 1, Margin = SPad(0, 2, 0, 0) };
             row1.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
-            row1.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, S(42)));
+            row1.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, S(40)));
             row1.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, S(156)));
-            row1.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, S(54)));
-            row1.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, S(66)));
-            row1.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, S(68)));
+            row1.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, S(64)));
+            row1.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, S(62)));
+            row1.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, S(78)));
             row1.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
             Label voVinLbl = new Label { Dock = DockStyle.Fill, Text = "VIN", Margin = Padding.Empty, ForeColor = TextMuted, TextAlign = ContentAlignment.MiddleLeft };
             voSeriesLbl = new Label { Dock = DockStyle.Fill, ForeColor = TextMuted, TextAlign = ContentAlignment.MiddleRight, Margin = SPad(0, 0, 4, 0) };
@@ -4348,11 +4377,11 @@ namespace Bridge.SfaPatch
 
             TableLayoutPanel row2 = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 6, RowCount = 1, Margin = SPad(0, 2, 0, 0) };
             row2.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
-            row2.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, S(64)));
+            row2.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, S(68)));
             row2.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, S(86)));
-            row2.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, S(58)));
-            row2.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, S(96)));
-            row2.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, S(58)));
+            row2.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, S(64)));
+            row2.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, S(90)));
+            row2.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, S(64)));
             row2.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
             voDateLbl = new Label { Dock = DockStyle.Fill, ForeColor = TextMuted, TextAlign = ContentAlignment.MiddleLeft };
             voPaintLbl = new Label { Dock = DockStyle.Fill, ForeColor = TextMuted, TextAlign = ContentAlignment.MiddleRight, Margin = SPad(0, 0, 4, 0) };
@@ -4470,11 +4499,11 @@ namespace Bridge.SfaPatch
 
             TableLayoutPanel r1 = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 6, RowCount = 1, Margin = SPad(0, 2, 0, 0) };
             r1.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
-            r1.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, S(42)));
+            r1.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, S(40)));
             r1.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, S(156)));
-            r1.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, S(54)));
-            r1.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, S(66)));
-            r1.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, S(68)));
+            r1.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, S(64)));
+            r1.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, S(62)));
+            r1.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, S(78)));
             r1.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
             Label rVinLbl = new Label { Dock = DockStyle.Fill, Text = "VIN", Margin = Padding.Empty, ForeColor = TextMuted, TextAlign = ContentAlignment.MiddleLeft };
             rescueSeriesLbl = new Label { Dock = DockStyle.Fill, ForeColor = TextMuted, TextAlign = ContentAlignment.MiddleRight, Margin = SPad(0, 0, 4, 0) };
@@ -4492,9 +4521,9 @@ namespace Bridge.SfaPatch
 
             TableLayoutPanel r2 = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 4, RowCount = 1, Margin = SPad(0, 2, 0, 0) };
             r2.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
-            r2.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, S(94)));
+            r2.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, S(112)));
             r2.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50));
-            r2.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, S(98)));
+            r2.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, S(116)));
             r2.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50));
             rescueBuildILvlLbl = new Label { Dock = DockStyle.Fill, ForeColor = TextMuted, TextAlign = ContentAlignment.MiddleLeft };
             rescueTargetILvlLbl = new Label { Dock = DockStyle.Fill, ForeColor = TextMuted, TextAlign = ContentAlignment.MiddleRight, Margin = SPad(0, 0, 4, 0) };
@@ -5002,10 +5031,14 @@ namespace Bridge.SfaPatch
         {
             lastSdpMountError = true;
             string errKey = ex.Data != null ? (ex.Data["ErrorKey"] as string) : null;
-            if (!String.IsNullOrEmpty(errKey)) {
+            if (String.Equals(errKey, "ErrReparse", StringComparison.Ordinal)) {
+                lastSdpMountStatusKey = "ErrSdpReparse";
+            } else if (!String.IsNullOrEmpty(errKey)) {
                 lastSdpMountStatusKey = errKey;
             } else if (ex is InvalidOperationException && ex.Message == "ErrIstaRunning") {
                 lastSdpMountStatusKey = "ErrIstaRunning";
+            } else if (ex is InvalidDataException && ex.Message != null && ex.Message.IndexOf("reparse", StringComparison.OrdinalIgnoreCase) >= 0) {
+                lastSdpMountStatusKey = "ErrSdpReparse";
             } else if (ex is UnauthorizedAccessException || ex is Win32Exception || ex is System.Security.SecurityException) {
                 lastSdpMountStatusKey = "ErrAccessDenied";
             } else {
@@ -6081,6 +6114,7 @@ namespace Bridge.SfaPatch
                 textWrap.Controls.Add(box);
                 grid.Controls.Add(textWrap, 0, 1);
                 noticeForm.Controls.Add(grid);
+                DisableMnemonics(noticeForm);
                 noticeForm.ShowDialog(this);
             }
         }
