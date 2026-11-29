@@ -200,6 +200,26 @@ namespace Bridge.IstaManualAuth
                 return batches;
             }
 
+            if (kind == "VehicleOrder") {
+                for (int i = 0; i < bagFiles.Length; i++) {
+                    string ext = Path.GetExtension(bagFiles[i]).ToLowerInvariant();
+                    if (ext == ".xml" || ext == ".json") {
+                        batches.Add(new[] { bagFiles[i] });
+                    }
+                }
+                return batches;
+            }
+
+            if (kind == "BlankGatewayRescue") {
+                for (int i = 0; i < bagFiles.Length; i++) {
+                    string ext = Path.GetExtension(bagFiles[i]).ToLowerInvariant();
+                    if (ext == ".json") {
+                        batches.Add(new[] { bagFiles[i] });
+                    }
+                }
+                return batches;
+            }
+
             for (int i = 0; i < bagFiles.Length; i++) {
                 string ext = Path.GetExtension(bagFiles[i]).ToLowerInvariant();
                 if (ext == ".zip" || ext == ".json") {

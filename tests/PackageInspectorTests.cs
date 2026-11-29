@@ -37,6 +37,7 @@ internal static class PackageInspectorTests
             RunIbacVerificationTests(tempRoot);
             RunSecurityBoundaryTests(tempRoot);
             RunTextMaterializationAndEdgeTests(tempRoot);
+            RunVehicleOrderAndBlankRescueTests(tempRoot);
             Console.WriteLine("Total PackageInspector checks passed: " + checks);
             return 0;
         }
@@ -1013,6 +1014,169 @@ internal static class PackageInspectorTests
         int off = 0;
         foreach (byte[] p in parts) { Buffer.BlockCopy(p, 0, res, off, p.Length); off += p.Length; }
         return res;
+    }
+
+    private static void RunVehicleOrderAndBlankRescueTests(string tempRoot)
+    {
+        string istaVoXml = "<?xml version=\"1.0\" encoding=\"utf-8\"?>" +
+            "<vehicleOrders><order><coding vinLong=\"" + TestVin + "\" checkDigit=\"0\" location=\"DE\" time=\"2026-06-01T00:00:00Z\">" +
+            "<checksum>0</checksum><model type=\"5U91\" buildVersion=\"0720\">G20</model>" +
+            "<paintCode>0475</paintCode><upholstery>KHSW</upholstery>" +
+            "<options><option>1CB</option><option>2TB</option><option>8KL</option></options>" +
+            "<eWords><eWord>A090</eWord></eWords><hoWords><hoWord>KLED</hoWord></hoWords>" +
+            "</coding></order></vehicleOrders>";
+
+        InspectedPackageReport voOk = PackageInspector.InspectText(istaVoXml, TestVin, "vo.xml", FixedNow);
+        Check(voOk.IsValid && voOk.Kind == InspectedPackageKind.VehicleOrderXml && voOk.VinMatched == true && voOk.ItemCount == 3 &&
+            voOk.TargetIds.Contains("G20/5U91") && voOk.TargetIds.Contains("#0720"),
+            "ISTA vehicleOrders XML inspects as VehicleOrderXml with VIN match");
+
+        InspectedPackageReport voMismatch = PackageInspector.InspectText(istaVoXml, OtherVin, "vo.xml", FixedNow);
+        Check(!voMismatch.IsValid && voMismatch.VinMatched == false && voMismatch.ErrorItems.Any(e => e.Code == "ErrPkgVinMismatch"),
+            "ISTA vehicleOrders XML rejects VIN mismatch");
+
+        string esysWithVin = "<?xml version=\"1.0\" encoding=\"utf-8\"?>" +
+            "<faList><header vinLong=\"" + TestVin + "\"/><fa><standardFA entwicklungsbaureihe=\"G20\" faVersion=\"3\" lackcode=\"0475\" polstercode=\"KHSW\" typschluessel=\"5U91\" zeitkriterium=\"0720\">" +
+            "<salapa>1CB</salapa><salapa>2TB</salapa><eWort>A090</eWort><hoWort>KLED</hoWort></standardFA></fa></faList>";
+        InspectedPackageReport esysOk = PackageInspector.InspectText(esysWithVin, TestVin, "fa.xml", FixedNow);
+        Check(esysOk.IsValid && esysOk.Kind == InspectedPackageKind.VehicleOrderXml && esysOk.VinMatched == true && esysOk.ItemCount == 2,
+            "E-Sys FA XML with header vinLong inspects as VehicleOrderXml");
+
+        string esysIdAttrVin = "<?xml version=\"1.0\" encoding=\"utf-8\"?>" +
+            "<faList xmlns=\"http://bmw.com/2005/psdz.data.fa\"><id name=\"FA\" vinLong=\"" + TestVin + "\"><fa><standardFA entwicklungsbaureihe=\"G20\" faVersion=\"3\" lackcode=\"0475\" polstercode=\"KHSW\" typschluessel=\"5U91\" zeitkriterium=\"0720\">" +
+            "<salapa>1CB</salapa><salapa>2TB</salapa></standardFA></fa></id></faList>";
+        InspectedPackageReport esysIdAttrOk = PackageInspector.InspectText(esysIdAttrVin, TestVin, "fa_idattr.xml", FixedNow);
+        Check(esysIdAttrOk.IsValid && esysIdAttrOk.Kind == InspectedPackageKind.VehicleOrderXml && esysIdAttrOk.Vin == TestVin && esysIdAttrOk.VinMatched == true,
+            "E-Sys FA XML extracts vinLong from <id> attribute cleanly");
+        InspectedPackageReport esysIdAttrMismatch = PackageInspector.InspectText(esysIdAttrVin, OtherVin, "fa_idattr.xml", FixedNow);
+        Check(!esysIdAttrMismatch.IsValid && esysIdAttrMismatch.ErrorItems.Any(e => e.Code == "ErrPkgVinMismatch"),
+            "E-Sys FA XML with <id vinLong> rejects mismatched expected VIN");
+
+        string esysConflictVin = "<?xml version=\"1.0\" encoding=\"utf-8\"?>" +
+            "<faList><header vinLong=\"" + TestVin + "\"/><id name=\"FA\" vinLong=\"" + OtherVin + "\"><fa><standardFA entwicklungsbaureihe=\"G20\" faVersion=\"3\" lackcode=\"0475\" polstercode=\"KHSW\" typschluessel=\"5U91\" zeitkriterium=\"0720\">" +
+            "<salapa>1CB</salapa></standardFA></fa></id></faList>";
+        InspectedPackageReport esysConflictRep = PackageInspector.InspectText(esysConflictVin, TestVin, "fa_conflict.xml", FixedNow);
+        Check(!esysConflictRep.IsValid && esysConflictRep.ErrorItems.Any(e => e.Code == "ErrVoVinInvalid"),
+            "E-Sys FA XML rejects conflicting VINs across <header> and <id>");
+
+        string latin1VoStr = istaVoXml.Replace("encoding=\"utf-8\"", "encoding=\"iso-8859-1\"").Replace("location=\"DE\"", "location=\"M\u00fcnchen\"");
+        byte[] latin1VoBytes = Encoding.GetEncoding(28591).GetBytes(latin1VoStr);
+        InspectedPackageReport latin1VoRep = PackageInspector.InspectBytes(latin1VoBytes, "vo_latin1.xml", TestVin, FixedNow);
+        Check(latin1VoRep.IsValid && latin1VoRep.Kind == InspectedPackageKind.VehicleOrderXml && latin1VoRep.VinMatched == true,
+            "PackageInspector accepts ISO-8859-1 BMW ISTA VO XML with non-ASCII bytes");
+
+        string esysNoVin = "<?xml version=\"1.0\" encoding=\"utf-8\"?>" +
+            "<faList><fa><standardFA entwicklungsbaureihe=\"G20\" faVersion=\"3\" lackcode=\"0475\" polstercode=\"KHSW\" typschluessel=\"5U91\" zeitkriterium=\"0720\">" +
+            "<salapa>1CB 2TB</salapa></standardFA></fa></faList>";
+        InspectedPackageReport esysNoVinRep = PackageInspector.InspectText(esysNoVin, TestVin, "fa_novin.xml", FixedNow);
+        Check(esysNoVinRep.IsValid && esysNoVinRep.Kind == InspectedPackageKind.VehicleOrderXml && esysNoVinRep.VinMatched == null &&
+            esysNoVinRep.WarningItems.Any(w => w.Code == "WarnPkgVoNoVin"),
+            "E-Sys FA XML without embedded VIN remains valid with warning when expectedVin supplied");
+
+        string xxeVo = "<!DOCTYPE foo [<!ENTITY xxe SYSTEM \"file:///c:/windows/win.ini\">]>" + istaVoXml;
+        InspectedPackageReport xxeRep = PackageInspector.InspectText(xxeVo, TestVin, "xxe.xml", FixedNow);
+        Check(!xxeRep.IsValid && xxeRep.ErrorItems.Any(e => e.Code == "ErrPkgXmlInvalid"),
+            "VO XML rejects DTD/XXE payload");
+
+        string badZeitVo = istaVoXml.Replace("buildVersion=\"0720\"", "buildVersion=\"1320\"");
+        InspectedPackageReport badZeitRep = PackageInspector.InspectText(badZeitVo, TestVin, "badzeit.xml", FixedNow);
+        Check(!badZeitRep.IsValid, "VO XML rejects invalid month in buildVersion/zeitkriterium");
+
+        string nsVo = istaVoXml.Replace("<order>", "<order xmlns=\"http://example.invalid\">");
+        InspectedPackageReport nsVoRep = PackageInspector.InspectText(nsVo, TestVin, "ns_vo.xml", FixedNow);
+        Check(!nsVoRep.IsValid, "ISTA vehicleOrders XML rejects unexpected XML namespace on child elements");
+
+        string badOptLenVo = istaVoXml.Replace("<option>1CB</option>", "<option>S1CB</option>");
+        InspectedPackageReport badOptLenRep = PackageInspector.InspectText(badOptLenVo, TestVin, "badoptlen.xml", FixedNow);
+        Check(!badOptLenRep.IsValid, "ISTA vehicleOrders XML enforces exact 3-char <option> length per XSD");
+
+        string badEwLenVo = istaVoXml.Replace("<eWord>A090</eWord>", "<eWord>A90</eWord>");
+        InspectedPackageReport badEwLenRep = PackageInspector.InspectText(badEwLenVo, TestVin, "badewlen.xml", FixedNow);
+        Check(!badEwLenRep.IsValid, "ISTA vehicleOrders XML enforces exact 4-char <eWord> length per XSD");
+
+        StringBuilder deepVo = new StringBuilder("<vehicleOrders>");
+        for (int d = 0; d < 70; d++) deepVo.Append("<a>");
+        for (int d = 0; d < 70; d++) deepVo.Append("</a>");
+        deepVo.Append("</vehicleOrders>");
+        InspectedPackageReport deepVoRep = PackageInspector.InspectText(deepVo.ToString(), TestVin, "deep_vo.xml", FixedNow);
+        Check(!deepVoRep.IsValid && deepVoRep.ErrorItems.Any(e => e.Code == "ErrPkgXmlInvalid"),
+            "VO XML rejects nesting depth > 64 without stack overflow");
+
+        StringBuilder deepSvt = new StringBuilder("<svt>");
+        for (int d = 0; d < 70; d++) deepSvt.Append("<n>");
+        for (int d = 0; d < 70; d++) deepSvt.Append("</n>");
+        deepSvt.Append("</svt>");
+        IDictionary<int, IList<string>> deepSvtMap;
+        IDictionary<int, string> deepSvtVar;
+        string deepSvtErr;
+        Check(!OfflineSvtXmlParser.TryParse(deepSvt.ToString(), out deepSvtMap, out deepSvtVar, out deepSvtErr) &&
+            deepSvtErr.IndexOf("depth", StringComparison.OrdinalIgnoreCase) >= 0,
+            "SVT XML rejects nesting depth > 64 without stack overflow");
+
+        string svtXml = "<svt><ecu><id><diagAddr>63</diagAddr></id><baseVariant>HU_MGU</baseVariant><standardSVK>" +
+            "<partIdentification><processClass>SWFL</processClass><id>0000ABCD</id><mainVersion>1</mainVersion><subVersion>2</subVersion><patchVersion>3</patchVersion></partIdentification>" +
+            "</standardSVK></ecu></svt>";
+
+        BlankRescueProfile profile = new BlankRescueProfile {
+            Vin17 = TestVin,
+            Series = "G20",
+            TypeKey = "5U91",
+            BuildILevel = "S18A-20-07-500",
+            TargetILevel = "S18A-24-11-530",
+            FaXml = istaVoXml,
+            SvtXml = svtXml
+        };
+        profile.EcuAddresses.Add(0x10);
+        profile.EcuAddresses.Add(0x40);
+        profile.EcuVariants[0x10] = "ZGW_01";
+        profile.EcuSvkMap[0x10] = new List<string> { "BTLD-00001234-001.002.003" };
+
+        string rescueJson = profile.ToJson();
+        BlankRescueProfile roundTrip = BlankRescueProfile.Parse(rescueJson);
+        Check(roundTrip.Vin17 == TestVin && roundTrip.Series == "G20" && roundTrip.TypeKey == "5U91" &&
+            roundTrip.BuildILevel == "S18A-20-07-500" && roundTrip.TargetILevel == "S18A-24-11-530" &&
+            roundTrip.EcuAddresses.Count == 2 && roundTrip.EcuAddresses[0] == 0x10 && roundTrip.EcuAddresses[1] == 0x40,
+            "BlankRescueProfile ToJson/Parse round-trips cleanly");
+
+        IDictionary<int, IList<string>> effSvk = roundTrip.ResolveEffectiveSvkMap();
+        IDictionary<int, string> effVar = roundTrip.ResolveEffectiveEcuVariants();
+        IList<int> effAddrs = roundTrip.ResolveEffectiveEcuAddresses();
+        Check(effSvk.ContainsKey(0x10) && effSvk[0x10][0] == "BTLD-00001234-001.002.003" &&
+            effSvk.ContainsKey(0x63) && effSvk[0x63][0] == "SWFL-0000ABCD-001.002.003" &&
+            effVar[0x10] == "ZGW_01" && effVar[0x63] == "HU_MGU" && effAddrs.Count == 3,
+            "BlankRescueProfile merges ecuSvkMap, ecuVariants, ecuAddresses, and embedded svtXml");
+
+        IDictionary<string, string> regKeys = BlankRescueProfile.ComputeRegistryKeys(roundTrip, true, true, true, false);
+        Check(regKeys["BMW.Rheingold.Programming.BuildILevel"] == "S18A-20-07-500" &&
+            regKeys["BMW.Rheingold.Programming.TargetILevel"] == "S18A-24-11-530" &&
+            regKeys["BMW.Rheingold.CoreFramework.Start.EarlyZgwRepair"] == "true" &&
+            regKeys["BMW.Rheingold.Programming.ZgwRepair.writeSvt.Enabled"] == "true" &&
+            regKeys["BMW.Rheingold.Programming.DeactivateIntegrationLevelValidation"] == "true" &&
+            regKeys["BMW.Rheingold.Programming.UseFallbackILevel"] == "false",
+            "BlankRescueProfile.ComputeRegistryKeys emits exact ISTA 4.60 rescue keys");
+
+        InspectedPackageReport rescueRep = PackageInspector.InspectText(rescueJson, TestVin, "rescue.json", FixedNow);
+        Check(rescueRep.IsValid && rescueRep.Kind == InspectedPackageKind.BlankGatewayRescue &&
+            rescueRep.VinMatched == true && rescueRep.TargetIds.Contains("S18A-20-07-500") && rescueRep.TargetIds.Contains("0x10"),
+            "PackageInspector recognizes and verifies BlankGatewayRescue JSON");
+
+        InspectedPackageReport rescueBadVin = PackageInspector.InspectText(rescueJson.Replace(TestVin, "WBA1234567890123I"), null, "badvin.json", FixedNow);
+        Check(!rescueBadVin.IsValid && rescueBadVin.ErrorItems.Any(e => e.Code == "ErrRescueVinInvalid"),
+            "BlankRescueProfile rejects non-ISO-3779 VIN containing I/O/Q");
+
+        InspectedPackageReport rescueBadILevel = PackageInspector.InspectText(rescueJson.Replace("S18A-20-07-500", "S18A-20-13-500"), null, "badilevel.json", FixedNow);
+        Check(!rescueBadILevel.IsValid && rescueBadILevel.ErrorItems.Any(e => e.Code == "ErrRescueILevelInvalid"),
+            "BlankRescueProfile rejects invalid buildILevel month");
+
+        string dupKeyRescue = "{\"schema\":\"ista-blank-rescue/1\",\"schema\":\"ista-blank-rescue/1\",\"vin17\":\"" + TestVin + "\",\"series\":\"G20\",\"typeKey\":\"5U91\",\"buildILevel\":\"S18A-20-07-500\"}";
+        InspectedPackageReport dupRep = PackageInspector.InspectText(dupKeyRescue, TestVin, "dup.json", FixedNow);
+        Check(!dupRep.IsValid, "BlankRescueProfile rejects duplicate JSON keys via StrictJson");
+
+        string rescueFile = Path.Combine(tempRoot, "rescue_disk.json");
+        File.WriteAllText(rescueFile, rescueJson, new UTF8Encoding(false));
+        InspectedPackageReport rescueFileRep = PackageInspector.InspectFile(rescueFile, TestVin, FixedNow);
+        Check(rescueFileRep.IsValid && rescueFileRep.Kind == InspectedPackageKind.BlankGatewayRescue && rescueFileRep.VinMatched == true,
+            "PackageInspector.InspectFile verifies BlankGatewayRescue JSON from disk");
     }
 
     private static byte[] DerSeq(params byte[][] items) { return DerTag(0x30, ConcatBytes(items)); }

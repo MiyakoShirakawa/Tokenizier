@@ -22,6 +22,8 @@ namespace Bridge.IstaManualAuth
         internal SecureCodingReplyPayload SecureCodingPayload;
         internal string EcuValidationJsonText;
         internal FscImportReplyItem[] FscItems;
+        internal OfflineVehicleOrderData VehicleOrderData;
+        internal BlankRescueProfile BlankRescueData;
     }
 
     internal sealed class SecureCodingReplyPayload
@@ -79,6 +81,8 @@ namespace Bridge.IstaManualAuth
             if (kind == "SecureCoding") return Strings.Get("KindSecureCoding");
             if (kind == "EcuValidation") return Strings.Get("KindEcuValidation");
             if (kind == "FscActivate") return Strings.Get("KindFscActivate");
+            if (kind == "VehicleOrder") return Strings.Get("KindVehicleOrder");
+            if (kind == "BlankGatewayRescue") return Strings.Get("KindBlankRescue");
             return Strings.Get("KindSecureToken");
         }
 
@@ -102,6 +106,8 @@ namespace Bridge.IstaManualAuth
                 if (request.Kind == "EcuValidation") return ExtractEcuValidationTargets(obj);
                 if (request.Kind == "FscActivate") return ExtractFscTargets(obj);
                 if (request.Kind == "KdsOffline") return String.IsNullOrEmpty(request.Vin) ? Strings.Get("BadgeKdsOffline") : request.Vin;
+                if (request.Kind == "VehicleOrder") return String.IsNullOrEmpty(request.Vin) ? Strings.Get("KindVehicleOrder") : request.Vin;
+                if (request.Kind == "BlankGatewayRescue") return String.IsNullOrEmpty(request.Vin) ? Strings.Get("KindBlankRescue") : request.Vin;
                 JsonArray groups = obj["TokenRequests"] as JsonArray;
                 if (groups == null || groups.Count == 0) return Strings.Get("TargetsNone");
                 List<string> items = new List<string>();
@@ -246,6 +252,61 @@ namespace Bridge.IstaManualAuth
     {
         private static readonly System.Text.RegularExpressions.Regex KdsFileNameRegex =
             new System.Text.RegularExpressions.Regex(@"KdsId_0x(?<KdsId>\d+)_", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+
+        internal static OfflineVehicleOrderData ParseVehicleOrder(AuthRequest request, string text, out BlankRescueProfile accompanyingRescue)
+        {
+            accompanyingRescue = null;
+            if (String.IsNullOrWhiteSpace(text))
+                throw new InvalidOperationException(Strings.Get("ErrReplyEmpty"));
+            string trimmed = text.Trim().TrimStart('\ufeff').Trim();
+            string expectedVin = request != null ? (request.Vin ?? String.Empty).Trim().ToUpperInvariant() : String.Empty;
+
+            if (trimmed.StartsWith("{", StringComparison.Ordinal)) {
+                BlankRescueProfile profile = ParseBlankRescue(request, trimmed);
+                if (String.IsNullOrWhiteSpace(profile.FaXml))
+                    throw new InvalidOperationException(Strings.Get("ErrVoInvalid"));
+                OfflineVehicleOrderData embeddedVo;
+                string embErrCode;
+                string embErrMsg;
+                if (!OfflineVehicleOrderParser.TryParseXml(profile.FaXml, out embeddedVo, out embErrCode, out embErrMsg))
+                    throw new InvalidOperationException(Strings.Get("ErrVoInvalid"));
+                if (!String.IsNullOrEmpty(expectedVin) && !String.IsNullOrEmpty(embeddedVo.Vin17) &&
+                    !String.Equals(embeddedVo.Vin17, expectedVin, StringComparison.OrdinalIgnoreCase))
+                    throw new InvalidOperationException(Strings.Get("ErrVehicleMismatch"));
+                accompanyingRescue = profile;
+                return embeddedVo;
+            }
+
+            if (!trimmed.StartsWith("<", StringComparison.Ordinal))
+                throw new InvalidOperationException(Strings.Get("ErrVoInvalid"));
+
+            OfflineVehicleOrderData vo;
+            string errCode;
+            string errMsg;
+            if (!OfflineVehicleOrderParser.TryParseXml(trimmed, out vo, out errCode, out errMsg))
+                throw new InvalidOperationException(Strings.Get("ErrVoInvalid"));
+            if (!String.IsNullOrEmpty(expectedVin) && !String.IsNullOrEmpty(vo.Vin17) &&
+                !String.Equals(vo.Vin17, expectedVin, StringComparison.OrdinalIgnoreCase))
+                throw new InvalidOperationException(Strings.Get("ErrVehicleMismatch"));
+            return vo;
+        }
+
+        internal static BlankRescueProfile ParseBlankRescue(AuthRequest request, string text)
+        {
+            if (String.IsNullOrWhiteSpace(text))
+                throw new InvalidOperationException(Strings.Get("ErrReplyEmpty"));
+            string trimmed = text.Trim().TrimStart('\ufeff').Trim();
+            BlankRescueProfile profile;
+            string errCode;
+            string errMsg;
+            if (!BlankRescueProfile.TryParse(trimmed, out profile, out errCode, out errMsg))
+                throw new InvalidOperationException(Strings.Get("ErrRescueInvalid"));
+            string expectedVin = request != null ? (request.Vin ?? String.Empty).Trim().ToUpperInvariant() : String.Empty;
+            if (!String.IsNullOrEmpty(expectedVin) &&
+                !String.Equals(profile.Vin17, expectedVin, StringComparison.OrdinalIgnoreCase))
+                throw new InvalidOperationException(Strings.Get("ErrVehicleMismatch"));
+            return profile;
+        }
 
         internal static byte[] ParseKdsOfflineArchive(AuthRequest request, byte[] rawBytes, string sourceFileName)
         {
