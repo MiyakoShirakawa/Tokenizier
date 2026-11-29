@@ -504,7 +504,7 @@ namespace Bridge.SfaPatch
                 case "RescuePrevTarget": zh = "目标 I 级"; en = "Target I-Level"; ja = "目標 I-Level"; break;
                 case "RescuePrevEcus": zh = "模块地址（{0} 个）"; en = "ECU Addresses ({0})"; ja = "ECU アドレス（{0} 件）"; break;
                 case "RescuePrevAttach": zh = "附加文件"; en = "Attachments"; ja = "添付ファイル"; break;
-                case "RescuePrevReady": zh = "档案校验通过，可直接存入资料袋或导出。"; en = "Profile validated and ready to save or export."; ja = "プロファイル確認済み（保存・出力可能）。"; break;
+                case "RescuePrevReady": zh = "档案校验通过，可直接存入资料袋或导出。"; en = "Profile validated and ready to save or export."; ja = "プロファイル確認済み（保存 / 出力可能）。"; break;
                 case "RescueSaveBagBtn": zh = "存资料袋"; en = "Save Bag"; ja = "バッグ保存"; break;
                 case "RescueExportBtn": zh = "导出档案"; en = "Export"; ja = "保存"; break;
                 case "RescueExportFilter": zh = "急救档案 (*.json)|*.json"; en = "Rescue Profile (*.json)|*.json"; ja = "復旧プロファイル (*.json)|*.json"; break;
