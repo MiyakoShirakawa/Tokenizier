@@ -171,6 +171,7 @@ namespace Bridge.SfaPatch
         internal const string SdpMutexName = @"Global\BridgeMobility.SdpDataManager";
         public const string PsdzDataPathKey = "BMW.Rheingold.Programming.PsdzDataPath";
         private const int MaxPlanFileBytes = 32 * 1024 * 1024;
+        private const int MaxXmlDepth = 64;
 
         private static readonly string[] ActiveIstaProcessNames = new string[] {
             "ISTAGUI",
@@ -506,10 +507,10 @@ namespace Bridge.SfaPatch
             }
 
             if (configured != null) {
-                report.IsMountedExternal = true;
                 report.ConfiguredRegistryPath = configured;
                 string resolvedBase = ResolveConfiguredPath(configured, istaRoot);
                 ValidateLocalDirectoryPathForRead(resolvedBase);
+                report.IsMountedExternal = !IsCircularOrInsideIsta(resolvedBase, istaRoot);
                 effectiveMount = resolvedBase;
                 string childPsdz = Path.Combine(resolvedBase, "psdzdata");
                 if (Directory.Exists(childPsdz)) {
@@ -685,6 +686,15 @@ namespace Bridge.SfaPatch
             settings.MaxCharactersFromEntities = 0;
             settings.MaxCharactersInDocument = 64L * 1024L * 1024L;
 
+            using (StringReader depthSr = new StringReader(xmlText))
+            using (XmlReader depthXr = XmlReader.Create(depthSr, settings)) {
+                while (depthXr.Read()) {
+                    if (depthXr.Depth > MaxXmlDepth) {
+                        throw new InvalidDataException("XML nesting exceeds maximum allowed depth.");
+                    }
+                }
+            }
+
             XmlDocument doc = new XmlDocument();
             doc.XmlResolver = null;
             using (StringReader sr = new StringReader(xmlText))
@@ -700,19 +710,22 @@ namespace Bridge.SfaPatch
             List<SgbmIdEntry> entries = new List<SgbmIdEntry>();
             if (String.Equals(root.LocalName, "tal", StringComparison.OrdinalIgnoreCase)) {
                 kind = SdpPlanKind.TalXml;
-                CollectTalSgbms(root, null, false, entries);
+                CollectTalSgbms(root, null, false, 0, entries);
                 return entries;
             }
             if (String.Equals(root.LocalName, "svt", StringComparison.OrdinalIgnoreCase)) {
                 kind = SdpPlanKind.SvtXml;
-                CollectSvtSgbms(root, entries);
+                CollectSvtSgbms(root, 0, entries);
                 return entries;
             }
             throw new InvalidDataException("Unsupported XML root element '" + root.LocalName + "'. Expected 'tal' or 'svt'.");
         }
 
-        private static void CollectTalSgbms(XmlElement element, string activeAction, bool insideSweAction, List<SgbmIdEntry> output)
+        private static void CollectTalSgbms(XmlElement element, string activeAction, bool insideSweAction, int depth, List<SgbmIdEntry> output)
         {
+            if (depth > MaxXmlDepth) {
+                throw new InvalidDataException("XML nesting exceeds maximum allowed depth.");
+            }
             string status = element.GetAttribute("status");
             if (String.Equals(status, "NotExecutable", StringComparison.OrdinalIgnoreCase) ||
                 String.Equals(status, "Finished", StringComparison.OrdinalIgnoreCase)) {
@@ -743,13 +756,16 @@ namespace Bridge.SfaPatch
             for (XmlNode child = element.FirstChild; child != null; child = child.NextSibling) {
                 XmlElement childEl = child as XmlElement;
                 if (childEl != null) {
-                    CollectTalSgbms(childEl, nextAction, nextInside, output);
+                    CollectTalSgbms(childEl, nextAction, nextInside, depth + 1, output);
                 }
             }
         }
 
-        private static void CollectSvtSgbms(XmlElement element, List<SgbmIdEntry> output)
+        private static void CollectSvtSgbms(XmlElement element, int depth, List<SgbmIdEntry> output)
         {
+            if (depth > MaxXmlDepth) {
+                throw new InvalidDataException("XML nesting exceeds maximum allowed depth.");
+            }
             string local = element.LocalName;
             if (String.Equals(local, "partIdentification", StringComparison.OrdinalIgnoreCase) ||
                 String.Equals(local, "sgbmid", StringComparison.OrdinalIgnoreCase)) {
@@ -763,7 +779,7 @@ namespace Bridge.SfaPatch
             for (XmlNode child = element.FirstChild; child != null; child = child.NextSibling) {
                 XmlElement childEl = child as XmlElement;
                 if (childEl != null) {
-                    CollectSvtSgbms(childEl, output);
+                    CollectSvtSgbms(childEl, depth + 1, output);
                 }
             }
         }
@@ -1309,6 +1325,31 @@ namespace Bridge.SfaPatch
 
         private static string DecodeUtf8OrLatin1(byte[] bytes)
         {
+            if (bytes.Length >= 3 && bytes[0] == 0xEF && bytes[1] == 0xBB && bytes[2] == 0xBF) {
+                try {
+                    return new UTF8Encoding(false, true).GetString(bytes, 3, bytes.Length - 3);
+                }
+                catch (DecoderFallbackException ex) {
+                    throw new InvalidDataException("Invalid UTF-8 BOM payload.", ex);
+                }
+            }
+            if (bytes.Length >= 2 && bytes[0] == 0xFF && bytes[1] == 0xFE &&
+                !(bytes.Length >= 4 && bytes[2] == 0x00 && bytes[3] == 0x00)) {
+                try {
+                    return new UnicodeEncoding(false, false, true).GetString(bytes, 2, bytes.Length - 2);
+                }
+                catch (DecoderFallbackException ex) {
+                    throw new InvalidDataException("Invalid UTF-16 LE payload.", ex);
+                }
+            }
+            if (bytes.Length >= 2 && bytes[0] == 0xFE && bytes[1] == 0xFF) {
+                try {
+                    return new UnicodeEncoding(true, false, true).GetString(bytes, 2, bytes.Length - 2);
+                }
+                catch (DecoderFallbackException ex) {
+                    throw new InvalidDataException("Invalid UTF-16 BE payload.", ex);
+                }
+            }
             try {
                 return new UTF8Encoding(false, true).GetString(bytes);
             }

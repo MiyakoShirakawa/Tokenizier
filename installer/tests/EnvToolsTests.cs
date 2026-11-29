@@ -531,6 +531,20 @@ internal static class EnvToolsTests
         SdpDatabaseReport extReport = mgr.ScanDatabase(istaDefault);
         Check(extReport.IsMountedExternal && String.Equals(extReport.EffectiveMountRoot, extMount, StringComparison.OrdinalIgnoreCase) && extReport.HasBackup,
             "ScanDatabase prefers mounted external PsdzDataPath over default ISTA directory");
+
+        MockRegistryStore stockRelReg = new MockRegistryStore();
+        stockRelReg.Data[SdpDataManager.PsdzDataPathKey] = RegistryValueSnapshot.Present(RegistryValueKind.String, @"..\..\..\PSdZ\data");
+        SdpDataManager stockRelMgr = new SdpDataManager(stockRelReg, Path.Combine(tempRoot, "scan-rel", "sdp.json"), delegate { return false; }, false);
+        SdpDatabaseReport stockRelRep = stockRelMgr.ScanDatabase(istaDefault);
+        Check(!stockRelRep.IsMountedExternal && stockRelRep.Exists && stockRelRep.TotalSweFiles == 7,
+            "ScanDatabase reports IsMountedExternal=false for stock relative in-tree PsdzDataPath");
+
+        MockRegistryStore stockAbsReg = new MockRegistryStore();
+        stockAbsReg.Data[SdpDataManager.PsdzDataPathKey] = RegistryValueSnapshot.Present(RegistryValueKind.String, Path.Combine(istaDefault, @"PSdZ\data"));
+        SdpDataManager stockAbsMgr = new SdpDataManager(stockAbsReg, Path.Combine(tempRoot, "scan-abs", "sdp.json"), delegate { return false; }, false);
+        SdpDatabaseReport stockAbsRep = stockAbsMgr.ScanDatabase(istaDefault);
+        Check(!stockAbsRep.IsMountedExternal && stockAbsRep.Exists && stockAbsRep.TotalSweFiles == 7,
+            "ScanDatabase reports IsMountedExternal=false for stock absolute in-tree PsdzDataPath");
     }
 
     private static void VerifySdpMissingSweChecksAndReports(string tempRoot, List<string> junctionsToClean)
@@ -640,5 +654,32 @@ internal static class EnvToolsTests
             junctionsToClean.Add(planJunc);
             ExpectThrows<InvalidDataException>(delegate { mgr.CheckMissingSwes(planJunc, talPath); }, "CheckMissingSwes rejects reparse-point psdzRoot");
         }
+
+        StringBuilder deepXml = new StringBuilder();
+        deepXml.Append("<tal>");
+        for (int i = 0; i < 120; i++) deepXml.Append("<n>");
+        for (int i = 0; i < 120; i++) deepXml.Append("</n>");
+        deepXml.Append("</tal>");
+        string deepXmlPath = Path.Combine(tempRoot, "deep-nested.xml");
+        File.WriteAllText(deepXmlPath, deepXml.ToString(), new UTF8Encoding(false));
+        ExpectThrows<InvalidDataException>(delegate { mgr.CheckMissingSwes(sdpParent, deepXmlPath); }, "CheckMissingSwes rejects XML exceeding maximum nesting depth");
+
+        string utf16LeTalPath = Path.Combine(tempRoot, "tal-utf16le.xml");
+        File.WriteAllText(utf16LeTalPath, talXml, new UnicodeEncoding(false, true));
+        MissingSweReport utf16LeTalRep = mgr.CheckMissingSwes(sdpParent, utf16LeTalPath);
+        Check(utf16LeTalRep.SourceKind == SdpPlanKind.TalXml && utf16LeTalRep.PresentCount == 4 && utf16LeTalRep.MissingCount == 3,
+            "CheckMissingSwes decodes UTF-16 LE BOM TAL XML cleanly");
+
+        string utf16BeSvtPath = Path.Combine(tempRoot, "svt-utf16be.xml");
+        File.WriteAllText(utf16BeSvtPath, svtXml, new UnicodeEncoding(true, true));
+        MissingSweReport utf16BeSvtRep = mgr.CheckMissingSwes(sdpParent, utf16BeSvtPath);
+        Check(utf16BeSvtRep.SourceKind == SdpPlanKind.SvtXml && utf16BeSvtRep.PresentCount == 1 && utf16BeSvtRep.MissingCount == 1,
+            "CheckMissingSwes decodes UTF-16 BE BOM SVT XML cleanly");
+
+        string utf16LeJsonPath = Path.Combine(tempRoot, "sc-utf16le.json");
+        File.WriteAllText(utf16LeJsonPath, scJson, new UnicodeEncoding(false, true));
+        MissingSweReport utf16LeJsonRep = mgr.CheckMissingSwes(sdpParent, utf16LeJsonPath);
+        Check(utf16LeJsonRep.SourceKind == SdpPlanKind.SecureCodingJson && utf16LeJsonRep.PresentCount == 3 && utf16LeJsonRep.MissingCount == 2,
+            "CheckMissingSwes decodes UTF-16 LE BOM SecureCoding JSON cleanly");
     }
 }
