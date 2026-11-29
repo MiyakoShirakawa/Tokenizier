@@ -482,16 +482,20 @@ internal static class InstallerTests
             CheckBox cb=c as CheckBox;
             if(cb!=null) {
                 Size sz=TextRenderer.MeasureText(cb.Text,cb.Font,new Size(int.MaxValue,int.MaxValue),singleFlags);
-                if(sz.Width+20>cb.ClientSize.Width || sz.Height>cb.ClientSize.Height) {
-                    failures.Add("CheckBox["+cb.Text+"] need="+(sz.Width+20)+"x"+sz.Height+" avail="+cb.ClientSize.Width+"x"+cb.ClientSize.Height);
+                Size pref=cb.GetPreferredSize(Size.Empty);
+                int needH=Math.Max(sz.Height,pref.Height);
+                if(sz.Width+20>cb.ClientSize.Width || needH>cb.ClientSize.Height) {
+                    failures.Add("CheckBox["+cb.Text+"] need="+(sz.Width+20)+"x"+needH+" avail="+cb.ClientSize.Width+"x"+cb.ClientSize.Height);
                 }
                 continue;
             }
             RadioButton rb=c as RadioButton;
             if(rb!=null) {
                 Size sz=TextRenderer.MeasureText(rb.Text,rb.Font,new Size(int.MaxValue,int.MaxValue),singleFlags);
-                if(sz.Width+20>rb.ClientSize.Width || sz.Height>rb.ClientSize.Height) {
-                    failures.Add("RadioButton["+rb.Text+"] need="+(sz.Width+20)+"x"+sz.Height+" avail="+rb.ClientSize.Width+"x"+rb.ClientSize.Height);
+                Size pref=rb.GetPreferredSize(Size.Empty);
+                int needH=Math.Max(sz.Height,pref.Height);
+                if(sz.Width+20>rb.ClientSize.Width || needH>rb.ClientSize.Height) {
+                    failures.Add("RadioButton["+rb.Text+"] need="+(sz.Width+20)+"x"+needH+" avail="+rb.ClientSize.Width+"x"+rb.ClientSize.Height);
                 }
                 continue;
             }

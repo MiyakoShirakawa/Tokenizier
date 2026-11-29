@@ -79,8 +79,8 @@ flowchart LR
 
 | Path | Purpose |
 |---|---|
-| `src/` | Runtime helper (`AuthWindow`, `PackageInspector`, `IbacVerifier`, `VehicleBagStore`, `WatchFolderMonitor`, `StrictJson`, `PatchTool`) |
-| `installer/src/` | Workbench & transactional installer (`InstallerWindow`, `CapsuleWindow`, `InstallerEngine`, `InstallerPatcher`, `IstaOptimizer`, `PathGuard`, `Runner.ps1`) |
+| `src/` | Runtime helper (`AuthWindow`, `PackageInspector`, `IbacVerifier`, `VehicleOrderCodec`, `BlankGatewayRescue`, `VehicleBagStore`, `WatchFolderMonitor`, `StrictJson`, `PatchTool`) |
+| `installer/src/` | Workbench & transactional installer (`InstallerWindow`, `CapsuleWindow`, `InstallerEngine`, `InstallerPatcher`, `IstaOptimizer`, `VciConfigManager`, `SdpDataManager`, `PathGuard`, `Runner.ps1`) |
 | `installer/` | Single-executable compiler script (`build.ps1`) and test suite (`installer/tests/`) |
 | `tests/` | Core unit tests, package inspector, adapter, static route audit, multi-version matrix, live-assembly native execution, CLR/JIT, rollback, and code/copy gates |
 | `tools/` | Offline SHA-256-pinned build dependencies (`Mono.Cecil`, `QRCoder`) and upstream license texts |

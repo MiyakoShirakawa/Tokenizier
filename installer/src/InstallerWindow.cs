@@ -1414,10 +1414,10 @@ namespace Bridge.SfaPatch
             deployOptsGrid.RowStyles.Add(new RowStyle(SizeType.Absolute, S(28)));
             deployOptsGrid.RowStyles.Add(new RowStyle(SizeType.Absolute, S(28)));
             deployOptsGrid.RowStyles.Add(new RowStyle(SizeType.Absolute, S(28)));
-            chkDeployIncludeOpt = new CheckBox { Dock = DockStyle.Fill, Checked = true, ForeColor = TextPrimary, Font = MakeFont(Font, FontStyle.Bold) };
+            chkDeployIncludeOpt = new CheckBox { Dock = DockStyle.Fill, Margin = Padding.Empty, Checked = true, ForeColor = TextPrimary, Font = MakeFont(Font, FontStyle.Bold) };
             chkDeployIncludeOpt.CheckedChanged += delegate { UpdatePatchPrimaryButtonText(); };
-            chkDeployCreateShortcut = new CheckBox { Dock = DockStyle.Fill, Checked = true, ForeColor = TextPrimary };
-            chkDeployRestoreOpt = new CheckBox { Dock = DockStyle.Fill, Checked = true, ForeColor = TextPrimary };
+            chkDeployCreateShortcut = new CheckBox { Dock = DockStyle.Fill, Margin = Padding.Empty, Checked = true, ForeColor = TextPrimary };
+            chkDeployRestoreOpt = new CheckBox { Dock = DockStyle.Fill, Margin = Padding.Empty, Checked = true, ForeColor = TextPrimary };
             chkDeployRestoreOpt.CheckedChanged += delegate { UpdateActionButtonsEnabled(); };
             deployOptsGrid.Controls.Add(chkDeployIncludeOpt, 0, 0);
             deployOptsGrid.Controls.Add(chkDeployCreateShortcut, 0, 1);
@@ -1485,6 +1485,8 @@ namespace Bridge.SfaPatch
                 optGrid.RowStyles.Add(new RowStyle(SizeType.Absolute, S(38)));
                 CheckBox cb = new CheckBox {
                     Dock = DockStyle.Fill,
+                    Margin = Padding.Empty,
+                    UseMnemonic = false,
                     Checked = i < 4,
                     ForeColor = TextPrimary,
                     Font = MakeFont(Font, FontStyle.Bold),
@@ -4133,10 +4135,10 @@ namespace Bridge.SfaPatch
             TableLayoutPanel modeRow = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 4, RowCount = 1, Margin = Padding.Empty };
             modeRow.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
             for (int c = 0; c < 4; c++) modeRow.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 25f));
-            vciRadEnet = new RadioButton { Dock = DockStyle.Fill, Text = "ENET", Checked = true, ForeColor = TextPrimary, Font = MakeFont(Font, FontStyle.Bold) };
-            vciRadIcom = new RadioButton { Dock = DockStyle.Fill, Text = "ICOM", ForeColor = TextPrimary, Font = MakeFont(Font, FontStyle.Bold) };
-            vciRadDcan = new RadioButton { Dock = DockStyle.Fill, Text = "DCAN", ForeColor = TextPrimary, Font = MakeFont(Font, FontStyle.Bold) };
-            vciRadJ2534 = new RadioButton { Dock = DockStyle.Fill, Text = "J2534", ForeColor = TextPrimary, Font = MakeFont(Font, FontStyle.Bold) };
+            vciRadEnet = new RadioButton { Dock = DockStyle.Fill, Margin = Padding.Empty, Text = "ENET", Checked = true, ForeColor = TextPrimary, Font = MakeFont(Font, FontStyle.Bold) };
+            vciRadIcom = new RadioButton { Dock = DockStyle.Fill, Margin = Padding.Empty, Text = "ICOM", ForeColor = TextPrimary, Font = MakeFont(Font, FontStyle.Bold) };
+            vciRadDcan = new RadioButton { Dock = DockStyle.Fill, Margin = Padding.Empty, Text = "DCAN", ForeColor = TextPrimary, Font = MakeFont(Font, FontStyle.Bold) };
+            vciRadJ2534 = new RadioButton { Dock = DockStyle.Fill, Margin = Padding.Empty, Text = "J2534", ForeColor = TextPrimary, Font = MakeFont(Font, FontStyle.Bold) };
             EventHandler modeChanged = delegate { UpdateVciInputStates(); };
             vciRadEnet.CheckedChanged += modeChanged;
             vciRadIcom.CheckedChanged += modeChanged;
@@ -4181,7 +4183,7 @@ namespace Bridge.SfaPatch
             dcanRow.Controls.Add(new Panel { Dock = DockStyle.Fill }, 2, 0);
             cfgGrid.Controls.Add(dcanRow, 0, 3);
 
-            vciSuppressLossChk = new CheckBox { Dock = DockStyle.Fill, ForeColor = TextPrimary };
+            vciSuppressLossChk = new CheckBox { Dock = DockStyle.Fill, Margin = Padding.Empty, ForeColor = TextPrimary };
             cfgGrid.Controls.Add(vciSuppressLossChk, 0, 4);
             cfgCard.Controls.Add(cfgGrid);
             layout.Controls.Add(cfgCard, 0, 2);
