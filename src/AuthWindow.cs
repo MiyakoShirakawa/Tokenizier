@@ -977,9 +977,12 @@ namespace Bridge.IstaManualAuth
         private void ImportReplyFile(object sender, RoutedEventArgs e)
         {
             try {
+                string fileFilter = request.Kind == "FscActivate"
+                    ? Strings.Get("FilterFscReply")
+                    : (request.Kind == "VehicleOrder" ? Strings.Get("FilterVoReply") : Strings.Get("FilterReply"));
                 OpenFileDialog dialog = new OpenFileDialog {
                     Title = Strings.Get("StatusImportTitle"),
-                    Filter = request.Kind == "FscActivate" ? Strings.Get("FilterFscReply") : Strings.Get("FilterReply"),
+                    Filter = fileFilter,
                     Multiselect = request.Kind == "FscActivate" || request.Kind == "KdsOffline",
                     CheckFileExists = true
                 };

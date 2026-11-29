@@ -2,6 +2,15 @@
 
 本文件记录 `Tokenizier` 主干分支的主要功能演进与结构变更（基于 Keep a Changelog 规范）。
 
+## [2.2.0.0] - 2026-11-29
+
+### 新增 / Added
+- **13 模块 / 46 方法结构化 CIL 适配扩展**：在原有 11 模块基础上新增 `VehicleOrderOffline`（离线车辆配置单 FA/VO 导入）与 `ZgwOfflineRescue`（空白网关离线急救与 SVT/I-Level/模块列表注入），全部通过跨版本结构匹配与隔离 CLR/JIT 验签。
+- **FA / VO 车辆配置单编解码引擎（`VehicleOrderCodec`）**：支持 E-Sys XML、ISTA XML 与紧凑 FA 字符串双向解析、字段与选装码校验、改动实时差异统计（Diff），以及符合 ISTA Schema 的 XML / E-Sys XML 导出与存入车辆资料袋。
+- **空白网关离线急救引擎（`BlankGatewayRescue`）**：定义 `ista-blank-rescue/1` 严格 JSON 档案格式，支持 17 位车架号、车系、车型码、出厂/目标 I 级、ECU 十六进制地址及附加 VO / SVT XML 校验与打包，并接入 `PackageInspector`、`VehicleBagStore`、`VehicleBagFeeder`、`WatchFolderMonitor` 与 `AuthWindow`。
+- **VCI 连接环境与 SDP 数据包管理器（`VciConfigManager` / `SdpDataManager`）**：支持本机以太网卡（含 APIPA / ENET 就绪探测）、COM 串口、J2534 PassThru 驱动自检，以及 ENET / ICOM / DCAN / J2534 切换与掉线弹窗抑止；支持外部 `psdzdata` 挂载扫描（SWE 数量、体积与车系目录）及基于 TAL / SVT XML / 安全设码请求的缺包预检与清单导出，均具备首次触达原子备份与无损还原。
+- **5 标签页工作台「扩展（Tools）」与全量恢复闭环**：主窗体升级为 `工作台 / 验包 / 补丁 / 优化 / 扩展` 五标签扁平布局（保持 `620×580`），在「扩展」页内置 `连接 / 数据包 / 改配 / 急救` 四个子视图，三语（中/英/日）零截断；「补丁」页展示全部 13 模块矩阵，并在恢复时一并还原注册表优化、VCI 连接配置与外部 SDP 挂载。
+
 ## [2.1.0.0] - 2026-11-28
 
 ### 新增 / Added

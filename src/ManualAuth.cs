@@ -123,6 +123,24 @@ namespace Bridge.IstaManualAuth
             return Create("KdsOffline", requestJsonText, bytes, vin, fileName);
         }
 
+        internal static AuthRequest FromVehicleOrder(string requestJsonText, string vin17, string nativeFileName = null)
+        {
+            if (string.IsNullOrEmpty(requestJsonText)) return null;
+            byte[] bytes = Encoding.UTF8.GetBytes(requestJsonText);
+            string fileName = string.IsNullOrEmpty(nativeFileName) ? "VehicleOrderRequest.json" : Path.GetFileName(nativeFileName);
+            string vin = string.IsNullOrEmpty(vin17) ? string.Empty : vin17.Trim().ToUpperInvariant();
+            return Create("VehicleOrder", requestJsonText, bytes, vin, fileName);
+        }
+
+        internal static AuthRequest FromBlankRescue(string requestJsonText, string vin17, string nativeFileName = null)
+        {
+            if (string.IsNullOrEmpty(requestJsonText)) return null;
+            byte[] bytes = Encoding.UTF8.GetBytes(requestJsonText);
+            string fileName = string.IsNullOrEmpty(nativeFileName) ? "BlankGatewayRescueRequest.json" : Path.GetFileName(nativeFileName);
+            string vin = string.IsNullOrEmpty(vin17) ? string.Empty : vin17.Trim().ToUpperInvariant();
+            return Create("BlankGatewayRescue", requestJsonText, bytes, vin, fileName);
+        }
+
         private static AuthRequest FromFile(string path, string nativeFileName, string kind)
         {
             FileInfo file = new FileInfo(path);
@@ -1261,6 +1279,509 @@ namespace Bridge.IstaManualAuth
                 WorkbenchRuntimeStatus.RecordAutoFeed(vin17, "HddNavFsc");
             }
             return resultList;
+        }
+
+        public static object ReceiveVehicleOrderDto(object session, Type dtoType)
+        {
+            UserSettings settings = UserSettings.Load();
+            string watchDir = settings != null && settings.WatchEnabled ? settings.WatchDirectory : null;
+            return ExecuteVehicleOrderDto(session, dtoType, watchDir, new CaptureStore(CaptureStore.DefaultRoot),
+                delegate(AuthRequest value, CaptureStore store, Func<string, PreparedReply> prepare) {
+                    return Show(value, store, prepare, SessionCancellation(session));
+                });
+        }
+
+        internal static object ExecuteVehicleOrderDto(object session, Type dtoType, string watchDirectory, CaptureStore store, CaptureHandler capture)
+        {
+            if (dtoType == null) return null;
+            try {
+                CancellationToken cancellation = SessionCancellation(session);
+                cancellation.ThrowIfCancellationRequested();
+                string vin17 = SessionVin(session).Trim().ToUpperInvariant();
+
+                OfflineVehicleOrderData vo;
+                BlankRescueProfile rescue;
+                if (TryFindVehicleOrderFromBag(vin17, out vo, out rescue)) {
+                    WorkbenchRuntimeStatus.RecordAutoFeed(vin17, "VehicleOrder");
+                    return HydrateVehicleStateLayerDto(dtoType, vin17, vo, rescue);
+                }
+
+                if (TryFindVehicleOrderFromDirectory(watchDirectory, vin17, out vo, out rescue)) {
+                    if (rescue == null) rescue = TryFindBlankRescueFromBag(vin17);
+                    WorkbenchRuntimeStatus.RecordAutoFeed(vin17, "VehicleOrder");
+                    return HydrateVehicleStateLayerDto(dtoType, vin17, vo, rescue);
+                }
+
+                string requestJson = "{\"vin17\":\"" + EscapeJsonText(vin17) + "\",\"flow\":\"VehicleOrder\"}";
+                AuthRequest request = AuthRequest.FromVehicleOrder(requestJson, vin17);
+                if (request == null) return null;
+
+                Action verify = delegate {
+                    cancellation.ThrowIfCancellationRequested();
+                    request.Verify();
+                    if (!String.Equals(request.Vin, SessionVin(session), StringComparison.OrdinalIgnoreCase))
+                        throw new InvalidOperationException(Strings.Get("ErrReqVehicleMismatch"));
+                };
+                verify();
+
+                CaptureOutcome outcome = Collect(request, store, delegate(string text) {
+                    verify();
+                    BlankRescueProfile pairedRescue;
+                    OfflineVehicleOrderData parsedVo = ReplyAdapter.ParseVehicleOrder(request, text, out pairedRescue);
+                    return new PreparedReply { VehicleOrderData = parsedVo, BlankRescueData = pairedRescue };
+                }, capture);
+
+                try {
+                    verify();
+                    if (outcome.Reply == null || outcome.Reply.VehicleOrderData == null)
+                        throw new InvalidOperationException(Strings.Get("ErrReplyIncomplete"));
+                    BlankRescueProfile effectiveRescue = outcome.Reply.BlankRescueData ?? TryFindBlankRescueFromBag(vin17);
+                    DiscardQuietly(store, request, outcome.SessionDirectory);
+                    return HydrateVehicleStateLayerDto(dtoType, vin17, outcome.Reply.VehicleOrderData, effectiveRescue);
+                }
+                catch {
+                    store.Discard(request, outcome.SessionDirectory);
+                    throw;
+                }
+            }
+            catch (OperationCanceledException) { return null; }
+            catch (TimeoutException) { return null; }
+            catch (Exception) { return null; }
+        }
+
+        public static object ReceiveZgwRescueDto(object vehicle, Type dtoType)
+        {
+            UserSettings settings = UserSettings.Load();
+            string watchDir = settings != null && settings.WatchEnabled ? settings.WatchDirectory : null;
+            return ExecuteZgwRescueDto(vehicle, dtoType, watchDir, new CaptureStore(CaptureStore.DefaultRoot),
+                delegate(AuthRequest value, CaptureStore store, Func<string, PreparedReply> prepare) {
+                    return Show(value, store, prepare, CancellationToken.None);
+                });
+        }
+
+        internal static string NormalizeAssignedVehicleVin(string raw)
+        {
+            if (String.IsNullOrWhiteSpace(raw)) return String.Empty;
+            string norm = raw.Trim().ToUpperInvariant();
+            if (!BlankRescueProfile.IsValidVin17(norm)) return String.Empty;
+            bool allSame = true;
+            for (int i = 1; i < norm.Length; i++) {
+                if (norm[i] != norm[0]) {
+                    allSame = false;
+                    break;
+                }
+            }
+            return allSame ? String.Empty : norm;
+        }
+
+        internal static object ExecuteZgwRescueDto(object vehicle, Type dtoType, string watchDirectory, CaptureStore store, CaptureHandler capture)
+        {
+            if (dtoType == null) return null;
+            try {
+                string effectiveVin = NormalizeAssignedVehicleVin(ReadVinFromVehicle(vehicle));
+
+                if (!String.IsNullOrEmpty(effectiveVin)) {
+                    BlankRescueProfile profile = TryFindBlankRescueFromBag(effectiveVin);
+                    if (profile != null) {
+                        WorkbenchRuntimeStatus.RecordAutoFeed(effectiveVin, "BlankGatewayRescue");
+                        return HydrateVehicleStateLayerDto(dtoType, effectiveVin, TryParseEmbeddedVo(profile), profile);
+                    }
+
+                    profile = TryFindBlankRescueFromDirectory(watchDirectory, effectiveVin);
+                    if (profile != null) {
+                        WorkbenchRuntimeStatus.RecordAutoFeed(effectiveVin, "BlankGatewayRescue");
+                        return HydrateVehicleStateLayerDto(dtoType, effectiveVin, TryParseEmbeddedVo(profile), profile);
+                    }
+                }
+
+                string requestJson = "{\"vin17\":\"" + EscapeJsonText(effectiveVin) + "\",\"flow\":\"BlankGatewayRescue\"}";
+                AuthRequest request = AuthRequest.FromBlankRescue(requestJson, effectiveVin);
+                if (request == null) return null;
+
+                Action<string> verifyWithCaptured = delegate(string capturedVin) {
+                    request.Verify();
+                    string currentVin = NormalizeAssignedVehicleVin(ReadVinFromVehicle(vehicle));
+                    if (!String.IsNullOrEmpty(request.Vin)) {
+                        if (!String.Equals(request.Vin, currentVin, StringComparison.OrdinalIgnoreCase))
+                            throw new InvalidOperationException(Strings.Get("ErrReqVehicleMismatch"));
+                    } else if (!String.IsNullOrEmpty(currentVin)) {
+                        if (String.IsNullOrEmpty(capturedVin) || !String.Equals(currentVin, capturedVin, StringComparison.OrdinalIgnoreCase))
+                            throw new InvalidOperationException(Strings.Get("ErrReqVehicleMismatch"));
+                    }
+                };
+                verifyWithCaptured(null);
+
+                CaptureOutcome outcome = Collect(request, store, delegate(string text) {
+                    verifyWithCaptured(null);
+                    BlankRescueProfile parsed = ReplyAdapter.ParseBlankRescue(request, text);
+                    verifyWithCaptured(parsed.Vin17);
+                    return new PreparedReply { BlankRescueData = parsed };
+                }, capture);
+
+                try {
+                    if (outcome.Reply == null || outcome.Reply.BlankRescueData == null)
+                        throw new InvalidOperationException(Strings.Get("ErrReplyIncomplete"));
+                    BlankRescueProfile captured = outcome.Reply.BlankRescueData;
+                    verifyWithCaptured(captured.Vin17);
+                    try { VehicleBagStore.TrySaveVerifiedReply(captured.Vin17, "BlankGatewayRescue", captured.ToJson()); }
+                    catch (Exception) { }
+                    DiscardQuietly(store, request, outcome.SessionDirectory);
+                    return HydrateVehicleStateLayerDto(dtoType, captured.Vin17, TryParseEmbeddedVo(captured), captured);
+                }
+                catch {
+                    store.Discard(request, outcome.SessionDirectory);
+                    throw;
+                }
+            }
+            catch (OperationCanceledException) { return null; }
+            catch (TimeoutException) { return null; }
+            catch (Exception) { return null; }
+        }
+
+        public static string ResolveRescueBuildILevel(object vehicle, string configuredBuildILevel)
+        {
+            UserSettings settings = UserSettings.Load();
+            string watchDir = settings != null && settings.WatchEnabled ? settings.WatchDirectory : null;
+            return ExecuteResolveRescueBuildILevel(vehicle, configuredBuildILevel, watchDir);
+        }
+
+        internal static string ExecuteResolveRescueBuildILevel(object vehicle, string configuredBuildILevel, string watchDirectory)
+        {
+            if (!String.IsNullOrWhiteSpace(configuredBuildILevel)) return configuredBuildILevel;
+            try {
+                string vin17 = NormalizeAssignedVehicleVin(ReadVinFromVehicle(vehicle));
+                if (String.IsNullOrEmpty(vin17)) return configuredBuildILevel;
+                BlankRescueProfile profile = TryFindBlankRescueFromBag(vin17);
+                if (profile == null) {
+                    profile = TryFindBlankRescueFromDirectory(watchDirectory, vin17);
+                }
+                if (profile != null && BlankRescueProfile.IsValidILevel(profile.BuildILevel)) {
+                    return profile.BuildILevel;
+                }
+            }
+            catch (Exception) { }
+            return configuredBuildILevel;
+        }
+
+        private static string ReadVinFromVehicle(object vehicle)
+        {
+            if (vehicle == null) return String.Empty;
+            string vin;
+            if (NativeResultReader.TryReadString(vehicle, "VIN17", out vin) && !String.IsNullOrWhiteSpace(vin))
+                return vin.Trim().ToUpperInvariant();
+            if (NativeResultReader.TryReadString(vehicle, "VIN", out vin) && !String.IsNullOrWhiteSpace(vin))
+                return vin.Trim().ToUpperInvariant();
+            return String.Empty;
+        }
+
+        private static OfflineVehicleOrderData TryParseEmbeddedVo(BlankRescueProfile profile)
+        {
+            if (profile == null || String.IsNullOrWhiteSpace(profile.FaXml)) return null;
+            OfflineVehicleOrderData vo;
+            string errCode;
+            string errMsg;
+            return OfflineVehicleOrderParser.TryParseXml(profile.FaXml, out vo, out errCode, out errMsg) ? vo : null;
+        }
+
+        private static bool TryFindVehicleOrderFromBag(string vin17, out OfflineVehicleOrderData vo, out BlankRescueProfile rescue)
+        {
+            vo = null;
+            rescue = null;
+            if (!VehicleBagStore.IsValidVin17(vin17)) return false;
+            string[] files = VehicleBagStore.ListBagFiles(vin17);
+            if (files == null || files.Length == 0) return false;
+            return TryScanFilesForVehicleOrder(files, vin17, true, out vo, out rescue);
+        }
+
+        private static bool TryFindVehicleOrderFromDirectory(string directory, string vin17, out OfflineVehicleOrderData vo, out BlankRescueProfile rescue)
+        {
+            vo = null;
+            rescue = null;
+            string[] files = ListSafeDirectoryFiles(directory);
+            if (files.Length == 0) return false;
+            return TryScanFilesForVehicleOrder(files, vin17, false, out vo, out rescue);
+        }
+
+        private static BlankRescueProfile TryFindBlankRescueFromBag(string vin17)
+        {
+            if (!VehicleBagStore.IsValidVin17(vin17)) return null;
+            string[] files = VehicleBagStore.ListBagFiles(vin17);
+            if (files == null || files.Length == 0) return null;
+            return TryScanFilesForBlankRescue(files, vin17);
+        }
+
+        private static BlankRescueProfile TryFindBlankRescueFromDirectory(string directory, string vin17)
+        {
+            string[] files = ListSafeDirectoryFiles(directory);
+            if (files.Length == 0) return null;
+            return TryScanFilesForBlankRescue(files, vin17);
+        }
+
+        internal static string[] ListSafeDirectoryFiles(string directory)
+        {
+            if (String.IsNullOrWhiteSpace(directory)) return new string[0];
+            string trimmed = directory.Trim();
+            if (trimmed.StartsWith("\\\\", StringComparison.Ordinal) || trimmed.StartsWith("//", StringComparison.Ordinal))
+                return new string[0];
+            try {
+                string fullPath = Path.GetFullPath(trimmed);
+                if (fullPath.StartsWith("\\\\", StringComparison.Ordinal) || fullPath.StartsWith("//", StringComparison.Ordinal))
+                    return new string[0];
+                string root = Path.GetPathRoot(fullPath);
+                if (String.IsNullOrEmpty(root) || root.StartsWith("\\\\", StringComparison.Ordinal))
+                    return new string[0];
+                DriveInfo drive = new DriveInfo(root);
+                if (drive.DriveType == DriveType.Network) return new string[0];
+                if (!Directory.Exists(fullPath)) return new string[0];
+                EnsureNoReparseAncestors(fullPath);
+                DirectoryInfo di = new DirectoryInfo(fullPath);
+                if ((di.Attributes & FileAttributes.ReparsePoint) != 0) return new string[0];
+                return Directory.GetFiles(fullPath);
+            }
+            catch (Exception) {
+                return new string[0];
+            }
+        }
+
+        private static List<string> OrderCandidateFilesNewestFirst(string[] rawFiles)
+        {
+            List<KeyValuePair<string, DateTime>> entries = new List<KeyValuePair<string, DateTime>>(rawFiles.Length);
+            for (int i = 0; i < rawFiles.Length; i++) {
+                try {
+                    FileInfo fi = new FileInfo(rawFiles[i]);
+                    if (!fi.Exists || fi.Length <= 0 || fi.Length > BlankRescueProfile.MaxProfileBytes || (fi.Attributes & FileAttributes.ReparsePoint) != 0)
+                        continue;
+                    entries.Add(new KeyValuePair<string, DateTime>(fi.FullName, fi.LastWriteTimeUtc));
+                }
+                catch (Exception) { }
+            }
+            entries.Sort(delegate(KeyValuePair<string, DateTime> a, KeyValuePair<string, DateTime> b) {
+                int cmp = b.Value.CompareTo(a.Value);
+                if (cmp != 0) return cmp;
+                return String.Compare(Path.GetFileName(a.Key), Path.GetFileName(b.Key), StringComparison.OrdinalIgnoreCase);
+            });
+            List<string> ordered = new List<string>(entries.Count);
+            for (int i = 0; i < entries.Count; i++) ordered.Add(entries[i].Key);
+            return ordered;
+        }
+
+        private static bool TryScanFilesForVehicleOrder(string[] rawFiles, string vin17, bool allowVinlessXml, out OfflineVehicleOrderData vo, out BlankRescueProfile rescue)
+        {
+            vo = null;
+            rescue = null;
+            List<string> ordered = OrderCandidateFilesNewestFirst(rawFiles);
+            OfflineVehicleOrderData rescueEmbeddedVo = null;
+            BlankRescueProfile foundRescue = null;
+            int scanned = 0;
+            for (int i = 0; i < ordered.Count && scanned < 128; i++) {
+                string path = ordered[i];
+                string ext = Path.GetExtension(path);
+                bool isXml = String.Equals(ext, ".xml", StringComparison.OrdinalIgnoreCase);
+                bool isJson = String.Equals(ext, ".json", StringComparison.OrdinalIgnoreCase);
+                if (!isXml && !isJson) continue;
+                scanned++;
+                string text;
+                if (!TryReadBoundedText(path, BlankRescueProfile.MaxProfileBytes, isXml, out text)) continue;
+                if (isXml && vo == null) {
+                    string rootName;
+                    if (!OfflineVehicleOrderParser.IsVehicleOrderXmlRoot(text, out rootName)) continue;
+                    OfflineVehicleOrderData candidate;
+                    string errCode;
+                    string errMsg;
+                    if (!OfflineVehicleOrderParser.TryParseXml(text, out candidate, out errCode, out errMsg)) continue;
+                    if (!String.IsNullOrEmpty(candidate.Vin17)) {
+                        if (!String.Equals(candidate.Vin17, vin17, StringComparison.OrdinalIgnoreCase)) continue;
+                    } else if (!allowVinlessXml) {
+                        continue;
+                    }
+                    vo = candidate;
+                } else if (isJson && foundRescue == null) {
+                    BlankRescueProfile candidateRescue;
+                    string errCode;
+                    string errMsg;
+                    if (!BlankRescueProfile.TryParse(text, out candidateRescue, out errCode, out errMsg)) continue;
+                    if (!String.Equals(candidateRescue.Vin17, vin17, StringComparison.OrdinalIgnoreCase)) continue;
+                    foundRescue = candidateRescue;
+                    if (rescueEmbeddedVo == null) {
+                        rescueEmbeddedVo = TryParseEmbeddedVo(candidateRescue);
+                    }
+                }
+                if (vo != null && foundRescue != null) break;
+            }
+            if (vo == null) vo = rescueEmbeddedVo;
+            rescue = foundRescue;
+            return vo != null;
+        }
+
+        private static BlankRescueProfile TryScanFilesForBlankRescue(string[] rawFiles, string vin17)
+        {
+            List<string> ordered = OrderCandidateFilesNewestFirst(rawFiles);
+            int scanned = 0;
+            for (int i = 0; i < ordered.Count && scanned < 128; i++) {
+                string path = ordered[i];
+                if (!String.Equals(Path.GetExtension(path), ".json", StringComparison.OrdinalIgnoreCase)) continue;
+                scanned++;
+                string text;
+                if (!TryReadBoundedText(path, BlankRescueProfile.MaxProfileBytes, false, out text)) continue;
+                BlankRescueProfile candidate;
+                string errCode;
+                string errMsg;
+                if (!BlankRescueProfile.TryParse(text, out candidate, out errCode, out errMsg)) continue;
+                if (!String.Equals(candidate.Vin17, vin17, StringComparison.OrdinalIgnoreCase)) continue;
+                return candidate;
+            }
+            return null;
+        }
+
+        private static bool TryReadBoundedText(string path, int maxBytes, bool allowXmlFallback, out string text)
+        {
+            text = null;
+            try {
+                FileInfo fi = new FileInfo(path);
+                if (!fi.Exists || fi.Length <= 0 || fi.Length > maxBytes || (fi.Attributes & FileAttributes.ReparsePoint) != 0)
+                    return false;
+                byte[] bytes = File.ReadAllBytes(fi.FullName);
+                if (allowXmlFallback) {
+                    if (!OfflineVehicleOrderParser.TryDecodeXmlBytes(bytes, out text)) return false;
+                    return !String.IsNullOrWhiteSpace(text);
+                }
+                using (MemoryStream ms = new MemoryStream(bytes, false))
+                using (StreamReader sr = new StreamReader(ms, new UTF8Encoding(false, true), true)) {
+                    text = sr.ReadToEnd();
+                }
+                return !String.IsNullOrWhiteSpace(text);
+            }
+            catch (Exception) {
+                return false;
+            }
+        }
+
+        internal static object HydrateVehicleStateLayerDto(Type dtoType, string vin17, OfflineVehicleOrderData vo, BlankRescueProfile rescue)
+        {
+            if (dtoType == null) return null;
+            object dto = Activator.CreateInstance(dtoType);
+            WriteMemberValue(dto, "Vin", vin17 ?? String.Empty);
+            WriteMemberValue(dto, "LastUpdateDate", DateTime.UtcNow);
+
+            string series = vo != null ? vo.Series : (rescue != null ? rescue.Series : String.Empty);
+            string typeKey = vo != null ? vo.TypeKey : (rescue != null ? rescue.TypeKey : String.Empty);
+
+            PropertyInfo modelKeyProp = dtoType.GetProperty("ModelKeyInformation", BindingFlags.Instance | BindingFlags.Public);
+            if (modelKeyProp != null && modelKeyProp.CanWrite && (!String.IsNullOrEmpty(series) || !String.IsNullOrEmpty(typeKey))) {
+                object modelKeyObj = Activator.CreateInstance(modelKeyProp.PropertyType);
+                WriteMemberValue(modelKeyObj, "ESeries", series);
+                WriteMemberValue(modelKeyObj, "BaseModelKey", typeKey);
+                WriteMemberValue(modelKeyObj, "ModelKey", typeKey);
+                modelKeyProp.SetValue(dto, modelKeyObj, null);
+            }
+
+            if (rescue != null && !String.IsNullOrEmpty(rescue.BuildILevel)) {
+                PropertyInfo baseDataProp = dtoType.GetProperty("BaseData", BindingFlags.Instance | BindingFlags.Public);
+                if (baseDataProp != null && baseDataProp.CanWrite) {
+                    object baseDataObj = Activator.CreateInstance(baseDataProp.PropertyType);
+                    PropertyInfo iLevelProp = baseDataProp.PropertyType.GetProperty("ILevel", BindingFlags.Instance | BindingFlags.Public);
+                    if (iLevelProp != null && iLevelProp.CanWrite) {
+                        object iLevelObj = Activator.CreateInstance(iLevelProp.PropertyType);
+                        WriteMemberValue(iLevelObj, "ILevelExworks", rescue.BuildILevel);
+                        WriteMemberValue(iLevelObj, "ILevel", String.IsNullOrEmpty(rescue.TargetILevel) ? rescue.BuildILevel : rescue.TargetILevel);
+                        WriteMemberValue(iLevelObj, "Source", "OFFLINE_RESCUE");
+                        iLevelProp.SetValue(baseDataObj, iLevelObj, null);
+                    }
+                    baseDataProp.SetValue(dto, baseDataObj, null);
+                }
+            }
+
+            PropertyInfo seDataProp = dtoType.GetProperty("SpecialEquipmentData", BindingFlags.Instance | BindingFlags.Public);
+            if (vo != null && seDataProp != null && seDataProp.CanWrite) {
+                object seDataObj = Activator.CreateInstance(seDataProp.PropertyType);
+                PropertyInfo seListProp = seDataProp.PropertyType.GetProperty("SpecialEquipments", BindingFlags.Instance | BindingFlags.Public);
+                if (seListProp != null && seListProp.CanWrite && seListProp.PropertyType.IsGenericType) {
+                    Type itemType = seListProp.PropertyType.GetGenericArguments()[0];
+                    System.Collections.IList seList = (System.Collections.IList)Activator.CreateInstance(seListProp.PropertyType);
+                    for (int i = 0; i < vo.Options.Count; i++) {
+                        string sa = vo.Options[i];
+                        string saCode = sa.Length == 3 ? ("0" + sa) : (sa.StartsWith("0", StringComparison.Ordinal) ? sa : ("0" + sa));
+                        seList.Add(CreateSpecialEquipmentDto(itemType, "S", saCode));
+                    }
+                    for (int i = 0; i < vo.EWords.Count; i++) {
+                        seList.Add(CreateSpecialEquipmentDto(itemType, "E", vo.EWords[i]));
+                    }
+                    for (int i = 0; i < vo.HoWords.Count; i++) {
+                        seList.Add(CreateSpecialEquipmentDto(itemType, "H", vo.HoWords[i]));
+                    }
+                    if (!String.IsNullOrEmpty(vo.Zeitkriterium)) {
+                        seList.Add(CreateSpecialEquipmentDto(itemType, "F", vo.Zeitkriterium));
+                    }
+                    if (!String.IsNullOrEmpty(vo.PaintCode)) {
+                        seList.Add(CreateSpecialEquipmentDto(itemType, "L", vo.PaintCode));
+                    }
+                    if (!String.IsNullOrEmpty(vo.Upholstery)) {
+                        seList.Add(CreateSpecialEquipmentDto(itemType, "P", vo.Upholstery));
+                    }
+                    seListProp.SetValue(seDataObj, seList, null);
+                }
+                seDataProp.SetValue(dto, seDataObj, null);
+            }
+
+            PropertyInfo ecuDataProp = dtoType.GetProperty("EcuData", BindingFlags.Instance | BindingFlags.Public);
+            if (ecuDataProp != null && ecuDataProp.CanWrite) {
+                object ecuDataObj = Activator.CreateInstance(ecuDataProp.PropertyType);
+                PropertyInfo ecusProp = ecuDataProp.PropertyType.GetProperty("Ecus", BindingFlags.Instance | BindingFlags.Public);
+                if (ecusProp != null && ecusProp.CanWrite && ecusProp.PropertyType.IsGenericType) {
+                    Type ecuDtoType = ecusProp.PropertyType.GetGenericArguments()[0];
+                    System.Collections.IList ecuList = (System.Collections.IList)Activator.CreateInstance(ecusProp.PropertyType);
+                    if (rescue != null) {
+                        IList<int> addrs = rescue.ResolveEffectiveEcuAddresses();
+                        IDictionary<int, IList<string>> svkMap = rescue.ResolveEffectiveSvkMap();
+                        IDictionary<int, string> variants = rescue.ResolveEffectiveEcuVariants();
+                        PropertyInfo svksProp = ecuDtoType.GetProperty("Svks", BindingFlags.Instance | BindingFlags.Public);
+                        Type svkDtoType = svksProp != null && svksProp.PropertyType.IsGenericType ? svksProp.PropertyType.GetGenericArguments()[0] : null;
+                        for (int i = 0; i < addrs.Count; i++) {
+                            int addr = addrs[i];
+                            object ecuObj = Activator.CreateInstance(ecuDtoType);
+                            WriteMemberValue(ecuObj, "EcuAddressDecimal", addr.ToString(CultureInfo.InvariantCulture));
+                            string variant;
+                            if (variants.TryGetValue(addr, out variant) && !String.IsNullOrEmpty(variant)) {
+                                WriteMemberValue(ecuObj, "SgbdVar", variant);
+                            }
+                            WriteMemberValue(ecuObj, "InstalledCurrent", true);
+                            WriteMemberValue(ecuObj, "InstalledDOM", true);
+                            IList<string> sgbms;
+                            if (svksProp != null && svkDtoType != null && svkMap.TryGetValue(addr, out sgbms) && sgbms != null && sgbms.Count > 0) {
+                                System.Collections.IList svkList = (System.Collections.IList)Activator.CreateInstance(svksProp.PropertyType);
+                                for (int j = 0; j < sgbms.Count; j++) {
+                                    string[] parts = sgbms[j].Split('-');
+                                    if (parts.Length != 3) continue;
+                                    object svkObj = Activator.CreateInstance(svkDtoType);
+                                    WriteMemberValue(svkObj, "ProcessClassName", parts[0]);
+                                    WriteMemberValue(svkObj, "SgbmIdentifier", parts[1]);
+                                    WriteMemberValue(svkObj, "Version", parts[2]);
+                                    svkList.Add(svkObj);
+                                }
+                                if (svkList.Count > 0) {
+                                    svksProp.SetValue(ecuObj, svkList, null);
+                                    WriteMemberValue(ecuObj, "AmountOfSVKs", svkList.Count);
+                                }
+                            }
+                            ecuList.Add(ecuObj);
+                        }
+                    }
+                    ecusProp.SetValue(ecuDataObj, ecuList, null);
+                }
+                ecuDataProp.SetValue(dto, ecuDataObj, null);
+            }
+
+            return dto;
+        }
+
+        private static object CreateSpecialEquipmentDto(Type itemType, string category, string code)
+        {
+            object item = Activator.CreateInstance(itemType);
+            WriteMemberValue(item, "Category", category);
+            WriteMemberValue(item, "Code", code);
+            WriteMemberValue(item, "InstalledCurrent", true);
+            WriteMemberValue(item, "InstalledDOM", false);
+            return item;
         }
 
         private static string ReadVinFromLogic(object logic)

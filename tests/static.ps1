@@ -1,12 +1,18 @@
-﻿$ErrorActionPreference = 'Stop'
+﻿[CmdletBinding()]
+param(
+    [string]$OriginalBin = '',
+    [string]$SessionSource = ''
+)
+$ErrorActionPreference = 'Stop'
 $projectPath = Split-Path -Parent $PSScriptRoot
 $compilerPath = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
 $toolPath = Join-Path $projectPath 'tools\PatchRoutesTests.exe'
 & $compilerPath /nologo /target:exe /platform:x64 /warnaserror+ ('/out:' + $toolPath) ('/reference:' + (Join-Path $projectPath 'tools\Mono.Cecil.dll')) (Join-Path $PSScriptRoot 'PatchRoutesTests.cs') (Join-Path $PSScriptRoot 'ProtectionRouteTests.cs')
 if ($LASTEXITCODE -ne 0) { throw 'Static route test compilation failed.' }
-$originalVehicle = Join-Path $projectPath 'inputs\originals\RheingoldVehicleCommunication.dll'
-$originalSession = Join-Path $projectPath 'inputs\RheingoldSessionController.dll'
-$originalProgramming = Join-Path $projectPath 'inputs\originals\RheingoldProgramming.dll'
+$resolvedOrigBin = if ($OriginalBin) { $OriginalBin } else { Join-Path $projectPath 'inputs\originals' }
+$originalVehicle = Join-Path $resolvedOrigBin 'RheingoldVehicleCommunication.dll'
+$originalSession = if ($SessionSource) { $SessionSource } else { Join-Path $projectPath 'inputs\RheingoldSessionController.dll' }
+$originalProgramming = Join-Path $resolvedOrigBin 'RheingoldProgramming.dll'
 $manifest = Get-Content (Join-Path $projectPath 'dist\package.json') -Raw | ConvertFrom-Json
 foreach ($original in @($originalVehicle, $originalSession, $originalProgramming)) {
     $name = Split-Path -Leaf $original

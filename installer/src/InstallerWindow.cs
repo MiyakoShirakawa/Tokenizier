@@ -18,8 +18,8 @@ using Bridge.IstaManualAuth;
 
 [assembly: AssemblyTitle("ISTA离线工作台")]
 [assembly: AssemblyProduct("ISTA离线工作台")]
-[assembly: AssemblyVersion("2.1.0.0")]
-[assembly: AssemblyFileVersion("2.1.0.0")]
+[assembly: AssemblyVersion("2.2.0.0")]
+[assembly: AssemblyFileVersion("2.2.0.0")]
 
 namespace Bridge.SfaPatch
 {
@@ -75,6 +75,11 @@ namespace Bridge.SfaPatch
                 case "TabVerify": zh = "验包"; en = "Verify"; ja = "検証"; break;
                 case "TabPatch": zh = "补丁"; en = "Patch"; ja = "パッチ"; break;
                 case "TabOptimize": zh = "优化"; en = "Optimize"; ja = "最適化"; break;
+                case "TabTools": zh = "扩展"; en = "Tools"; ja = "拡張"; break;
+                case "TabExtVci": zh = "连接"; en = "VCI"; ja = "接続"; break;
+                case "TabExtSdp": zh = "数据包"; en = "SDP"; ja = "データ"; break;
+                case "TabExtVo": zh = "改配"; en = "FA / VO"; ja = "構成変更"; break;
+                case "TabExtRescue": zh = "急救"; en = "Rescue"; ja = "GW復旧"; break;
 
                 case "LaunchIstaBtn": zh = "启动 ISTA"; en = "Launch ISTA"; ja = "ISTA を起動"; break;
                 case "BagTitle": zh = "车辆资料袋"; en = "Vehicle Bags"; ja = "車両バッグ"; break;
@@ -147,7 +152,7 @@ namespace Bridge.SfaPatch
 
                 case "DeployChkOpt": zh = "同步启用 4 组常规离线优化"; en = "Also enable 4 standard optimizations"; ja = "4種の基本最適化を同時に適用"; break;
                 case "DeployChkShortcut": zh = "创建桌面快捷方式"; en = "Create desktop shortcut"; ja = "デスクトップにショートカット作成"; break;
-                case "DeployChkRestoreOpt": zh = "恢复时同步还原注册表优化"; en = "Also restore registry optimizations"; ja = "復元時にレジストリ最適化も戻す"; break;
+                case "DeployChkRestoreOpt": zh = "恢复时同步还原优化与连接数据配置"; en = "Also restore optimizations, VCI & SDP"; ja = "復元時に最適化・接続・データ設定も戻す"; break;
                 case "StatusUpgradeReady": zh = "检测到新版补丁，可直接更新。"; en = "Update available; ready to upgrade."; ja = "新しいパッチへ更新できます。"; break;
 
                 case "Mod_SecureTokenAuto": zh = "ECU 自动令牌"; en = "Auto ECU Token"; ja = "ECU 自動トークン"; break;
@@ -161,6 +166,8 @@ namespace Bridge.SfaPatch
                 case "Mod_FscImport": zh = "FSC / SWT 导入"; en = "FSC / SWT Import"; ja = "FSC / SWT 取込"; break;
                 case "Mod_KdsOffline": zh = "KDS 离线防盗"; en = "KDS Offline"; ja = "KDS オフライン"; break;
                 case "Mod_HddNavFsc": zh = "HDD 导航 FSC"; en = "HDD Nav FSC"; ja = "HDD ナビ FSC"; break;
+                case "Mod_VehicleOrderOffline": zh = "配置单导入"; en = "VO Import"; ja = "VO 取込"; break;
+                case "Mod_ZgwOfflineRescue": zh = "网关离线急救"; en = "GW Rescue"; ja = "GW 復旧"; break;
 
                 case "OptEnetTitle": zh = "ENET 网线编程解锁"; en = "Enable ENET Programming"; ja = "ENET ケーブルプログラミング有効化"; break;
                 case "OptQuickTitle": zh = "显示隐藏安全与 FSC 入口"; en = "Show Hidden Security & FSC Actions"; ja = "非表示の安全・FSC メニュー表示"; break;
@@ -250,6 +257,8 @@ namespace Bridge.SfaPatch
                 case "BagPill_Ecu": zh = "证书"; en = "Cert"; ja = "ECU"; break;
                 case "BagPill_Fsc": zh = "FSC"; en = "FSC"; ja = "FSC"; break;
                 case "BagPill_X509": zh = "X509"; en = "X509"; ja = "X509"; break;
+                case "BagPill_Vo": zh = "配置"; en = "VO"; ja = "VO"; break;
+                case "BagPill_Rescue": zh = "急救"; en = "Rescue"; ja = "復旧"; break;
 
                 case "PkgKind_Unknown": zh = "未识别类型"; en = "Unknown"; ja = "不明な形式"; break;
                 case "PkgKind_SfaToken": zh = "SFA 整车/功能令牌"; en = "SFA Token Package"; ja = "SFA トークンパッケージ"; break;
@@ -262,6 +271,8 @@ namespace Bridge.SfaPatch
                 case "PkgKind_KdsOffline": zh = "KDS 离线防盗响应"; en = "KDS Offline"; ja = "KDS オフライン応答"; break;
                 case "PkgKind_X509Certificate": zh = "X.509 数字证书"; en = "X.509 Certificate"; ja = "X.509 証明書"; break;
                 case "PkgKind_IbacActivationCode": zh = "15 位 IBAC 激活码"; en = "15-Digit IBAC Code"; ja = "15桁 IBAC 有効化コード"; break;
+                case "PkgKind_VehicleOrderXml": zh = "车辆配置单"; en = "Vehicle Order"; ja = "車両オーダー"; break;
+                case "PkgKind_BlankGatewayRescue": zh = "网关离线急救档案"; en = "Gateway Rescue Profile"; ja = "ゲートウェイ復旧プロファイル"; break;
 
                 case "PkgCert_NotApplicable": zh = "无"; en = "None"; ja = "なし"; break;
                 case "PkgCert_Valid": zh = "有效"; en = "Valid"; ja = "有効"; break;
@@ -365,6 +376,142 @@ namespace Bridge.SfaPatch
                 case "WarnPkgCertSoon": zh = "证书“{0}”将在 {1} 天内过期（{2}）。"; en = "Certificate '{0}' expires within {1} days ({2})."; ja = "証明書「{0}」は {1} 日以内に期限切れとなります（{2}）。"; break;
                 case "WarnPkgCertUnparsed": zh = "未能解析部分证书信息（{0}）。"; en = "Could not inspect certificate details ({0})."; ja = "証明書情報（{0}）の一部を読み取れませんでした。"; break;
                 case "WarnPkgIbacSoon": zh = "IBAC 激活码将在 {0} 天内过期（{1}）。"; en = "IBAC code expires within {0} days ({1})."; ja = "IBAC コードは {0} 日以内に期限切れとなります（{1}）。"; break;
+                case "WarnPkgVoNoVin": zh = "车辆配置单未包含车架号，导入资料袋前请填写车架号。"; en = "Vehicle order has no embedded VIN; enter a VIN before saving."; ja = "車両オーダーに車台番号が含まれていません。保存前に車台番号を入力してください。"; break;
+
+                case "ErrVoEmpty": zh = "车辆配置单内容为空。"; en = "Vehicle order content is empty."; ja = "車両オーダーが空です。"; break;
+                case "ErrVoTooLarge": zh = "车辆配置单超过 1 MB 上限。"; en = "Vehicle order exceeds the 1 MB limit."; ja = "車両オーダーが 1 MB 上限を超えています。"; break;
+                case "ErrVoInvalid": zh = "车辆配置单格式无效或缺少必填字段。"; en = "Vehicle order format is invalid or incomplete."; ja = "車両オーダーの形式が不正または必須項目が不足しています。"; break;
+                case "ErrVoVinInvalid": zh = "车辆配置单中的 17 位车架号格式无效。"; en = "Vehicle order contains an invalid 17-char VIN."; ja = "車両オーダー内の17桁車台番号が不正です。"; break;
+
+                case "ErrRescueEmpty": zh = "急救档案内容为空。"; en = "Rescue profile is empty."; ja = "復旧プロファイルが空です。"; break;
+                case "ErrRescueTooLarge": zh = "急救档案超过 2 MB 上限。"; en = "Rescue profile exceeds the 2 MB limit."; ja = "復旧プロファイルが 2 MB 上限を超えています。"; break;
+                case "ErrRescueJsonInvalid": zh = "急救档案格式无效。"; en = "Rescue profile syntax is invalid."; ja = "復旧プロファイルの形式が不正です。"; break;
+                case "ErrRescueSchema": zh = "不支持的急救档案格式标识。"; en = "Unsupported rescue profile schema."; ja = "未対応の復旧プロファイル形式です。"; break;
+                case "ErrRescueVinInvalid": zh = "请输入有效的 17 位车架号。"; en = "Enter a valid 17-char VIN."; ja = "有効な17桁車台番号を入力してください。"; break;
+                case "ErrRescueSeriesInvalid": zh = "请输入有效的车系代码（如 G20）。"; en = "Enter a valid series code (e.g. G20)."; ja = "有効な車系コード（例：G20）を入力してください。"; break;
+                case "ErrRescueTypeKeyInvalid": zh = "请输入有效的 4 位车型码（如 5U91）。"; en = "Enter a valid 4-char type key (e.g. 5U91)."; ja = "有効な4桁型式コード（例：5U91）を入力してください。"; break;
+                case "ErrRescueILevelInvalid": zh = "请输入有效的出厂 I 级（如 S18A-24-07-530）。"; en = "Enter a valid build I-Level (e.g. S18A-24-07-530)."; ja = "有効な出荷 I-Level（例：S18A-24-07-530）を入力してください。"; break;
+                case "ErrRescueTargetILevelInvalid": zh = "目标 I 级格式无效。"; en = "Target I-Level format is invalid."; ja = "目標 I-Level の形式が不正です。"; break;
+                case "ErrRescueEcuListInvalid": zh = "模块十六进制地址格式无效（如 10, 12, 40）。"; en = "Invalid ECU hex address (e.g. 10, 12, 40)."; ja = "ECU 16進アドレスの形式が不正です（例：10, 12, 40）。"; break;
+                case "ErrRescueSvkInvalid": zh = "附加的软件版本列表格式无效。"; en = "Attached software version list is invalid."; ja = "添付されたソフトウェアバージョン一覧が不正です。"; break;
+                case "ErrRescueFaXmlInvalid": zh = "附加的配置单 XML 格式无效。"; en = "Attached vehicle order XML is invalid."; ja = "添付された車両オーダー XML が不正です。"; break;
+                case "ErrRescueFaVinMismatch": zh = "附加配置单中的车架号与当前填写不一致。"; en = "Attached vehicle order VIN does not match the entered VIN."; ja = "添付された車両オーダーの車台番号が入力値と一致しません。"; break;
+                case "ErrRescueSvtXmlInvalid": zh = "附加的 SVT XML 格式无效。"; en = "Attached SVT XML is invalid."; ja = "添付された SVT XML が不正です。"; break;
+
+                case "VciEnvTitle": zh = "当前连接环境"; en = "Connection Environment"; ja = "現在の接続環境"; break;
+                case "VciModeLabel": zh = "连接方式"; en = "Connection Mode"; ja = "接続方式"; break;
+                case "VciHostLabel": zh = "主机地址"; en = "Host"; ja = "ホスト"; break;
+                case "VciPortLabel": zh = "端口"; en = "Port"; ja = "ポート"; break;
+                case "VciComLabel": zh = "串口"; en = "COM Port"; ja = "COMポート"; break;
+                case "VciSuppressLoss": zh = "抑制掉线弹窗"; en = "Mute VCI disconnect popup"; ja = "接続切断ポップアップを抑止"; break;
+                case "VciCheckBtn": zh = "自检"; en = "Check"; ja = "点検"; break;
+                case "VciApplyBtn": zh = "应用"; en = "Apply"; ja = "適用"; break;
+                case "VciRestoreBtn": zh = "还原"; en = "Restore"; ja = "復元"; break;
+                case "VciModeUnknown": zh = "未配置"; en = "Unconfigured"; ja = "未設定"; break;
+                case "VciChecked": zh = "✓ 环境检查完成"; en = "✓ Environment inspected"; ja = "✓ 環境点検が完了しました"; break;
+                case "VciApplied": zh = "✓ 已应用连接配置"; en = "✓ VCI configuration applied"; ja = "✓ 接続設定を適用しました"; break;
+                case "VciRestored": zh = "✓ 已还原连接配置（{0} 项）"; en = "✓ Restored VCI config ({0} items)"; ja = "✓ 接続設定を復元しました（{0} 件）"; break;
+                case "VciEnvModeLine": zh = "当前模式：{0}  |  接口：{1}  |  EDIABAS.INI：{2}"; en = "Mode: {0}  |  Interface: {1}  |  EDIABAS.INI: {2}"; ja = "モード：{0}  |  IF：{1}  |  EDIABAS.INI：{2}"; break;
+                case "VciEnvNicLine": zh = "以太网卡：{0}"; en = "Ethernet NICs: {0}"; ja = "有線LAN：{0}"; break;
+                case "VciEnvComLine": zh = "可用串口：{0}"; en = "COM Ports: {0}"; ja = "利用可能 COM：{0}"; break;
+                case "VciEnvPtLine": zh = "J2534 驱动：{0}"; en = "J2534 Drivers: {0}"; ja = "J2534 ドライバ：{0}"; break;
+                case "VciNoneDetected": zh = "无"; en = "None"; ja = "なし"; break;
+                case "VciReadyTag": zh = "就绪"; en = "Ready"; ja = "準備完了"; break;
+                case "VciMissingTag": zh = "缺失"; en = "Missing"; ja = "未検出"; break;
+                case "ErrVciNeedIsta": zh = "请先在「补丁」页选择有效的 ISTA 目录。"; en = "Select a valid ISTA directory on the Patch tab first."; ja = "先に「パッチ」タブで ISTA フォルダを選択してください。"; break;
+                case "ErrVciEdiabasMissing": zh = "未找到 EDIABAS.INI，请确认 ISTA 目录完整。"; en = "EDIABAS.INI not found in the selected ISTA directory."; ja = "EDIABAS.INI が見つかりません。"; break;
+                case "ErrVciInvalidParam": zh = "连接参数无效，请检查主机地址、端口或串口号。"; en = "Invalid connection parameters; check host, port, or COM port."; ja = "接続設定が不正です。ホスト・ポート・COM 番号を確認してください。"; break;
+                case "ErrVciFailed": zh = "连接配置操作失败，请关闭 ISTA 并检查权限。"; en = "VCI operation failed; close ISTA and check permissions."; ja = "接続設定の適用・復元に失敗しました。権限を確認してください。"; break;
+
+                case "SdpStatusTitle": zh = "PSdZData 数据库状态"; en = "PSdZData Status"; ja = "PSdZData 状態"; break;
+                case "SdpBadgeExternal": zh = "外部挂载"; en = "External"; ja = "外部マウント"; break;
+                case "SdpBadgeBuiltin": zh = "内置目录"; en = "Built-in"; ja = "標準配置"; break;
+                case "SdpBadgeMissing": zh = "未检测到"; en = "Missing"; ja = "未検出"; break;
+                case "SdpStatsLine": zh = "SWE：{0} 个（{1}） · 车系目录：{2}"; en = "SWE: {0} ({1}) · MainSeries: {2}"; ja = "SWE：{0} 件（{1}） · 車系：{2}"; break;
+                case "SdpBrowseTitle": zh = "选择外部 psdzdata 目录或其上级目录"; en = "Select external psdzdata folder or its parent"; ja = "外部 psdzdata または親フォルダを選択"; break;
+                case "SdpBrowseBtn": zh = "选择"; en = "Browse"; ja = "参照"; break;
+                case "SdpMountBtn": zh = "挂载"; en = "Mount"; ja = "マウント"; break;
+                case "SdpRestoreBtn": zh = "还原"; en = "Restore"; ja = "復元"; break;
+                case "SdpMounted": zh = "✓ 已挂载外部数据包"; en = "✓ External PSdZData mounted"; ja = "✓ 外部データをマウントしました"; break;
+                case "SdpRestored": zh = "✓ 已还原默认数据包路径"; en = "✓ Restored default PSdZData path"; ja = "✓ 既定データパスを復元しました"; break;
+                case "SdpCheckTitle": zh = "缺包预检"; en = "SWE Pre-Check"; ja = "欠損 SWE 点検"; break;
+                case "SdpSelectPlanBtn": zh = "选择计划"; en = "Select Plan"; ja = "計画選択"; break;
+                case "SdpExportBtn": zh = "导出清单"; en = "Export"; ja = "一覧保存"; break;
+                case "SdpPlanFilter": zh = "措施计划 / SVT / 设码请求 (*.xml;*.json)|*.xml;*.json|所有文件 (*.*)|*.*"; en = "Plan / SVT / Coding Request (*.xml;*.json)|*.xml;*.json|All Files (*.*)|*.*"; ja = "計画 / SVT / コーディング (*.xml;*.json)|*.xml;*.json|すべてのファイル (*.*)|*.*"; break;
+                case "SdpExportFilter": zh = "文本清单 (*.txt)|*.txt|JSON 报告 (*.json)|*.json"; en = "Text Report (*.txt)|*.txt|JSON Report (*.json)|*.json"; ja = "テキスト (*.txt)|*.txt|JSON (*.json)|*.json"; break;
+                case "SdpCheckEmpty": zh = "未选择措施计划或 SVT 文件"; en = "No plan or SVT selected"; ja = "計画ファイル未選択"; break;
+                case "SdpCheckComplete": zh = "✓ 完整 · {0}/{1} 就绪"; en = "✓ Complete · {0}/{1} present"; ja = "✓ 完備 · {0}/{1} 存在"; break;
+                case "SdpCheckMissing": zh = "! 缺失 {0} 项 · 已就绪 {1}/{2}"; en = "! {0} missing · {1}/{2} present"; ja = "! 欠損 {0} 件 · 存在 {1}/{2}"; break;
+                case "SdpExported": zh = "✓ 已导出缺包清单"; en = "✓ Missing list exported"; ja = "✓ 欠損一覧を保存しました"; break;
+                case "SdpRepFileLbl": zh = "计划文件"; en = "Plan File"; ja = "計画ファイル"; break;
+                case "SdpRepKindLbl": zh = "文件类型"; en = "Plan Type"; ja = "計画種別"; break;
+                case "SdpRepDirLbl": zh = "数据目录"; en = "SWE Folder"; ja = "SWE フォルダ"; break;
+                case "SdpRepMissingHdr": zh = "缺失项目（{0} 项）："; en = "Missing items ({0}):"; ja = "欠損項目（{0} 件）："; break;
+                case "SdpRepAllReady": zh = "所需软件包均已齐全。"; en = "All required software files are present."; ja = "必要なデータファイルはすべて揃っています。"; break;
+                case "SdpPlanKind_TalXml": zh = "编程措施计划 (TAL)"; en = "Measures Plan (TAL)"; ja = "措置計画 (TAL)"; break;
+                case "SdpPlanKind_SvtXml": zh = "车辆目标配置 (SVT)"; en = "Vehicle Targets (SVT)"; ja = "目標構成 (SVT)"; break;
+                case "SdpPlanKind_SecureCodingJson": zh = "安全设码请求"; en = "Secure Coding Request"; ja = "セキュアコーディング要求"; break;
+                case "SdpPlanKind_Unknown": zh = "未识别格式"; en = "Unknown Format"; ja = "不明な形式"; break;
+                case "ErrSdpPathEmpty": zh = "请先选择外部数据包目录。"; en = "Select an external PSdZData directory first."; ja = "外部データフォルダを選択してください。"; break;
+                case "ErrSdpNetworkPath": zh = "不支持网络路径或映射盘，请选择本地目录。"; en = "Network paths are not supported; choose a local folder."; ja = "ネットワークパスは非対応です。ローカルフォルダを指定してください。"; break;
+                case "ErrSdpPathInvalid": zh = "数据包路径格式无效。"; en = "PSdZData path is invalid."; ja = "データパスが正しくありません。"; break;
+                case "ErrSdpDriveRoot": zh = "不能直接挂载磁盘根目录，请选择子文件夹。"; en = "Drive roots cannot be mounted; select a subfolder."; ja = "ドライブ直下は指定できません。サブフォルダを選択してください。"; break;
+                case "ErrSdpNotFound": zh = "指定的目录不存在。"; en = "Selected directory does not exist."; ja = "指定されたフォルダが存在しません。"; break;
+                case "ErrSdpReparse": zh = "不支持符号链接或联接目录。"; en = "Symbolic links and junctions are not supported."; ja = "リンクやジャンクションは指定できません。"; break;
+                case "ErrSdpSystemDir": zh = "不能选择系统目录作为数据包路径。"; en = "System directories cannot be used."; ja = "システムフォルダは指定できません。"; break;
+                case "ErrSdpInsideIsta": zh = "外部数据包目录不能位于 ISTA 目录内。"; en = "External directory cannot be inside the ISTA root."; ja = "外部データフォルダは ISTA フォルダ外に配置してください。"; break;
+                case "ErrSdpMissingMarkers": zh = "目录中未找到有效的 psdzdata 结构（需含 swe / mainseries / kiswb）。"; en = "Valid psdzdata structure not found (needs swe / mainseries / kiswb)."; ja = "有効な psdzdata 構成が見つかりません。"; break;
+                case "ErrSdpCheckFailed": zh = "未能解析所选计划文件，请确认为有效 TAL / SVT XML 或设码请求。"; en = "Could not parse plan file; provide a valid TAL / SVT XML or coding request."; ja = "計画ファイルを解析できませんでした。有効な TAL / SVT / コーディング要求を指定してください。"; break;
+
+                case "VoLoadBtn": zh = "读取文件"; en = "Load File"; ja = "ファイル読込"; break;
+                case "VoPasteBtn": zh = "粘贴解析"; en = "Paste"; ja = "貼付解析"; break;
+                case "VoSaveBagBtn": zh = "存资料袋"; en = "Save Bag"; ja = "バッグ保存"; break;
+                case "VoSaveIstaBtn": zh = "导出 ISTA"; en = "Save ISTA"; ja = "ISTA保存"; break;
+                case "VoSaveEsysBtn": zh = "导出 E-Sys"; en = "Save E-Sys"; ja = "E-Sys保存"; break;
+                case "VoFileFilter": zh = "配置单文件 (*.xml;*.fa;*.txt)|*.xml;*.fa;*.txt|所有文件 (*.*)|*.*"; en = "Vehicle Order (*.xml;*.fa;*.txt)|*.xml;*.fa;*.txt|All Files (*.*)|*.*"; ja = "車両オーダー (*.xml;*.fa;*.txt)|*.xml;*.fa;*.txt|すべてのファイル (*.*)|*.*"; break;
+                case "VoXmlSaveFilter": zh = "XML 文件 (*.xml)|*.xml"; en = "XML File (*.xml)|*.xml"; ja = "XML ファイル (*.xml)|*.xml"; break;
+                case "VoSeriesLbl": zh = "车系"; en = "Series"; ja = "車系"; break;
+                case "VoTypeKeyLbl": zh = "车型码"; en = "TypeKey"; ja = "型式"; break;
+                case "VoDateLbl": zh = "生产期"; en = "Build"; ja = "製造期"; break;
+                case "VoPaintLbl": zh = "漆号"; en = "Paint"; ja = "塗装"; break;
+                case "VoUpholLbl": zh = "内饰"; en = "Trim"; ja = "内装"; break;
+                case "VoSaLbl": zh = "SA 选装码"; en = "SA Codes"; ja = "SA コード"; break;
+                case "VoEWordLbl": zh = "E-Word"; en = "E-Word"; ja = "E-Word"; break;
+                case "VoHoWordLbl": zh = "HO-Word"; en = "HO-Word"; ja = "HO-Word"; break;
+                case "VoDiffNone": zh = "未改动"; en = "No changes"; ja = "変更なし"; break;
+                case "VoDiffSummary": zh = "已修改 {0} 处（基本信息 {1} · +{2} / -{3}）"; en = "{0} change(s) (Header {1} · +{2} / -{3})"; ja = "{0} 件変更（基本項目 {1} · +{2} / -{3}）"; break;
+                case "VoFmtEsys": zh = "E-Sys 配置"; en = "E-Sys XML"; ja = "E-Sys XML"; break;
+                case "VoFmtIsta": zh = "ISTA 配置"; en = "ISTA XML"; ja = "ISTA XML"; break;
+                case "VoFmtCompact": zh = "紧凑文本"; en = "FA String"; ja = "FA 文字列"; break;
+                case "VoLoaded": zh = "✓ 已解析配置单"; en = "✓ Vehicle order loaded"; ja = "✓ 車両オーダーを読み込みました"; break;
+                case "VoExported": zh = "✓ 已导出配置单"; en = "✓ Vehicle order exported"; ja = "✓ 車両オーダーを保存しました"; break;
+                case "VoSavedBag": zh = "✓ 已存入车辆资料袋"; en = "✓ Saved to vehicle bag"; ja = "✓ 車両バッグに保存しました"; break;
+                case "ErrVoOptionCode": zh = "选项代码格式无效（须为 3–4 位字母或数字）：{0}"; en = "Invalid option code (3-4 alphanumeric chars): {0}"; ja = "オプションコードが不正です（3〜4桁英数字）：{0}"; break;
+
+                case "RescueTitle": zh = "网关离线急救档案"; en = "Gateway Rescue Profile"; ja = "ゲートウェイ復旧プロファイル"; break;
+                case "RescueBuildILvlLbl": zh = "出厂 I 级"; en = "Build I-Lvl"; ja = "出荷 I-Level"; break;
+                case "RescueTargetILvlLbl": zh = "目标 I 级"; en = "Target I-Lvl"; ja = "目標 I-Level"; break;
+                case "RescueEcuLbl": zh = "模块十六进制地址（可选，如 10, 12, 40）"; en = "ECU Hex Addresses (Optional, e.g. 10, 12, 40)"; ja = "ECU 16進アドレス（任意、例：10, 12, 40）"; break;
+                case "RescueAttachBtn": zh = "附加文件"; en = "Attach"; ja = "添付"; break;
+                case "RescueClearAttachBtn": zh = "清除"; en = "Clear"; ja = "クリア"; break;
+                case "RescueAttachNone": zh = "未附加 VO / SVT 文件"; en = "No VO / SVT attached"; ja = "VO / SVT 未添付"; break;
+                case "RescueAttachStatus": zh = "已附加：{0}"; en = "Attached: {0}"; ja = "添付済：{0}"; break;
+                case "RescueAttachFilter": zh = "VO / SVT XML (*.xml)|*.xml|所有文件 (*.*)|*.*"; en = "VO / SVT XML (*.xml)|*.xml|All Files (*.*)|*.*"; ja = "VO / SVT XML (*.xml)|*.xml|すべてのファイル (*.*)|*.*"; break;
+                case "RescuePreviewLbl": zh = "档案预览"; en = "Profile Preview"; ja = "プレビュー"; break;
+                case "RescuePrevVin": zh = "车架号"; en = "VIN"; ja = "車台番号"; break;
+                case "RescuePrevModel": zh = "车系 / 车型码"; en = "Series / TypeKey"; ja = "車系 / 型式"; break;
+                case "RescuePrevBuild": zh = "出厂 I 级"; en = "Build I-Level"; ja = "出荷 I-Level"; break;
+                case "RescuePrevTarget": zh = "目标 I 级"; en = "Target I-Level"; ja = "目標 I-Level"; break;
+                case "RescuePrevEcus": zh = "模块地址（{0} 个）"; en = "ECU Addresses ({0})"; ja = "ECU アドレス（{0} 件）"; break;
+                case "RescuePrevAttach": zh = "附加文件"; en = "Attachments"; ja = "添付ファイル"; break;
+                case "RescuePrevReady": zh = "档案校验通过，可直接存入资料袋或导出。"; en = "Profile validated and ready to save or export."; ja = "プロファイル確認済み（保存 / 出力可能）。"; break;
+                case "RescueSaveBagBtn": zh = "存资料袋"; en = "Save Bag"; ja = "バッグ保存"; break;
+                case "RescueExportBtn": zh = "导出档案"; en = "Export"; ja = "保存"; break;
+                case "RescueExportFilter": zh = "急救档案 (*.json)|*.json"; en = "Rescue Profile (*.json)|*.json"; ja = "復旧プロファイル (*.json)|*.json"; break;
+                case "RescueSavedBag": zh = "✓ 急救档案已存入资料袋"; en = "✓ Rescue profile saved to bag"; ja = "✓ 復旧プロファイルをバッグへ保存しました"; break;
+                case "RescueExported": zh = "✓ 已导出急救档案"; en = "✓ Rescue profile exported"; ja = "✓ 復旧プロファイルを保存しました"; break;
+                case "RescueAttachedOk": zh = "✓ 已附加 XML 文件"; en = "✓ XML attached"; ja = "✓ XML を添付しました"; break;
+                case "ErrRescueAttachUnknown": zh = "仅支持附加有效的车辆配置单 XML 或 SVT XML。"; en = "Only valid vehicle order XML or SVT XML can be attached."; ja = "有効な車両オーダー XML または SVT XML のみ添付できます。"; break;
 
                 default: return fallback ?? key;
             }
@@ -399,6 +546,10 @@ namespace Bridge.SfaPatch
                     return Get("BagPill_Kds");
                 case "HddNavFsc":
                     return "HDD FSC";
+                case "VehicleOrder":
+                    return Get("BagPill_Vo");
+                case "BlankGatewayRescue":
+                    return Get("BagPill_Rescue");
                 default:
                     return rawKind.Trim();
             }
@@ -534,14 +685,16 @@ namespace Bridge.SfaPatch
         private InstallerEngine engine;
         private readonly IstaOptimizer optimizer;
         private readonly IIstaLauncher launcher;
+        private readonly VciConfigManager vciManager;
+        private readonly SdpDataManager sdpManager;
         private readonly ToolTip toolTip = new ToolTip();
         private readonly float dpiScale;
 
         private readonly Label headerTitle;
         private readonly Button langToggle, headerMinimize, headerClose;
-        private readonly Button[] tabButtons = new Button[4];
-        private readonly Panel[] tabIndicators = new Panel[4];
-        private readonly Panel[] tabPanels = new Panel[4];
+        private readonly Button[] tabButtons = new Button[5];
+        private readonly Panel[] tabIndicators = new Panel[5];
+        private readonly Panel[] tabPanels = new Panel[5];
         private int activeTabIndex;
         private bool userSelectedTab;
         private bool initialInspectDone;
@@ -606,9 +759,54 @@ namespace Bridge.SfaPatch
         private bool lastOptError;
         private bool optChecksInitialized;
 
+        private readonly Button[] extSubButtons = new Button[4];
+        private readonly Panel[] extSubIndicators = new Panel[4];
+        private readonly Panel[] extSubPanels = new Panel[4];
+        private int activeExtSubIndex;
+
+        private Label vciEnvTitleLabel, vciActiveModeBadge, vciModeLabel, vciHostLabel, vciPortLabel, vciComLabel, vciStatusLabel;
+        private TextBox vciEnvSummaryBox, vciIcomHostBox, vciIcomPortBox;
+        private RadioButton vciRadEnet, vciRadIcom, vciRadDcan, vciRadJ2534;
+        private ComboBox vciDcanComBox;
+        private CheckBox vciSuppressLossChk;
+        private Button vciCheckBtn, vciApplyBtn, vciRestoreBtn;
+        private VciEnvironmentReport lastVciReport;
+        private string lastVciStatusKey = String.Empty;
+        private int lastVciRestoreCount;
+        private bool lastVciError;
+
+        private Label sdpStatusTitleLabel, sdpMountBadge, sdpActivePathLabel, sdpStatsLabel, sdpMountStatusLabel;
+        private Label sdpCheckTitleLabel, sdpCheckSummaryLabel;
+        private TextBox sdpExtPathBox, sdpCheckResultBox;
+        private Button sdpBrowseBtn, sdpMountBtn, sdpRestoreBtn, sdpSelectPlanBtn, sdpExportBtn;
+        private SdpDatabaseReport lastSdpReport;
+        private MissingSweReport lastMissingSweReport;
+        private string lastSdpMountStatusKey = String.Empty;
+        private bool lastSdpMountError;
+        private string lastSdpCheckErrorKey = String.Empty;
+
+        private Label voFormatBadge, voSeriesLbl, voTypeKeyLbl, voDateLbl, voPaintLbl, voUpholLbl, voSaLbl, voEWordLbl, voHoWordLbl, voDiffSummaryLabel, voStatusLabel;
+        private TextBox voVinBox, voSeriesBox, voTypeKeyBox, voDateBox, voPaintBox, voUpholBox, voSaBox, voEWordBox, voHoWordBox;
+        private Button voLoadBtn, voPasteBtn, voSaveBagBtn, voSaveIstaBtn, voSaveEsysBtn;
+        private VehicleOrderData voBaseline;
+        private VehicleOrderFormat lastVoSourceFormat = VehicleOrderFormat.Unknown;
+        private bool suppressVoEditEvents;
+        private string lastVoStatusKey = String.Empty;
+        private string lastVoStatusArg = String.Empty;
+        private bool lastVoError;
+
+        private Label rescueTitleLabel, rescueSeriesLbl, rescueTypeKeyLbl, rescueBuildILvlLbl, rescueTargetILvlLbl, rescueEcuLbl, rescueAttachLabel, rescuePreviewLbl, rescueStatusLabel;
+        private TextBox rescueVinBox, rescueSeriesBox, rescueTypeKeyBox, rescueBuildILevelBox, rescueTargetILevelBox, rescueEcuBox, rescuePreviewBox;
+        private Button rescueAttachBtn, rescueClearAttachBtn, rescueSaveBagBtn, rescueExportBtn;
+        private string rescueAttachedFaXml = String.Empty;
+        private string rescueAttachedSvtXml = String.Empty;
+        private string lastRescueStatusKey = String.Empty;
+        private bool lastRescueError;
+
         internal bool Busy { get; private set; }
         internal OperationResult LastResult { get; private set; }
         internal int ActiveTabIndex { get { return activeTabIndex; } }
+        internal int ActiveExtSubTabIndex { get { return activeExtSubIndex; } }
         internal CapsuleWindow ActiveCapsule { get { return activeCapsule; } }
         internal bool AutoConfirmCorruptBackupResetForTest { get; set; }
         internal bool AutoConfirmClearAllForTest { get; set; }
@@ -636,12 +834,17 @@ namespace Bridge.SfaPatch
         }
 
         internal InstallerWindow(string root)
-            : this(root, null, null)
+            : this(root, null, null, null, null)
         {
         }
 
         internal InstallerWindow(string root, IstaOptimizer optimizer)
-            : this(root, optimizer, null)
+            : this(root, optimizer, null, null, null)
+        {
+        }
+
+        internal InstallerWindow(string root, IstaOptimizer optimizer, IIstaLauncher launcher)
+            : this(root, optimizer, launcher, null, null)
         {
         }
 
@@ -665,10 +868,12 @@ namespace Bridge.SfaPatch
             return DpiHelper.ScalePadding(left, top, right, bottom, dpiScale);
         }
 
-        internal InstallerWindow(string root, IstaOptimizer optimizer, IIstaLauncher launcher)
+        internal InstallerWindow(string root, IstaOptimizer optimizer, IIstaLauncher launcher, VciConfigManager vciManager, SdpDataManager sdpManager)
         {
             this.optimizer = optimizer ?? new IstaOptimizer();
             this.launcher = launcher ?? new RealIstaLauncher();
+            this.vciManager = vciManager ?? new VciConfigManager();
+            this.sdpManager = sdpManager ?? new SdpDataManager();
             this.dpiScale = DpiHelper.GetScaleFactor();
 
             string detected = IstaPathDetector.DetectBest(root);
@@ -749,13 +954,13 @@ namespace Bridge.SfaPatch
             rootLayout.Controls.Add(header, 0, 0);
 
             Panel tabStripWrap = new Panel { Dock = DockStyle.Fill, BackColor = Color.White, Margin = Padding.Empty, Padding = Padding.Empty };
-            TableLayoutPanel tabStrip = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 4, RowCount = 1, Margin = Padding.Empty, Padding = Padding.Empty, BackColor = Color.White };
+            TableLayoutPanel tabStrip = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 5, RowCount = 1, Margin = Padding.Empty, Padding = Padding.Empty, BackColor = Color.White };
             tabStrip.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
-            for (int c = 0; c < 4; c++) {
-                tabStrip.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 25f));
+            for (int c = 0; c < 5; c++) {
+                tabStrip.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 20f));
             }
 
-            for (int t = 0; t < 4; t++) {
+            for (int t = 0; t < 5; t++) {
                 int idx = t;
                 Panel cell = new Panel { Dock = DockStyle.Fill, BackColor = Color.White, Margin = Padding.Empty, Padding = Padding.Empty };
                 Panel ind = new Panel { Dock = DockStyle.Bottom, Height = Math.Max(2, S(2)), BackColor = DividerGray, Margin = Padding.Empty };
@@ -812,7 +1017,9 @@ namespace Bridge.SfaPatch
             };
             wbIstaPathLabel = new Label { Dock = DockStyle.Fill, ForeColor = TextMuted, Font = MakeFont("Consolas", 8.5f, FontStyle.Regular), TextAlign = ContentAlignment.MiddleLeft, Cursor = Cursors.Hand };
             wbIstaPathLabel.Click += delegate { SelectTab(2); };
-            wbIstaPathLabel.SizeChanged += delegate { UpdateWorkbenchPathLabel(); };
+            wbIstaPathLabel.SizeChanged += delegate {
+                if (IsHandleCreated && !IsDisposed) BeginInvoke((Action)delegate { if (!IsDisposed) UpdateWorkbenchPathLabel(); });
+            };
             wbLaunchErrorLabel = new Label { Dock = DockStyle.Fill, ForeColor = StatusRed, Font = MakeFont(Font.FontFamily, 8.5f, FontStyle.Bold), TextAlign = ContentAlignment.MiddleLeft, AutoEllipsis = true };
             wbInfoCol.Controls.Add(wbIstaStatusLabel, 0, 0);
             wbInfoCol.Controls.Add(wbIstaPathLabel, 0, 1);
@@ -972,7 +1179,7 @@ namespace Bridge.SfaPatch
 
             TableLayoutPanel watchRow = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 4, RowCount = 1, Margin = Padding.Empty };
             watchRow.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
-            watchRow.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, S(174)));
+            watchRow.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, S(184)));
             watchRow.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
             watchRow.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, S(76)));
             watchRow.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, S(70)));
@@ -997,9 +1204,9 @@ namespace Bridge.SfaPatch
 
             TableLayoutPanel timeoutRow = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 7, RowCount = 1, Margin = Padding.Empty };
             timeoutRow.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
-            timeoutRow.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, S(172)));
+            timeoutRow.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, S(164)));
             timeoutRow.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-            timeoutRow.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, S(160)));
+            timeoutRow.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, S(168)));
             timeoutRow.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, S(58)));
             timeoutRow.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, S(48)));
             timeoutRow.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, S(52)));
@@ -1140,10 +1347,10 @@ namespace Bridge.SfaPatch
             patchLayout.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
             patchLayout.RowStyles.Add(new RowStyle(SizeType.Absolute, S(46)));
 
-            TableLayoutPanel patchContent = new TableLayoutPanel { Dock = DockStyle.Fill, Padding = SPad(18, 12, 18, 4), Margin = Padding.Empty, ColumnCount = 1, RowCount = 6 };
+            TableLayoutPanel patchContent = new TableLayoutPanel { Dock = DockStyle.Fill, Padding = SPad(18, 10, 18, 4), Margin = Padding.Empty, ColumnCount = 1, RowCount = 6 };
             patchContent.RowStyles.Add(new RowStyle(SizeType.Absolute, S(22)));
             patchContent.RowStyles.Add(new RowStyle(SizeType.Absolute, S(34)));
-            patchContent.RowStyles.Add(new RowStyle(SizeType.Absolute, S(192)));
+            patchContent.RowStyles.Add(new RowStyle(SizeType.Absolute, S(209)));
             patchContent.RowStyles.Add(new RowStyle(SizeType.Absolute, S(8)));
             patchContent.RowStyles.Add(new RowStyle(SizeType.Absolute, S(96)));
             patchContent.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
@@ -1165,7 +1372,9 @@ namespace Bridge.SfaPatch
 
             Panel pathPanel = new Panel { Dock = DockStyle.Fill, BackColor = Color.White, BorderStyle = BorderStyle.None, Margin = SPad(0, 2, 8, 2), Padding = SPad(10, 0, 10, 0) };
             pathDisplayLabel = new Label { Dock = DockStyle.Fill, BackColor = Color.White, ForeColor = TextPrimary, Font = MakeFont("Consolas", 9.5f, FontStyle.Regular), TextAlign = ContentAlignment.MiddleLeft };
-            pathDisplayLabel.SizeChanged += delegate { UpdatePatchPathDisplay(); };
+            pathDisplayLabel.SizeChanged += delegate {
+                if (IsHandleCreated && !IsDisposed) BeginInvoke((Action)delegate { if (!IsDisposed) UpdatePatchPathDisplay(); });
+            };
             pathPanel.Controls.Add(pathDisplayLabel);
 
             browse = FlatButton("", false);
@@ -1175,20 +1384,20 @@ namespace Bridge.SfaPatch
             pathRow.Controls.Add(browse, 1, 0);
             patchContent.Controls.Add(pathRow, 0, 1);
 
-            Panel moduleBox = new Panel { Dock = DockStyle.Fill, BackColor = Color.White, BorderStyle = BorderStyle.None, Padding = SPad(14, 10, 14, 10), Margin = SPad(0, 4, 0, 0) };
-            TableLayoutPanel moduleGrid = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 5, RowCount = 6, Margin = Padding.Empty };
+            Panel moduleBox = new Panel { Dock = DockStyle.Fill, BackColor = Color.White, BorderStyle = BorderStyle.None, Padding = SPad(14, 8, 14, 8), Margin = SPad(0, 4, 0, 0) };
+            TableLayoutPanel moduleGrid = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 5, RowCount = 7, Margin = Padding.Empty };
             moduleGrid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50));
             moduleGrid.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, S(114)));
             moduleGrid.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, S(12)));
             moduleGrid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50));
             moduleGrid.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, S(114)));
-            string[] modIds = { "SecureTokenAuto", "SecureTokenManual", "SfaPackage", "ProgrammingProtection", "Sec4DiagDiagnostic", "Sec4DiagPsdzAos", "SecureCoding", "EcuValidation", "FscImport", "KdsOffline", "HddNavFsc" };
-            for (int r = 0; r < 6; r++) {
-                moduleGrid.RowStyles.Add(new RowStyle(SizeType.Absolute, S(28)));
+            string[] modIds = { "SecureTokenAuto", "SecureTokenManual", "SfaPackage", "ProgrammingProtection", "Sec4DiagDiagnostic", "Sec4DiagPsdzAos", "SecureCoding", "EcuValidation", "FscImport", "KdsOffline", "HddNavFsc", "VehicleOrderOffline", "ZgwOfflineRescue" };
+            for (int r = 0; r < 7; r++) {
+                moduleGrid.RowStyles.Add(new RowStyle(SizeType.Absolute, S(27)));
             }
             for (int i = 0; i < modIds.Length; i++) {
-                int colOffset = i < 6 ? 0 : 3;
-                int row = i < 6 ? i : i - 6;
+                int colOffset = i < 7 ? 0 : 3;
+                int row = i < 7 ? i : i - 7;
                 Label nameLbl = new Label { Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleLeft, AutoEllipsis = true };
                 Label statLbl = new Label { Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleRight, Font = MakeFont(Font, FontStyle.Bold), ForeColor = TextMuted };
                 moduleNameLabels[modIds[i]] = nameLbl;
@@ -1205,10 +1414,10 @@ namespace Bridge.SfaPatch
             deployOptsGrid.RowStyles.Add(new RowStyle(SizeType.Absolute, S(28)));
             deployOptsGrid.RowStyles.Add(new RowStyle(SizeType.Absolute, S(28)));
             deployOptsGrid.RowStyles.Add(new RowStyle(SizeType.Absolute, S(28)));
-            chkDeployIncludeOpt = new CheckBox { Dock = DockStyle.Fill, Checked = true, ForeColor = TextPrimary, Font = MakeFont(Font, FontStyle.Bold) };
+            chkDeployIncludeOpt = new CheckBox { Dock = DockStyle.Fill, Margin = Padding.Empty, Checked = true, ForeColor = TextPrimary, Font = MakeFont(Font, FontStyle.Bold) };
             chkDeployIncludeOpt.CheckedChanged += delegate { UpdatePatchPrimaryButtonText(); };
-            chkDeployCreateShortcut = new CheckBox { Dock = DockStyle.Fill, Checked = true, ForeColor = TextPrimary };
-            chkDeployRestoreOpt = new CheckBox { Dock = DockStyle.Fill, Checked = true, ForeColor = TextPrimary };
+            chkDeployCreateShortcut = new CheckBox { Dock = DockStyle.Fill, Margin = Padding.Empty, Checked = true, ForeColor = TextPrimary };
+            chkDeployRestoreOpt = new CheckBox { Dock = DockStyle.Fill, Margin = Padding.Empty, Checked = true, ForeColor = TextPrimary };
             chkDeployRestoreOpt.CheckedChanged += delegate { UpdateActionButtonsEnabled(); };
             deployOptsGrid.Controls.Add(chkDeployIncludeOpt, 0, 0);
             deployOptsGrid.Controls.Add(chkDeployCreateShortcut, 0, 1);
@@ -1225,7 +1434,7 @@ namespace Bridge.SfaPatch
             patchFooter.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
             patchFooter.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, S(96)));
             patchFooter.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, S(8)));
-            patchFooter.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, S(114)));
+            patchFooter.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, S(124)));
             notice = new LinkLabel { AutoSize = true, Anchor = AnchorStyles.Left, LinkColor = TextMuted, ActiveLinkColor = PrimaryBlue, LinkBehavior = LinkBehavior.HoverUnderline };
             notice.LinkClicked += delegate { ShowNotices(); };
             patchFooter.Controls.Add(notice, 0, 0);
@@ -1276,6 +1485,8 @@ namespace Bridge.SfaPatch
                 optGrid.RowStyles.Add(new RowStyle(SizeType.Absolute, S(38)));
                 CheckBox cb = new CheckBox {
                     Dock = DockStyle.Fill,
+                    Margin = Padding.Empty,
+                    UseMnemonic = false,
                     Checked = i < 4,
                     ForeColor = TextPrimary,
                     Font = MakeFont(Font, FontStyle.Bold),
@@ -1325,12 +1536,18 @@ namespace Bridge.SfaPatch
             tabPanels[3] = optRoot;
             tabHost.Controls.Add(optRoot);
 
+            Panel toolsTabRoot = BuildToolsTab();
+            tabPanels[4] = toolsTabRoot;
+            tabHost.Controls.Add(toolsTabRoot);
+
             EnsureWorkbenchStorageIfNeeded(false);
 
             LoadSettingsIntoToolsTab();
             RefreshOptimizeStatus();
             RefreshVehicleBags();
+            SelectExtSubTab(0);
             SelectTabInternal(0);
+            DisableMnemonics(this);
             ApplyLocalization();
 
             Shown += delegate {
@@ -1493,9 +1710,9 @@ namespace Bridge.SfaPatch
 
         private void SelectTabInternal(int index)
         {
-            if (index < 0 || index > 3) return;
+            if (index < 0 || index > 4) return;
             activeTabIndex = index;
-            for (int i = 0; i < 4; i++) {
+            for (int i = 0; i < 5; i++) {
                 bool active = (i == index);
                 tabPanels[i].Visible = active;
                 tabButtons[i].ForeColor = active ? PrimaryBlue : TextMuted;
@@ -1516,6 +1733,13 @@ namespace Bridge.SfaPatch
                 UpdateActionButtonsEnabled();
             } else if (index == 3) {
                 RefreshOptimizeStatus();
+            } else if (index == 4) {
+                if (activeExtSubIndex == 0 && lastVciReport == null) {
+                    InspectVciEnvironment(false);
+                } else if (activeExtSubIndex == 1 && lastSdpReport == null) {
+                    ScanSdpDatabase(false);
+                }
+                UpdateToolsActionButtons();
             }
         }
 
@@ -1657,6 +1881,23 @@ namespace Bridge.SfaPatch
             }
         }
 
+        private static void DisableMnemonics(Control root)
+        {
+            if (root == null) return;
+            Label lbl = root as Label;
+            if (lbl != null) {
+                lbl.UseMnemonic = false;
+            } else {
+                ButtonBase btn = root as ButtonBase;
+                if (btn != null) {
+                    btn.UseMnemonic = false;
+                }
+            }
+            for (int i = 0; i < root.Controls.Count; i++) {
+                DisableMnemonics(root.Controls[i]);
+            }
+        }
+
         private Button HeaderButton(string text, bool isClose)
         {
             Button btn = new Button {
@@ -1667,7 +1908,8 @@ namespace Bridge.SfaPatch
                 BackColor = NavyHeader,
                 Margin = Padding.Empty,
                 Font = MakeFont(Font.FontFamily, isClose ? 11.5f : 9f, FontStyle.Bold),
-                TabStop = false
+                TabStop = false,
+                UseMnemonic = false
             };
             btn.FlatAppearance.BorderSize = 0;
             btn.FlatAppearance.MouseOverBackColor = isClose ? StatusRed : NavyHover;
@@ -1684,6 +1926,7 @@ namespace Bridge.SfaPatch
             tabButtons[1].Text = InstallerText.Get("TabVerify");
             tabButtons[2].Text = InstallerText.Get("TabPatch");
             tabButtons[3].Text = InstallerText.Get("TabOptimize");
+            tabButtons[4].Text = InstallerText.Get("TabTools");
 
             launchIstaBtn.Text = InstallerText.Get("LaunchIstaBtn");
             bagTitleLabel.Text = InstallerText.Get("BagTitle");
@@ -1754,6 +1997,8 @@ namespace Bridge.SfaPatch
             verifySumCertTitle.Text = InstallerText.Get("PkgLabelCert");
             RenderInspectResult();
 
+            ApplyToolsLocalization();
+
             if (activeCapsule != null && !activeCapsule.IsDisposed) {
                 activeCapsule.ApplyLocalization();
             }
@@ -1781,12 +2026,19 @@ namespace Bridge.SfaPatch
             return !ShortcutCreator.HasWorkbenchShortcut(selectedRoot);
         }
 
+        private bool HasAnyEnvBackup()
+        {
+            return optimizer.InspectBackup().Health != BackupHealth.None ||
+                   vciManager.InspectBackup().Health != BackupHealth.None ||
+                   sdpManager.InspectBackup().Health != BackupHealth.None;
+        }
+
         private bool CanExecuteCompositeRestore()
         {
             if (Busy) return false;
             if (engine != null && LastResult != null && LastResult.canRestore) return true;
             if (engine != null && !IsConfirmedUnpatchedState(LastResult)) return false;
-            if (chkDeployRestoreOpt != null && chkDeployRestoreOpt.Checked && optimizer.InspectBackup().Health != BackupHealth.None) return true;
+            if (chkDeployRestoreOpt != null && chkDeployRestoreOpt.Checked && HasAnyEnvBackup()) return true;
             if (!String.IsNullOrEmpty(selectedRoot) && ShortcutCreator.HasOwnedArtifacts(selectedRoot)) return true;
             return false;
         }
@@ -1836,9 +2088,12 @@ namespace Bridge.SfaPatch
         {
             if (chkDeployRestoreOpt == null) return;
             BackupInspection info = optimizer.InspectBackup();
-            bool hasBackup = info.Health != BackupHealth.None;
+            BackupInspection vciInfo = vciManager.InspectBackup();
+            BackupInspection sdpInfo = sdpManager.InspectBackup();
+            bool hasVciOrSdp = vciInfo.Health != BackupHealth.None || sdpInfo.Health != BackupHealth.None;
+            bool hasBackup = info.Health != BackupHealth.None || hasVciOrSdp;
             chkDeployRestoreOpt.Enabled = !Busy && hasBackup;
-            if (info.Health == BackupHealth.None) {
+            if (!hasBackup) {
                 chkDeployRestoreOpt.Checked = false;
             } else if (info.Health == BackupHealth.Corrupt) {
                 if (prevOptBackupHealth != BackupHealth.Corrupt) {
@@ -1846,8 +2101,10 @@ namespace Bridge.SfaPatch
                 }
             } else if (info.Health == BackupHealth.Valid && prevOptBackupHealth != BackupHealth.Valid) {
                 chkDeployRestoreOpt.Checked = true;
+            } else if (info.Health == BackupHealth.None && hasVciOrSdp && prevOptBackupHealth == BackupHealth.None) {
+                chkDeployRestoreOpt.Checked = true;
             }
-            prevOptBackupHealth = info.Health;
+            prevOptBackupHealth = info.Health != BackupHealth.None ? info.Health : (hasVciOrSdp ? BackupHealth.Valid : BackupHealth.None);
             UpdateActionButtonsEnabled();
         }
 
@@ -1870,15 +2127,16 @@ namespace Bridge.SfaPatch
         private static string FormatMiddlePath(string path, Label target)
         {
             if (String.IsNullOrEmpty(path)) return String.Empty;
-            int maxWidth = target != null ? Math.Max(120, target.ClientSize.Width - 6) : 360;
-            if (target == null || TextRenderer.MeasureText(path, target.Font, new Size(int.MaxValue, int.MaxValue), TextFormatFlags.NoPadding).Width <= maxWidth) {
+            TextFormatFlags flags = TextFormatFlags.NoPrefix | TextFormatFlags.SingleLine;
+            int maxWidth = target != null && target.ClientSize.Width > 0 ? Math.Max(60, target.ClientSize.Width - 6) : 360;
+            if (target == null || TextRenderer.MeasureText(path, target.Font, new Size(int.MaxValue, int.MaxValue), flags).Width <= maxWidth) {
                 return path;
             }
             if (path.Length <= 16) return path;
             for (int keepRight = Math.Min(26, path.Length / 2); keepRight >= 8; keepRight -= 2) {
                 for (int keepLeft = Math.Min(24, path.Length - keepRight - 3); keepLeft >= 6; keepLeft -= 2) {
                     string candidate = path.Substring(0, keepLeft) + "..." + path.Substring(path.Length - keepRight);
-                    if (TextRenderer.MeasureText(candidate, target.Font, new Size(int.MaxValue, int.MaxValue), TextFormatFlags.NoPadding).Width <= maxWidth) {
+                    if (TextRenderer.MeasureText(candidate, target.Font, new Size(int.MaxValue, int.MaxValue), flags).Width <= maxWidth) {
                         return candidate;
                     }
                 }
@@ -2202,6 +2460,8 @@ namespace Bridge.SfaPatch
                     case InspectedPackageKind.EcuValidation: key = "BagPill_Ecu"; break;
                     case InspectedPackageKind.FscSwt: key = "BagPill_Fsc"; break;
                     case InspectedPackageKind.X509Certificate: key = "BagPill_X509"; break;
+                    case InspectedPackageKind.VehicleOrderXml: key = "BagPill_Vo"; break;
+                    case InspectedPackageKind.BlankGatewayRescue: key = "BagPill_Rescue"; break;
                     default: key = null; break;
                 }
                 if (key == null) continue;
@@ -2502,6 +2762,7 @@ namespace Bridge.SfaPatch
                 textWrap.Controls.Add(box);
                 grid.Controls.Add(textWrap, 0, 1);
                 dlg.Controls.Add(grid);
+                DisableMnemonics(dlg);
                 dlg.ShowDialog(this);
             }
         }
@@ -2654,6 +2915,7 @@ namespace Bridge.SfaPatch
 
                 reloadList();
                 dlg.Controls.Add(grid);
+                DisableMnemonics(dlg);
                 dlg.ShowDialog(this);
                 RenderWorkbenchSummary();
             }
@@ -2698,6 +2960,9 @@ namespace Bridge.SfaPatch
                     engine = next;
                     selectedRoot = next.Root;
                     LastResult = null;
+                    lastVciReport = null;
+                    lastSdpReport = null;
+                    lastMissingSweReport = null;
                     UpdatePatchPathDisplay();
                     UpdateWorkbenchPathLabel();
                     InstallerSettings.SaveFields(null, selectedRoot);
@@ -3442,7 +3707,8 @@ namespace Bridge.SfaPatch
                 Dock = DockStyle.Fill,
                 Margin = Padding.Empty,
                 FlatStyle = FlatStyle.Flat,
-                Font = MakeFont(Font, FontStyle.Bold)
+                Font = MakeFont(Font, FontStyle.Bold),
+                UseMnemonic = false
             };
             button.FlatAppearance.BorderSize = 0;
             button.FlatAppearance.MouseOverBackColor = primary ? PrimaryHover : SecondaryHover;
@@ -3477,7 +3743,8 @@ namespace Bridge.SfaPatch
             headerMinimize.Enabled = enabled;
             headerClose.Enabled = enabled;
             browse.Enabled = enabled;
-            for (int i = 0; i < 4; i++) tabButtons[i].Enabled = enabled;
+            for (int i = 0; i < 5; i++) tabButtons[i].Enabled = enabled;
+            for (int i = 0; i < 4; i++) if (extSubButtons[i] != null) extSubButtons[i].Enabled = enabled;
             launchIstaBtn.Enabled = enabled;
             bagAddBtn.Enabled = enabled;
             bagPasteBtn.Enabled = enabled;
@@ -3496,6 +3763,7 @@ namespace Bridge.SfaPatch
             chkDeployCreateShortcut.Enabled = enabled;
             UpdateDeployRestoreOptCheckbox();
             UpdateBagActionButtons();
+            UpdateToolsActionButtons();
             if (!enabled) {
                 install.Enabled = false;
                 restore.Enabled = false;
@@ -3518,7 +3786,8 @@ namespace Bridge.SfaPatch
                 bool resetCorruptOpt = false;
                 if (wantRestoreOpt) {
                     BackupInspection preBk = optimizer.InspectBackup();
-                    if (preBk.Health == BackupHealth.None) {
+                    bool hasVciOrSdpBk = vciManager.InspectBackup().Health != BackupHealth.None || sdpManager.InspectBackup().Health != BackupHealth.None;
+                    if (preBk.Health == BackupHealth.None && !hasVciOrSdpBk) {
                         wantRestoreOpt = false;
                     } else if (preBk.Health == BackupHealth.Corrupt) {
                         if (!ConfirmCorruptBackupReset()) {
@@ -3546,23 +3815,12 @@ namespace Bridge.SfaPatch
 
                 if (!needDllRevert) {
                     if (wantRestoreOpt) {
-                        try {
-                            int restoredCount = optimizer.RestoreAll(resetCorruptOpt);
-                            lastOptStatusKey = "OptRestored";
-                            lastOptCount = restoredCount;
-                            lastOptError = false;
-                        }
-                        catch (Exception ex) {
-                            CaptureOptimizeError(ex);
-                            RefreshOptimizeStatus(false, false);
-                            RenderOptimizeFeedback();
+                        if (!TryRestoreCompositeEnvConfigs(resetCorruptOpt)) {
                             status.ForeColor = StatusRed;
                             status.Text = InstallerText.Get(lastOptStatusKey);
                             UpdateActionButtonsEnabled();
                             return;
                         }
-                        RefreshOptimizeStatus(true, true);
-                        RenderOptimizeFeedback();
                     }
 
                     if (!String.IsNullOrEmpty(selectedRoot)) {
@@ -3649,18 +3907,9 @@ namespace Bridge.SfaPatch
                         catch (Exception) { }
                     }
                     if (revertWantRestoreOpt) {
-                        try {
-                            int restoredCount = optimizer.RestoreAll(revertResetCorruptOpt);
-                            lastOptStatusKey = "OptRestored";
-                            lastOptCount = restoredCount;
-                            lastOptError = false;
-                        }
-                        catch (Exception ex) {
+                        if (!TryRestoreCompositeEnvConfigs(revertResetCorruptOpt)) {
                             optSyncFailed = true;
-                            CaptureOptimizeError(ex);
                         }
-                        RefreshOptimizeStatus(!optSyncFailed, !optSyncFailed);
-                        RenderOptimizeFeedback();
                     }
                 }
 
@@ -3730,6 +3979,2076 @@ namespace Bridge.SfaPatch
             UpdateActionButtonsEnabled();
         }
 
+        private bool TryRestoreCompositeEnvConfigs(bool resetCorruptOpt)
+        {
+            bool allOk = true;
+            if (optimizer.InspectBackup().Health != BackupHealth.None) {
+                try {
+                    int restoredCount = optimizer.RestoreAll(resetCorruptOpt);
+                    lastOptStatusKey = "OptRestored";
+                    lastOptCount = restoredCount;
+                    lastOptError = false;
+                }
+                catch (Exception ex) {
+                    allOk = false;
+                    CaptureOptimizeError(ex);
+                }
+                RefreshOptimizeStatus(allOk, allOk);
+                RenderOptimizeFeedback();
+            }
+
+            if (vciManager.InspectBackup().Health != BackupHealth.None) {
+                try {
+                    int vciRestored = vciManager.RestoreAll();
+                    lastVciStatusKey = "VciRestored";
+                    lastVciRestoreCount = vciRestored;
+                    lastVciError = false;
+                    InspectVciEnvironment(false);
+                }
+                catch (Exception ex) {
+                    allOk = false;
+                    CaptureVciError(ex);
+                    lastOptStatusKey = lastVciStatusKey;
+                    lastOptError = true;
+                    RenderVciStatus();
+                }
+            }
+
+            if (sdpManager.InspectBackup().Health != BackupHealth.None) {
+                try {
+                    sdpManager.RestoreMount();
+                    lastSdpMountStatusKey = "SdpRestored";
+                    lastSdpMountError = false;
+                    ScanSdpDatabase(false);
+                }
+                catch (Exception ex) {
+                    allOk = false;
+                    CaptureSdpMountError(ex);
+                    lastOptStatusKey = lastSdpMountStatusKey;
+                    lastOptError = true;
+                    RenderSdpMountStatus();
+                }
+            }
+
+            UpdateDeployRestoreOptCheckbox();
+            UpdateToolsActionButtons();
+            return allOk;
+        }
+
+        private Panel BuildToolsTab()
+        {
+            Panel toolsRoot = new Panel { Dock = DockStyle.Fill, BackColor = CanvasGray, Visible = false, Margin = Padding.Empty };
+            TableLayoutPanel extOuter = new TableLayoutPanel { Dock = DockStyle.Fill, Padding = SPad(18, 10, 18, 10), Margin = Padding.Empty, ColumnCount = 1, RowCount = 3 };
+            extOuter.RowStyles.Add(new RowStyle(SizeType.Absolute, S(34)));
+            extOuter.RowStyles.Add(new RowStyle(SizeType.Absolute, S(8)));
+            extOuter.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+
+            Panel subStripWrap = new Panel { Dock = DockStyle.Fill, BackColor = Color.White, Margin = Padding.Empty, Padding = Padding.Empty };
+            TableLayoutPanel subStrip = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 4, RowCount = 1, Margin = Padding.Empty, Padding = Padding.Empty, BackColor = Color.White };
+            subStrip.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+            for (int c = 0; c < 4; c++) {
+                subStrip.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 25f));
+            }
+            for (int t = 0; t < 4; t++) {
+                int idx = t;
+                Panel cell = new Panel { Dock = DockStyle.Fill, BackColor = Color.White, Margin = Padding.Empty, Padding = Padding.Empty };
+                Panel ind = new Panel { Dock = DockStyle.Bottom, Height = Math.Max(2, S(2)), BackColor = DividerGray, Margin = Padding.Empty };
+                Button btn = new Button {
+                    Dock = DockStyle.Fill,
+                    FlatStyle = FlatStyle.Flat,
+                    BackColor = Color.White,
+                    ForeColor = TextMuted,
+                    Font = MakeFont(Font, FontStyle.Bold),
+                    Margin = Padding.Empty,
+                    TabStop = true
+                };
+                btn.FlatAppearance.BorderSize = 0;
+                btn.FlatAppearance.MouseOverBackColor = CanvasGray;
+                btn.FlatAppearance.MouseDownBackColor = DividerGray;
+                btn.Click += delegate { if (!Busy) SelectExtSubTab(idx); };
+                cell.Controls.Add(btn);
+                cell.Controls.Add(ind);
+                extSubButtons[idx] = btn;
+                extSubIndicators[idx] = ind;
+                subStrip.Controls.Add(cell, idx, 0);
+            }
+            subStripWrap.Controls.Add(subStrip);
+            extOuter.Controls.Add(subStripWrap, 0, 0);
+            extOuter.Controls.Add(new Panel { Dock = DockStyle.Fill, BackColor = CanvasGray }, 0, 1);
+
+            Panel subHost = new Panel { Dock = DockStyle.Fill, BackColor = CanvasGray, Margin = Padding.Empty, Padding = Padding.Empty };
+            extSubPanels[0] = BuildVciSubtab();
+            extSubPanels[1] = BuildSdpSubtab();
+            extSubPanels[2] = BuildVoSubtab();
+            extSubPanels[3] = BuildRescueSubtab();
+            for (int i = 0; i < 4; i++) {
+                subHost.Controls.Add(extSubPanels[i]);
+            }
+            extOuter.Controls.Add(subHost, 0, 2);
+            toolsRoot.Controls.Add(extOuter);
+            return toolsRoot;
+        }
+
+        private Panel BuildVciSubtab()
+        {
+            Panel root = new Panel { Dock = DockStyle.Fill, BackColor = CanvasGray, Margin = Padding.Empty };
+            TableLayoutPanel layout = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 5, Margin = Padding.Empty };
+            layout.RowStyles.Add(new RowStyle(SizeType.Absolute, S(168)));
+            layout.RowStyles.Add(new RowStyle(SizeType.Absolute, S(8)));
+            layout.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+            layout.RowStyles.Add(new RowStyle(SizeType.Absolute, S(24)));
+            layout.RowStyles.Add(new RowStyle(SizeType.Absolute, S(34)));
+
+            Panel envCard = new Panel { Dock = DockStyle.Fill, BackColor = Color.White, Padding = SPad(14, 10, 14, 10), Margin = Padding.Empty };
+            TableLayoutPanel envGrid = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 2, Margin = Padding.Empty };
+            envGrid.RowStyles.Add(new RowStyle(SizeType.Absolute, S(24)));
+            envGrid.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+            TableLayoutPanel envHdr = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 1, Margin = Padding.Empty };
+            envHdr.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+            envHdr.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 60));
+            envHdr.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 40));
+            vciEnvTitleLabel = new Label { Dock = DockStyle.Fill, Font = MakeFont(Font, FontStyle.Bold), TextAlign = ContentAlignment.MiddleLeft };
+            vciActiveModeBadge = new Label { Dock = DockStyle.Fill, Font = MakeFont(Font, FontStyle.Bold), ForeColor = PrimaryBlue, TextAlign = ContentAlignment.MiddleRight };
+            envHdr.Controls.Add(vciEnvTitleLabel, 0, 0);
+            envHdr.Controls.Add(vciActiveModeBadge, 1, 0);
+            envGrid.Controls.Add(envHdr, 0, 0);
+
+            Panel envBoxWrap = new Panel { Dock = DockStyle.Fill, BackColor = CanvasGray, Margin = SPad(0, 6, 0, 0), Padding = SPad(8, 6, 8, 6) };
+            vciEnvSummaryBox = new TextBox { Dock = DockStyle.Fill, Multiline = true, ReadOnly = true, TabStop = false, BorderStyle = BorderStyle.None, BackColor = CanvasGray, ForeColor = TextPrimary, ScrollBars = ScrollBars.Vertical, Font = MakeFont("Consolas", 8.5f, FontStyle.Regular) };
+            envBoxWrap.Controls.Add(vciEnvSummaryBox);
+            envGrid.Controls.Add(envBoxWrap, 0, 1);
+            envCard.Controls.Add(envGrid);
+            layout.Controls.Add(envCard, 0, 0);
+            layout.Controls.Add(new Panel { Dock = DockStyle.Fill, BackColor = CanvasGray }, 0, 1);
+
+            Panel cfgCard = new Panel { Dock = DockStyle.Fill, BackColor = Color.White, Padding = SPad(14, 10, 14, 8), Margin = Padding.Empty };
+            TableLayoutPanel cfgGrid = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 5, Margin = Padding.Empty };
+            cfgGrid.RowStyles.Add(new RowStyle(SizeType.Absolute, S(22)));
+            cfgGrid.RowStyles.Add(new RowStyle(SizeType.Absolute, S(30)));
+            cfgGrid.RowStyles.Add(new RowStyle(SizeType.Absolute, S(32)));
+            cfgGrid.RowStyles.Add(new RowStyle(SizeType.Absolute, S(32)));
+            cfgGrid.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+
+            vciModeLabel = new Label { Dock = DockStyle.Fill, Font = MakeFont(Font, FontStyle.Bold), TextAlign = ContentAlignment.MiddleLeft };
+            cfgGrid.Controls.Add(vciModeLabel, 0, 0);
+
+            TableLayoutPanel modeRow = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 4, RowCount = 1, Margin = Padding.Empty };
+            modeRow.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+            for (int c = 0; c < 4; c++) modeRow.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 25f));
+            vciRadEnet = new RadioButton { Dock = DockStyle.Fill, Margin = Padding.Empty, Text = "ENET", Checked = true, ForeColor = TextPrimary, Font = MakeFont(Font, FontStyle.Bold) };
+            vciRadIcom = new RadioButton { Dock = DockStyle.Fill, Margin = Padding.Empty, Text = "ICOM", ForeColor = TextPrimary, Font = MakeFont(Font, FontStyle.Bold) };
+            vciRadDcan = new RadioButton { Dock = DockStyle.Fill, Margin = Padding.Empty, Text = "DCAN", ForeColor = TextPrimary, Font = MakeFont(Font, FontStyle.Bold) };
+            vciRadJ2534 = new RadioButton { Dock = DockStyle.Fill, Margin = Padding.Empty, Text = "J2534", ForeColor = TextPrimary, Font = MakeFont(Font, FontStyle.Bold) };
+            EventHandler modeChanged = delegate { UpdateVciInputStates(); };
+            vciRadEnet.CheckedChanged += modeChanged;
+            vciRadIcom.CheckedChanged += modeChanged;
+            vciRadDcan.CheckedChanged += modeChanged;
+            vciRadJ2534.CheckedChanged += modeChanged;
+            modeRow.Controls.Add(vciRadEnet, 0, 0);
+            modeRow.Controls.Add(vciRadIcom, 1, 0);
+            modeRow.Controls.Add(vciRadDcan, 2, 0);
+            modeRow.Controls.Add(vciRadJ2534, 3, 0);
+            cfgGrid.Controls.Add(modeRow, 0, 1);
+
+            TableLayoutPanel icomRow = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 4, RowCount = 1, Margin = Padding.Empty };
+            icomRow.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+            icomRow.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, S(102)));
+            icomRow.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+            icomRow.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, S(64)));
+            icomRow.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, S(86)));
+            vciHostLabel = new Label { Dock = DockStyle.Fill, ForeColor = TextMuted, TextAlign = ContentAlignment.MiddleLeft };
+            Panel hostWrap = new Panel { Dock = DockStyle.Fill, BackColor = CanvasGray, Margin = SPad(0, 3, 8, 3), Padding = SPad(6, 4, 6, 2) };
+            vciIcomHostBox = new TextBox { Dock = DockStyle.Fill, BorderStyle = BorderStyle.None, BackColor = CanvasGray, ForeColor = TextPrimary, Font = MakeFont("Consolas", 9f, FontStyle.Regular) };
+            hostWrap.Controls.Add(vciIcomHostBox);
+            vciPortLabel = new Label { Dock = DockStyle.Fill, ForeColor = TextMuted, TextAlign = ContentAlignment.MiddleRight, Margin = SPad(0, 0, 4, 0) };
+            Panel portWrap = new Panel { Dock = DockStyle.Fill, BackColor = CanvasGray, Margin = SPad(0, 3, 0, 3), Padding = SPad(6, 4, 6, 2) };
+            vciIcomPortBox = new TextBox { Dock = DockStyle.Fill, BorderStyle = BorderStyle.None, BackColor = CanvasGray, ForeColor = TextPrimary, MaxLength = 5, Font = MakeFont("Consolas", 9f, FontStyle.Regular) };
+            vciIcomPortBox.KeyPress += delegate(object s, KeyPressEventArgs e) { if (!Char.IsControl(e.KeyChar) && !Char.IsDigit(e.KeyChar)) e.Handled = true; };
+            portWrap.Controls.Add(vciIcomPortBox);
+            icomRow.Controls.Add(vciHostLabel, 0, 0);
+            icomRow.Controls.Add(hostWrap, 1, 0);
+            icomRow.Controls.Add(vciPortLabel, 2, 0);
+            icomRow.Controls.Add(portWrap, 3, 0);
+            cfgGrid.Controls.Add(icomRow, 0, 2);
+
+            TableLayoutPanel dcanRow = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 3, RowCount = 1, Margin = Padding.Empty };
+            dcanRow.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+            dcanRow.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, S(102)));
+            dcanRow.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, S(130)));
+            dcanRow.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+            vciComLabel = new Label { Dock = DockStyle.Fill, ForeColor = TextMuted, TextAlign = ContentAlignment.MiddleLeft };
+            vciDcanComBox = new ComboBox { Dock = DockStyle.Fill, DropDownStyle = ComboBoxStyle.DropDown, FlatStyle = FlatStyle.Flat, BackColor = CanvasGray, ForeColor = TextPrimary, Font = MakeFont("Consolas", 9f, FontStyle.Regular), Margin = SPad(0, 3, 0, 2) };
+            dcanRow.Controls.Add(vciComLabel, 0, 0);
+            dcanRow.Controls.Add(vciDcanComBox, 1, 0);
+            dcanRow.Controls.Add(new Panel { Dock = DockStyle.Fill }, 2, 0);
+            cfgGrid.Controls.Add(dcanRow, 0, 3);
+
+            vciSuppressLossChk = new CheckBox { Dock = DockStyle.Fill, Margin = Padding.Empty, ForeColor = TextPrimary };
+            cfgGrid.Controls.Add(vciSuppressLossChk, 0, 4);
+            cfgCard.Controls.Add(cfgGrid);
+            layout.Controls.Add(cfgCard, 0, 2);
+
+            vciStatusLabel = new Label { Dock = DockStyle.Fill, Font = MakeFont(Font, FontStyle.Bold), ForeColor = TextMuted, TextAlign = ContentAlignment.MiddleLeft, AutoEllipsis = true };
+            layout.Controls.Add(vciStatusLabel, 0, 3);
+
+            TableLayoutPanel footer = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 4, RowCount = 1, Margin = Padding.Empty };
+            footer.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+            footer.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+            footer.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, S(92)));
+            footer.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, S(92)));
+            footer.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, S(98)));
+            vciCheckBtn = FlatButton("", false);
+            vciCheckBtn.Margin = SPad(0, 0, 6, 0);
+            vciCheckBtn.Click += delegate { InspectVciEnvironment(true); };
+            vciRestoreBtn = FlatButton("", false);
+            vciRestoreBtn.Margin = SPad(0, 0, 6, 0);
+            vciRestoreBtn.Click += delegate { RestoreVciConfig(); };
+            vciApplyBtn = FlatButton("", true);
+            vciApplyBtn.Click += delegate { ApplyVciConfig(); };
+            footer.Controls.Add(new Panel { Dock = DockStyle.Fill }, 0, 0);
+            footer.Controls.Add(vciCheckBtn, 1, 0);
+            footer.Controls.Add(vciRestoreBtn, 2, 0);
+            footer.Controls.Add(vciApplyBtn, 3, 0);
+            layout.Controls.Add(footer, 0, 4);
+
+            root.Controls.Add(layout);
+            UpdateVciInputStates();
+            return root;
+        }
+
+        private Panel BuildSdpSubtab()
+        {
+            Panel root = new Panel { Dock = DockStyle.Fill, BackColor = CanvasGray, Visible = false, Margin = Padding.Empty };
+            TableLayoutPanel layout = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 3, Margin = Padding.Empty };
+            layout.RowStyles.Add(new RowStyle(SizeType.Absolute, S(168)));
+            layout.RowStyles.Add(new RowStyle(SizeType.Absolute, S(8)));
+            layout.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+
+            Panel mountCard = new Panel { Dock = DockStyle.Fill, BackColor = Color.White, Padding = SPad(14, 10, 14, 8), Margin = Padding.Empty };
+            TableLayoutPanel mountGrid = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 5, Margin = Padding.Empty };
+            mountGrid.RowStyles.Add(new RowStyle(SizeType.Absolute, S(24)));
+            mountGrid.RowStyles.Add(new RowStyle(SizeType.Absolute, S(22)));
+            mountGrid.RowStyles.Add(new RowStyle(SizeType.Absolute, S(24)));
+            mountGrid.RowStyles.Add(new RowStyle(SizeType.Absolute, S(34)));
+            mountGrid.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+
+            TableLayoutPanel hdr = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 1, Margin = Padding.Empty };
+            hdr.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+            hdr.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 62));
+            hdr.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 38));
+            sdpStatusTitleLabel = new Label { Dock = DockStyle.Fill, Font = MakeFont(Font, FontStyle.Bold), TextAlign = ContentAlignment.MiddleLeft };
+            sdpMountBadge = new Label { Dock = DockStyle.Fill, Font = MakeFont(Font, FontStyle.Bold), ForeColor = TextMuted, TextAlign = ContentAlignment.MiddleRight };
+            hdr.Controls.Add(sdpStatusTitleLabel, 0, 0);
+            hdr.Controls.Add(sdpMountBadge, 1, 0);
+            mountGrid.Controls.Add(hdr, 0, 0);
+
+            sdpActivePathLabel = new Label { Dock = DockStyle.Fill, ForeColor = TextMuted, Font = MakeFont("Consolas", 8.5f, FontStyle.Regular), TextAlign = ContentAlignment.MiddleLeft };
+            sdpActivePathLabel.SizeChanged += delegate {
+                if (IsHandleCreated && !IsDisposed) BeginInvoke((Action)delegate { if (!IsDisposed) RenderSdpReport(); });
+            };
+            mountGrid.Controls.Add(sdpActivePathLabel, 0, 1);
+
+            sdpStatsLabel = new Label { Dock = DockStyle.Fill, ForeColor = TextPrimary, TextAlign = ContentAlignment.MiddleLeft, AutoEllipsis = true };
+            mountGrid.Controls.Add(sdpStatsLabel, 0, 2);
+
+            TableLayoutPanel extRow = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 4, RowCount = 1, Margin = SPad(0, 2, 0, 2) };
+            extRow.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+            extRow.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+            extRow.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, S(74)));
+            extRow.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, S(92)));
+            extRow.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, S(76)));
+            Panel extWrap = new Panel { Dock = DockStyle.Fill, BackColor = CanvasGray, Margin = SPad(0, 1, 6, 1), Padding = SPad(6, 5, 6, 3) };
+            sdpExtPathBox = new TextBox { Dock = DockStyle.Fill, BorderStyle = BorderStyle.None, BackColor = CanvasGray, ForeColor = TextPrimary, Font = MakeFont("Consolas", 8.5f, FontStyle.Regular) };
+            extWrap.Controls.Add(sdpExtPathBox);
+            sdpBrowseBtn = FlatButton("", false, true);
+            sdpBrowseBtn.Margin = SPad(0, 1, 6, 1);
+            sdpBrowseBtn.Click += delegate { BrowseSdpFolder(); };
+            sdpMountBtn = FlatButton("", true);
+            sdpMountBtn.Margin = SPad(0, 1, 6, 1);
+            sdpMountBtn.Click += delegate { MountSdpExternal(); };
+            sdpRestoreBtn = FlatButton("", false, true);
+            sdpRestoreBtn.Margin = SPad(0, 1, 0, 1);
+            sdpRestoreBtn.Click += delegate { RestoreSdpMount(); };
+            extRow.Controls.Add(extWrap, 0, 0);
+            extRow.Controls.Add(sdpBrowseBtn, 1, 0);
+            extRow.Controls.Add(sdpMountBtn, 2, 0);
+            extRow.Controls.Add(sdpRestoreBtn, 3, 0);
+            mountGrid.Controls.Add(extRow, 0, 3);
+
+            sdpMountStatusLabel = new Label { Dock = DockStyle.Fill, Font = MakeFont(Font, FontStyle.Bold), ForeColor = TextMuted, TextAlign = ContentAlignment.MiddleLeft, AutoEllipsis = true };
+            mountGrid.Controls.Add(sdpMountStatusLabel, 0, 4);
+            mountCard.Controls.Add(mountGrid);
+            layout.Controls.Add(mountCard, 0, 0);
+            layout.Controls.Add(new Panel { Dock = DockStyle.Fill, BackColor = CanvasGray }, 0, 1);
+
+            Panel checkCard = new Panel { Dock = DockStyle.Fill, BackColor = Color.White, Padding = SPad(14, 10, 14, 10), Margin = Padding.Empty };
+            TableLayoutPanel checkGrid = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 3, Margin = Padding.Empty };
+            checkGrid.RowStyles.Add(new RowStyle(SizeType.Absolute, S(32)));
+            checkGrid.RowStyles.Add(new RowStyle(SizeType.Absolute, S(24)));
+            checkGrid.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+
+            TableLayoutPanel checkHdr = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 3, RowCount = 1, Margin = Padding.Empty };
+            checkHdr.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+            checkHdr.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+            checkHdr.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, S(106)));
+            checkHdr.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, S(94)));
+            sdpCheckTitleLabel = new Label { Dock = DockStyle.Fill, Font = MakeFont(Font, FontStyle.Bold), TextAlign = ContentAlignment.MiddleLeft };
+            sdpSelectPlanBtn = FlatButton("", true);
+            sdpSelectPlanBtn.Margin = SPad(0, 1, 6, 1);
+            sdpSelectPlanBtn.Click += delegate { SelectSdpPlanFileDialog(); };
+            sdpExportBtn = FlatButton("", false, true);
+            sdpExportBtn.Margin = SPad(0, 1, 0, 1);
+            sdpExportBtn.Enabled = false;
+            sdpExportBtn.Click += delegate { ExportSdpMissingReportDialog(); };
+            checkHdr.Controls.Add(sdpCheckTitleLabel, 0, 0);
+            checkHdr.Controls.Add(sdpSelectPlanBtn, 1, 0);
+            checkHdr.Controls.Add(sdpExportBtn, 2, 0);
+            checkGrid.Controls.Add(checkHdr, 0, 0);
+
+            sdpCheckSummaryLabel = new Label { Dock = DockStyle.Fill, Font = MakeFont(Font, FontStyle.Bold), ForeColor = TextMuted, TextAlign = ContentAlignment.MiddleLeft, AutoEllipsis = true };
+            checkGrid.Controls.Add(sdpCheckSummaryLabel, 0, 1);
+
+            Panel resWrap = new Panel { Dock = DockStyle.Fill, BackColor = CanvasGray, Margin = SPad(0, 4, 0, 0), Padding = SPad(8, 6, 8, 6) };
+            sdpCheckResultBox = new TextBox { Dock = DockStyle.Fill, Multiline = true, ReadOnly = true, TabStop = false, BorderStyle = BorderStyle.None, BackColor = CanvasGray, ForeColor = TextPrimary, ScrollBars = ScrollBars.Vertical, Font = MakeFont("Consolas", 8.5f, FontStyle.Regular) };
+            resWrap.Controls.Add(sdpCheckResultBox);
+            checkGrid.Controls.Add(resWrap, 0, 2);
+            checkCard.Controls.Add(checkGrid);
+            layout.Controls.Add(checkCard, 0, 2);
+
+            root.Controls.Add(layout);
+            return root;
+        }
+
+        private Panel BuildVoSubtab()
+        {
+            Panel root = new Panel { Dock = DockStyle.Fill, BackColor = CanvasGray, Visible = false, Margin = Padding.Empty };
+            TableLayoutPanel layout = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 3, Margin = Padding.Empty };
+            layout.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+            layout.RowStyles.Add(new RowStyle(SizeType.Absolute, S(24)));
+            layout.RowStyles.Add(new RowStyle(SizeType.Absolute, S(34)));
+
+            Panel card = new Panel { Dock = DockStyle.Fill, BackColor = Color.White, Padding = SPad(14, 10, 14, 8), Margin = Padding.Empty };
+            TableLayoutPanel grid = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 8, Margin = Padding.Empty };
+            grid.RowStyles.Add(new RowStyle(SizeType.Absolute, S(32)));
+            grid.RowStyles.Add(new RowStyle(SizeType.Absolute, S(30)));
+            grid.RowStyles.Add(new RowStyle(SizeType.Absolute, S(30)));
+            grid.RowStyles.Add(new RowStyle(SizeType.Absolute, S(20)));
+            grid.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+            grid.RowStyles.Add(new RowStyle(SizeType.Absolute, S(20)));
+            grid.RowStyles.Add(new RowStyle(SizeType.Absolute, S(64)));
+            grid.RowStyles.Add(new RowStyle(SizeType.Absolute, S(22)));
+
+            TableLayoutPanel topBar = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 3, RowCount = 1, Margin = Padding.Empty };
+            topBar.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+            topBar.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, S(116)));
+            topBar.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, S(90)));
+            topBar.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+            voLoadBtn = FlatButton("", false, true);
+            voLoadBtn.Margin = SPad(0, 1, 6, 1);
+            voLoadBtn.Click += delegate { LoadVoFileDialog(); };
+            voPasteBtn = FlatButton("", false, true);
+            voPasteBtn.Margin = SPad(0, 1, 6, 1);
+            voPasteBtn.Click += delegate { PasteVoFromClipboard(); };
+            voFormatBadge = new Label { Dock = DockStyle.Fill, Font = MakeFont(Font, FontStyle.Bold), ForeColor = TextMuted, TextAlign = ContentAlignment.MiddleRight, AutoEllipsis = true };
+            topBar.Controls.Add(voLoadBtn, 0, 0);
+            topBar.Controls.Add(voPasteBtn, 1, 0);
+            topBar.Controls.Add(voFormatBadge, 2, 0);
+            grid.Controls.Add(topBar, 0, 0);
+
+            TableLayoutPanel row1 = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 6, RowCount = 1, Margin = SPad(0, 2, 0, 0) };
+            row1.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+            row1.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, S(40)));
+            row1.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, S(156)));
+            row1.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, S(64)));
+            row1.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, S(62)));
+            row1.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, S(78)));
+            row1.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+            Label voVinLbl = new Label { Dock = DockStyle.Fill, Text = "VIN", Margin = Padding.Empty, ForeColor = TextMuted, TextAlign = ContentAlignment.MiddleLeft };
+            voSeriesLbl = new Label { Dock = DockStyle.Fill, ForeColor = TextMuted, TextAlign = ContentAlignment.MiddleRight, Margin = SPad(0, 0, 4, 0) };
+            voTypeKeyLbl = new Label { Dock = DockStyle.Fill, ForeColor = TextMuted, TextAlign = ContentAlignment.MiddleRight, Margin = SPad(0, 0, 4, 0) };
+            voVinBox = CreateCompactMonoBox(17, true);
+            voSeriesBox = CreateCompactMonoBox(4, true);
+            voTypeKeyBox = CreateCompactMonoBox(4, true);
+            row1.Controls.Add(voVinLbl, 0, 0);
+            row1.Controls.Add(WrapInput(voVinBox, SPad(0, 2, 6, 2)), 1, 0);
+            row1.Controls.Add(voSeriesLbl, 2, 0);
+            row1.Controls.Add(WrapInput(voSeriesBox, SPad(0, 2, 6, 2)), 3, 0);
+            row1.Controls.Add(voTypeKeyLbl, 4, 0);
+            row1.Controls.Add(WrapInput(voTypeKeyBox, SPad(0, 2, 0, 2)), 5, 0);
+            grid.Controls.Add(row1, 0, 1);
+
+            TableLayoutPanel row2 = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 6, RowCount = 1, Margin = SPad(0, 2, 0, 0) };
+            row2.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+            row2.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, S(68)));
+            row2.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, S(86)));
+            row2.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, S(64)));
+            row2.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, S(90)));
+            row2.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, S(64)));
+            row2.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+            voDateLbl = new Label { Dock = DockStyle.Fill, ForeColor = TextMuted, TextAlign = ContentAlignment.MiddleLeft };
+            voPaintLbl = new Label { Dock = DockStyle.Fill, ForeColor = TextMuted, TextAlign = ContentAlignment.MiddleRight, Margin = SPad(0, 0, 4, 0) };
+            voUpholLbl = new Label { Dock = DockStyle.Fill, ForeColor = TextMuted, TextAlign = ContentAlignment.MiddleRight, Margin = SPad(0, 0, 4, 0) };
+            voDateBox = CreateCompactMonoBox(4, true);
+            voPaintBox = CreateCompactMonoBox(4, true);
+            voUpholBox = CreateCompactMonoBox(4, true);
+            row2.Controls.Add(voDateLbl, 0, 0);
+            row2.Controls.Add(WrapInput(voDateBox, SPad(0, 2, 6, 2)), 1, 0);
+            row2.Controls.Add(voPaintLbl, 2, 0);
+            row2.Controls.Add(WrapInput(voPaintBox, SPad(0, 2, 6, 2)), 3, 0);
+            row2.Controls.Add(voUpholLbl, 4, 0);
+            row2.Controls.Add(WrapInput(voUpholBox, SPad(0, 2, 0, 2)), 5, 0);
+            grid.Controls.Add(row2, 0, 2);
+
+            voSaLbl = new Label { Dock = DockStyle.Fill, ForeColor = TextMuted, Font = MakeFont(Font.FontFamily, 8.5f, FontStyle.Bold), TextAlign = ContentAlignment.BottomLeft };
+            grid.Controls.Add(voSaLbl, 0, 3);
+
+            Panel saWrap = new Panel { Dock = DockStyle.Fill, BackColor = CanvasGray, Margin = SPad(0, 2, 0, 2), Padding = SPad(6, 4, 6, 4) };
+            voSaBox = new TextBox { Dock = DockStyle.Fill, Multiline = true, BorderStyle = BorderStyle.None, BackColor = CanvasGray, ForeColor = TextPrimary, ScrollBars = ScrollBars.Vertical, CharacterCasing = CharacterCasing.Upper, Font = MakeFont("Consolas", 8.5f, FontStyle.Regular) };
+            saWrap.Controls.Add(voSaBox);
+            grid.Controls.Add(saWrap, 0, 4);
+
+            TableLayoutPanel ewLblRow = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 3, RowCount = 1, Margin = Padding.Empty };
+            ewLblRow.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+            ewLblRow.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50));
+            ewLblRow.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, S(8)));
+            ewLblRow.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50));
+            voEWordLbl = new Label { Dock = DockStyle.Fill, ForeColor = TextMuted, Font = MakeFont(Font.FontFamily, 8.5f, FontStyle.Bold), TextAlign = ContentAlignment.BottomLeft };
+            voHoWordLbl = new Label { Dock = DockStyle.Fill, ForeColor = TextMuted, Font = MakeFont(Font.FontFamily, 8.5f, FontStyle.Bold), TextAlign = ContentAlignment.BottomLeft };
+            ewLblRow.Controls.Add(voEWordLbl, 0, 0);
+            ewLblRow.Controls.Add(voHoWordLbl, 2, 0);
+            grid.Controls.Add(ewLblRow, 0, 5);
+
+            TableLayoutPanel ewRow = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 3, RowCount = 1, Margin = SPad(0, 2, 0, 2) };
+            ewRow.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+            ewRow.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50));
+            ewRow.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, S(8)));
+            ewRow.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50));
+            Panel eWrap = new Panel { Dock = DockStyle.Fill, BackColor = CanvasGray, Margin = Padding.Empty, Padding = SPad(6, 4, 6, 4) };
+            voEWordBox = new TextBox { Dock = DockStyle.Fill, Multiline = true, BorderStyle = BorderStyle.None, BackColor = CanvasGray, ForeColor = TextPrimary, ScrollBars = ScrollBars.Vertical, CharacterCasing = CharacterCasing.Upper, Font = MakeFont("Consolas", 8.5f, FontStyle.Regular) };
+            eWrap.Controls.Add(voEWordBox);
+            Panel hoWrap = new Panel { Dock = DockStyle.Fill, BackColor = CanvasGray, Margin = Padding.Empty, Padding = SPad(6, 4, 6, 4) };
+            voHoWordBox = new TextBox { Dock = DockStyle.Fill, Multiline = true, BorderStyle = BorderStyle.None, BackColor = CanvasGray, ForeColor = TextPrimary, ScrollBars = ScrollBars.Vertical, CharacterCasing = CharacterCasing.Upper, Font = MakeFont("Consolas", 8.5f, FontStyle.Regular) };
+            hoWrap.Controls.Add(voHoWordBox);
+            ewRow.Controls.Add(eWrap, 0, 0);
+            ewRow.Controls.Add(hoWrap, 2, 0);
+            grid.Controls.Add(ewRow, 0, 6);
+
+            voDiffSummaryLabel = new Label { Dock = DockStyle.Fill, Font = MakeFont(Font.FontFamily, 8.5f, FontStyle.Bold), ForeColor = TextMuted, TextAlign = ContentAlignment.MiddleLeft, AutoEllipsis = true };
+            grid.Controls.Add(voDiffSummaryLabel, 0, 7);
+
+            EventHandler onVoEdited = delegate { if (!suppressVoEditEvents) UpdateVoDiffDisplay(); };
+            voVinBox.TextChanged += onVoEdited;
+            voSeriesBox.TextChanged += onVoEdited;
+            voTypeKeyBox.TextChanged += onVoEdited;
+            voDateBox.TextChanged += onVoEdited;
+            voPaintBox.TextChanged += onVoEdited;
+            voUpholBox.TextChanged += onVoEdited;
+            voSaBox.TextChanged += onVoEdited;
+            voEWordBox.TextChanged += onVoEdited;
+            voHoWordBox.TextChanged += onVoEdited;
+
+            card.Controls.Add(grid);
+            layout.Controls.Add(card, 0, 0);
+
+            voStatusLabel = new Label { Dock = DockStyle.Fill, Font = MakeFont(Font, FontStyle.Bold), ForeColor = TextMuted, TextAlign = ContentAlignment.MiddleLeft, AutoEllipsis = true };
+            layout.Controls.Add(voStatusLabel, 0, 1);
+
+            TableLayoutPanel footer = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 4, RowCount = 1, Margin = Padding.Empty };
+            footer.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+            footer.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+            footer.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, S(104)));
+            footer.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, S(104)));
+            footer.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, S(108)));
+            voSaveEsysBtn = FlatButton("", false);
+            voSaveEsysBtn.Margin = SPad(0, 0, 6, 0);
+            voSaveEsysBtn.Click += delegate { ExportVoXmlDialog(false); };
+            voSaveIstaBtn = FlatButton("", false);
+            voSaveIstaBtn.Margin = SPad(0, 0, 6, 0);
+            voSaveIstaBtn.Click += delegate { ExportVoXmlDialog(true); };
+            voSaveBagBtn = FlatButton("", true);
+            voSaveBagBtn.Click += delegate { SaveVoToBag(); };
+            footer.Controls.Add(new Panel { Dock = DockStyle.Fill }, 0, 0);
+            footer.Controls.Add(voSaveEsysBtn, 1, 0);
+            footer.Controls.Add(voSaveIstaBtn, 2, 0);
+            footer.Controls.Add(voSaveBagBtn, 3, 0);
+            layout.Controls.Add(footer, 0, 2);
+
+            root.Controls.Add(layout);
+            return root;
+        }
+
+        private Panel BuildRescueSubtab()
+        {
+            Panel root = new Panel { Dock = DockStyle.Fill, BackColor = CanvasGray, Visible = false, Margin = Padding.Empty };
+            TableLayoutPanel layout = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 3, Margin = Padding.Empty };
+            layout.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+            layout.RowStyles.Add(new RowStyle(SizeType.Absolute, S(24)));
+            layout.RowStyles.Add(new RowStyle(SizeType.Absolute, S(34)));
+
+            Panel card = new Panel { Dock = DockStyle.Fill, BackColor = Color.White, Padding = SPad(14, 10, 14, 8), Margin = Padding.Empty };
+            TableLayoutPanel grid = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 8, Margin = Padding.Empty };
+            grid.RowStyles.Add(new RowStyle(SizeType.Absolute, S(22)));
+            grid.RowStyles.Add(new RowStyle(SizeType.Absolute, S(30)));
+            grid.RowStyles.Add(new RowStyle(SizeType.Absolute, S(30)));
+            grid.RowStyles.Add(new RowStyle(SizeType.Absolute, S(22)));
+            grid.RowStyles.Add(new RowStyle(SizeType.Absolute, S(30)));
+            grid.RowStyles.Add(new RowStyle(SizeType.Absolute, S(34)));
+            grid.RowStyles.Add(new RowStyle(SizeType.Absolute, S(20)));
+            grid.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+
+            rescueTitleLabel = new Label { Dock = DockStyle.Fill, Font = MakeFont(Font, FontStyle.Bold), TextAlign = ContentAlignment.MiddleLeft };
+            grid.Controls.Add(rescueTitleLabel, 0, 0);
+
+            TableLayoutPanel r1 = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 6, RowCount = 1, Margin = SPad(0, 2, 0, 0) };
+            r1.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+            r1.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, S(40)));
+            r1.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, S(156)));
+            r1.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, S(64)));
+            r1.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, S(62)));
+            r1.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, S(78)));
+            r1.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+            Label rVinLbl = new Label { Dock = DockStyle.Fill, Text = "VIN", Margin = Padding.Empty, ForeColor = TextMuted, TextAlign = ContentAlignment.MiddleLeft };
+            rescueSeriesLbl = new Label { Dock = DockStyle.Fill, ForeColor = TextMuted, TextAlign = ContentAlignment.MiddleRight, Margin = SPad(0, 0, 4, 0) };
+            rescueTypeKeyLbl = new Label { Dock = DockStyle.Fill, ForeColor = TextMuted, TextAlign = ContentAlignment.MiddleRight, Margin = SPad(0, 0, 4, 0) };
+            rescueVinBox = CreateCompactMonoBox(17, true);
+            rescueSeriesBox = CreateCompactMonoBox(4, true);
+            rescueTypeKeyBox = CreateCompactMonoBox(4, true);
+            r1.Controls.Add(rVinLbl, 0, 0);
+            r1.Controls.Add(WrapInput(rescueVinBox, SPad(0, 2, 6, 2)), 1, 0);
+            r1.Controls.Add(rescueSeriesLbl, 2, 0);
+            r1.Controls.Add(WrapInput(rescueSeriesBox, SPad(0, 2, 6, 2)), 3, 0);
+            r1.Controls.Add(rescueTypeKeyLbl, 4, 0);
+            r1.Controls.Add(WrapInput(rescueTypeKeyBox, SPad(0, 2, 0, 2)), 5, 0);
+            grid.Controls.Add(r1, 0, 1);
+
+            TableLayoutPanel r2 = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 4, RowCount = 1, Margin = SPad(0, 2, 0, 0) };
+            r2.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+            r2.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, S(112)));
+            r2.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50));
+            r2.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, S(116)));
+            r2.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50));
+            rescueBuildILvlLbl = new Label { Dock = DockStyle.Fill, ForeColor = TextMuted, TextAlign = ContentAlignment.MiddleLeft };
+            rescueTargetILvlLbl = new Label { Dock = DockStyle.Fill, ForeColor = TextMuted, TextAlign = ContentAlignment.MiddleRight, Margin = SPad(0, 0, 4, 0) };
+            rescueBuildILevelBox = CreateCompactMonoBox(16, true);
+            rescueTargetILevelBox = CreateCompactMonoBox(16, true);
+            r2.Controls.Add(rescueBuildILvlLbl, 0, 0);
+            r2.Controls.Add(WrapInput(rescueBuildILevelBox, SPad(0, 2, 6, 2)), 1, 0);
+            r2.Controls.Add(rescueTargetILvlLbl, 2, 0);
+            r2.Controls.Add(WrapInput(rescueTargetILevelBox, SPad(0, 2, 0, 2)), 3, 0);
+            grid.Controls.Add(r2, 0, 2);
+
+            rescueEcuLbl = new Label { Dock = DockStyle.Fill, ForeColor = TextMuted, Font = MakeFont(Font.FontFamily, 8.5f, FontStyle.Regular), TextAlign = ContentAlignment.BottomLeft };
+            grid.Controls.Add(rescueEcuLbl, 0, 3);
+
+            rescueEcuBox = CreateCompactMonoBox(512, true);
+            grid.Controls.Add(WrapInput(rescueEcuBox, SPad(0, 2, 0, 2)), 0, 4);
+
+            TableLayoutPanel attachRow = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 3, RowCount = 1, Margin = SPad(0, 4, 0, 2) };
+            attachRow.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+            attachRow.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, S(94)));
+            attachRow.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, S(74)));
+            attachRow.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+            rescueAttachBtn = FlatButton("", false, true);
+            rescueAttachBtn.Margin = SPad(0, 1, 6, 1);
+            rescueAttachBtn.Click += delegate { AttachRescueXmlDialog(); };
+            rescueClearAttachBtn = FlatButton("", false, true);
+            rescueClearAttachBtn.Margin = SPad(0, 1, 8, 1);
+            rescueClearAttachBtn.Enabled = false;
+            rescueClearAttachBtn.Click += delegate { ClearRescueAttachments(); };
+            rescueAttachLabel = new Label { Dock = DockStyle.Fill, ForeColor = TextMuted, TextAlign = ContentAlignment.MiddleLeft, AutoEllipsis = true };
+            attachRow.Controls.Add(rescueAttachBtn, 0, 0);
+            attachRow.Controls.Add(rescueClearAttachBtn, 1, 0);
+            attachRow.Controls.Add(rescueAttachLabel, 2, 0);
+            grid.Controls.Add(attachRow, 0, 5);
+
+            rescuePreviewLbl = new Label { Dock = DockStyle.Fill, ForeColor = TextMuted, Font = MakeFont(Font.FontFamily, 8.5f, FontStyle.Bold), TextAlign = ContentAlignment.BottomLeft };
+            grid.Controls.Add(rescuePreviewLbl, 0, 6);
+
+            Panel prevWrap = new Panel { Dock = DockStyle.Fill, BackColor = CanvasGray, Margin = SPad(0, 2, 0, 0), Padding = SPad(8, 5, 8, 5) };
+            rescuePreviewBox = new TextBox { Dock = DockStyle.Fill, Multiline = true, ReadOnly = true, TabStop = false, BorderStyle = BorderStyle.None, BackColor = CanvasGray, ForeColor = TextPrimary, ScrollBars = ScrollBars.Vertical, Font = MakeFont("Consolas", 8.5f, FontStyle.Regular) };
+            prevWrap.Controls.Add(rescuePreviewBox);
+            grid.Controls.Add(prevWrap, 0, 7);
+
+            EventHandler onRescueChanged = delegate { UpdateRescuePreview(); };
+            rescueVinBox.TextChanged += onRescueChanged;
+            rescueSeriesBox.TextChanged += onRescueChanged;
+            rescueTypeKeyBox.TextChanged += onRescueChanged;
+            rescueBuildILevelBox.TextChanged += onRescueChanged;
+            rescueTargetILevelBox.TextChanged += onRescueChanged;
+            rescueEcuBox.TextChanged += onRescueChanged;
+
+            card.Controls.Add(grid);
+            layout.Controls.Add(card, 0, 0);
+
+            rescueStatusLabel = new Label { Dock = DockStyle.Fill, Font = MakeFont(Font, FontStyle.Bold), ForeColor = TextMuted, TextAlign = ContentAlignment.MiddleLeft, AutoEllipsis = true };
+            layout.Controls.Add(rescueStatusLabel, 0, 1);
+
+            TableLayoutPanel footer = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 3, RowCount = 1, Margin = Padding.Empty };
+            footer.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+            footer.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+            footer.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, S(104)));
+            footer.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, S(108)));
+            rescueExportBtn = FlatButton("", false);
+            rescueExportBtn.Margin = SPad(0, 0, 6, 0);
+            rescueExportBtn.Click += delegate { ExportRescueJsonDialog(); };
+            rescueSaveBagBtn = FlatButton("", true);
+            rescueSaveBagBtn.Click += delegate { SaveRescueToBag(); };
+            footer.Controls.Add(new Panel { Dock = DockStyle.Fill }, 0, 0);
+            footer.Controls.Add(rescueExportBtn, 1, 0);
+            footer.Controls.Add(rescueSaveBagBtn, 2, 0);
+            layout.Controls.Add(footer, 0, 2);
+
+            root.Controls.Add(layout);
+            return root;
+        }
+
+        private TextBox CreateCompactMonoBox(int maxLength, bool upper)
+        {
+            return new TextBox {
+                Dock = DockStyle.Fill,
+                BorderStyle = BorderStyle.None,
+                BackColor = CanvasGray,
+                ForeColor = TextPrimary,
+                MaxLength = maxLength,
+                CharacterCasing = upper ? CharacterCasing.Upper : CharacterCasing.Normal,
+                Font = MakeFont("Consolas", 8.5f, FontStyle.Regular)
+            };
+        }
+
+        private Panel WrapInput(TextBox inner, Padding margin)
+        {
+            Panel wrap = new Panel { Dock = DockStyle.Fill, BackColor = CanvasGray, Margin = margin, Padding = SPad(6, 5, 6, 3) };
+            wrap.Controls.Add(inner);
+            return wrap;
+        }
+
+        internal void SelectExtSubTab(int subIndex)
+        {
+            if (subIndex < 0 || subIndex > 3) return;
+            activeExtSubIndex = subIndex;
+            for (int i = 0; i < 4; i++) {
+                bool active = (i == subIndex);
+                if (extSubPanels[i] != null) extSubPanels[i].Visible = active;
+                if (extSubButtons[i] != null) extSubButtons[i].ForeColor = active ? PrimaryBlue : TextMuted;
+                if (extSubIndicators[i] != null) extSubIndicators[i].BackColor = active ? PrimaryBlue : DividerGray;
+            }
+            if (activeTabIndex == 4) {
+                if (extSubPanels[subIndex] != null) extSubPanels[subIndex].PerformLayout();
+                if (subIndex == 0 && lastVciReport == null) InspectVciEnvironment(false);
+                else if (subIndex == 1) {
+                    if (lastSdpReport == null) ScanSdpDatabase(false);
+                    else RenderSdpReport();
+                }
+            }
+            UpdateToolsActionButtons();
+        }
+
+        private void ApplyToolsLocalization()
+        {
+            if (extSubButtons[0] == null) return;
+            extSubButtons[0].Text = InstallerText.Get("TabExtVci");
+            extSubButtons[1].Text = InstallerText.Get("TabExtSdp");
+            extSubButtons[2].Text = InstallerText.Get("TabExtVo");
+            extSubButtons[3].Text = InstallerText.Get("TabExtRescue");
+
+            vciEnvTitleLabel.Text = InstallerText.Get("VciEnvTitle");
+            vciModeLabel.Text = InstallerText.Get("VciModeLabel");
+            vciHostLabel.Text = InstallerText.Get("VciHostLabel");
+            vciPortLabel.Text = InstallerText.Get("VciPortLabel");
+            vciComLabel.Text = InstallerText.Get("VciComLabel");
+            vciSuppressLossChk.Text = InstallerText.Get("VciSuppressLoss");
+            vciCheckBtn.Text = InstallerText.Get("VciCheckBtn");
+            vciApplyBtn.Text = InstallerText.Get("VciApplyBtn");
+            vciRestoreBtn.Text = InstallerText.Get("VciRestoreBtn");
+            RenderVciReport();
+            RenderVciStatus();
+
+            sdpStatusTitleLabel.Text = InstallerText.Get("SdpStatusTitle");
+            sdpBrowseBtn.Text = InstallerText.Get("SdpBrowseBtn");
+            sdpMountBtn.Text = InstallerText.Get("SdpMountBtn");
+            sdpRestoreBtn.Text = InstallerText.Get("SdpRestoreBtn");
+            sdpCheckTitleLabel.Text = InstallerText.Get("SdpCheckTitle");
+            sdpSelectPlanBtn.Text = InstallerText.Get("SdpSelectPlanBtn");
+            sdpExportBtn.Text = InstallerText.Get("SdpExportBtn");
+            RenderSdpReport();
+            RenderSdpMountStatus();
+            RenderSdpMissingCheck();
+
+            voLoadBtn.Text = InstallerText.Get("VoLoadBtn");
+            voPasteBtn.Text = InstallerText.Get("VoPasteBtn");
+            voSeriesLbl.Text = InstallerText.Get("VoSeriesLbl");
+            voTypeKeyLbl.Text = InstallerText.Get("VoTypeKeyLbl");
+            voDateLbl.Text = InstallerText.Get("VoDateLbl");
+            voPaintLbl.Text = InstallerText.Get("VoPaintLbl");
+            voUpholLbl.Text = InstallerText.Get("VoUpholLbl");
+            voSaLbl.Text = InstallerText.Get("VoSaLbl");
+            voEWordLbl.Text = InstallerText.Get("VoEWordLbl");
+            voHoWordLbl.Text = InstallerText.Get("VoHoWordLbl");
+            voSaveBagBtn.Text = InstallerText.Get("VoSaveBagBtn");
+            voSaveIstaBtn.Text = InstallerText.Get("VoSaveIstaBtn");
+            voSaveEsysBtn.Text = InstallerText.Get("VoSaveEsysBtn");
+            voFormatBadge.Text = FormatVoSourceFormat(lastVoSourceFormat);
+            UpdateVoDiffDisplay();
+            RenderVoStatus();
+
+            rescueTitleLabel.Text = InstallerText.Get("RescueTitle");
+            rescueSeriesLbl.Text = InstallerText.Get("VoSeriesLbl");
+            rescueTypeKeyLbl.Text = InstallerText.Get("VoTypeKeyLbl");
+            rescueBuildILvlLbl.Text = InstallerText.Get("RescueBuildILvlLbl");
+            rescueTargetILvlLbl.Text = InstallerText.Get("RescueTargetILvlLbl");
+            rescueEcuLbl.Text = InstallerText.Get("RescueEcuLbl");
+            rescueAttachBtn.Text = InstallerText.Get("RescueAttachBtn");
+            rescueClearAttachBtn.Text = InstallerText.Get("RescueClearAttachBtn");
+            rescuePreviewLbl.Text = InstallerText.Get("RescuePreviewLbl");
+            rescueSaveBagBtn.Text = InstallerText.Get("RescueSaveBagBtn");
+            rescueExportBtn.Text = InstallerText.Get("RescueExportBtn");
+            RenderRescueAttachmentLabel();
+            UpdateRescuePreview();
+            RenderRescueStatus();
+            UpdateToolsActionButtons();
+        }
+
+        private void UpdateToolsActionButtons()
+        {
+            if (vciCheckBtn == null) return;
+            bool enabled = !Busy;
+            vciCheckBtn.Enabled = enabled;
+            vciApplyBtn.Enabled = enabled;
+            vciRestoreBtn.Enabled = enabled && vciManager.InspectBackup().Health != BackupHealth.None;
+            sdpBrowseBtn.Enabled = enabled;
+            sdpMountBtn.Enabled = enabled;
+            sdpRestoreBtn.Enabled = enabled && sdpManager.InspectBackup().Health != BackupHealth.None;
+            sdpSelectPlanBtn.Enabled = enabled;
+            sdpExportBtn.Enabled = enabled && lastMissingSweReport != null;
+            voLoadBtn.Enabled = enabled;
+            voPasteBtn.Enabled = enabled;
+            voSaveBagBtn.Enabled = enabled;
+            voSaveIstaBtn.Enabled = enabled;
+            voSaveEsysBtn.Enabled = enabled;
+            rescueAttachBtn.Enabled = enabled;
+            rescueClearAttachBtn.Enabled = enabled && (!String.IsNullOrEmpty(rescueAttachedFaXml) || !String.IsNullOrEmpty(rescueAttachedSvtXml));
+            rescueSaveBagBtn.Enabled = enabled;
+            rescueExportBtn.Enabled = enabled;
+        }
+
+        private void UpdateVciInputStates()
+        {
+            if (vciIcomHostBox == null) return;
+            bool isIcom = vciRadIcom.Checked;
+            bool isDcan = vciRadDcan.Checked;
+            vciIcomHostBox.Enabled = isIcom;
+            vciIcomPortBox.Enabled = isIcom;
+            vciDcanComBox.Enabled = isDcan;
+        }
+
+        private void InspectVciEnvironment(bool showCheckedFeedback)
+        {
+            try {
+                lastVciReport = vciManager.InspectEnvironment(selectedRoot);
+                if (lastVciReport.ActiveMode == VciConnectionMode.Icom) vciRadIcom.Checked = true;
+                else if (lastVciReport.ActiveMode == VciConnectionMode.Dcan) vciRadDcan.Checked = true;
+                else if (lastVciReport.ActiveMode == VciConnectionMode.J2534) vciRadJ2534.Checked = true;
+                else vciRadEnet.Checked = true;
+
+                vciIcomHostBox.Text = lastVciReport.TcpRemoteHost ?? String.Empty;
+                vciIcomPortBox.Text = lastVciReport.TcpPort.HasValue ? lastVciReport.TcpPort.Value.ToString(CultureInfo.InvariantCulture) : String.Empty;
+                vciSuppressLossChk.Checked = lastVciReport.SuppressConnectionLossPopup;
+
+                vciDcanComBox.BeginUpdate();
+                vciDcanComBox.Items.Clear();
+                for (int i = 0; i < lastVciReport.AvailableComPorts.Count; i++) {
+                    vciDcanComBox.Items.Add(lastVciReport.AvailableComPorts[i]);
+                }
+                if (vciDcanComBox.Items.Count == 0) {
+                    vciDcanComBox.Items.Add("COM1");
+                    vciDcanComBox.Items.Add("COM2");
+                }
+                vciDcanComBox.EndUpdate();
+                if (!String.IsNullOrWhiteSpace(lastVciReport.ObdComPort)) {
+                    vciDcanComBox.Text = lastVciReport.ObdComPort.Trim().ToUpperInvariant();
+                } else if (vciDcanComBox.Items.Count > 0) {
+                    vciDcanComBox.SelectedIndex = 0;
+                }
+
+                if (showCheckedFeedback) {
+                    lastVciStatusKey = "VciChecked";
+                    lastVciError = false;
+                }
+            }
+            catch (Exception ex) {
+                CaptureVciError(ex);
+            }
+            UpdateVciInputStates();
+            RenderVciReport();
+            RenderVciStatus();
+            UpdateToolsActionButtons();
+        }
+
+        private void RenderVciReport()
+        {
+            if (vciEnvSummaryBox == null) return;
+            if (lastVciReport == null) {
+                vciActiveModeBadge.Text = InstallerText.Get("VciModeUnknown");
+                vciActiveModeBadge.ForeColor = TextMuted;
+                vciEnvSummaryBox.Text = String.Empty;
+                return;
+            }
+            string modeName = lastVciReport.ActiveMode == VciConnectionMode.Unknown
+                ? InstallerText.Get("VciModeUnknown")
+                : lastVciReport.ActiveMode.ToString().ToUpperInvariant();
+            vciActiveModeBadge.Text = modeName;
+            vciActiveModeBadge.ForeColor = lastVciReport.ActiveMode == VciConnectionMode.Unknown ? StatusAmber : PrimaryBlue;
+
+            StringBuilder sb = new StringBuilder();
+            string ifName = String.IsNullOrWhiteSpace(lastVciReport.EdiabasInterface) ? "—" : lastVciReport.EdiabasInterface;
+            string iniTag = InstallerText.Get(lastVciReport.EdiabasIniExists ? "VciReadyTag" : "VciMissingTag");
+            sb.AppendLine(String.Format(CultureInfo.InvariantCulture, InstallerText.Get("VciEnvModeLine"), modeName, ifName, iniTag));
+
+            List<string> nicSummaries = new List<string>();
+            for (int i = 0; i < lastVciReport.EthernetAdapters.Count; i++) {
+                EthernetAdapterInfo nic = lastVciReport.EthernetAdapters[i];
+                string ips = nic.IPv4Addresses.Length > 0 ? String.Join("/", nic.IPv4Addresses) : "—";
+                string tag = nic.HasApipaAddress ? " [APIPA]" : (nic.IsEnetReady ? " [UP]" : "");
+                nicSummaries.Add(nic.Name + " (" + ips + ")" + tag);
+            }
+            string nicText = nicSummaries.Count > 0 ? String.Join("; ", nicSummaries.ToArray()) : InstallerText.Get("VciNoneDetected");
+            sb.AppendLine(String.Format(CultureInfo.InvariantCulture, InstallerText.Get("VciEnvNicLine"), nicText));
+
+            string comText = lastVciReport.AvailableComPorts.Count > 0
+                ? String.Join(", ", ToStringArray(lastVciReport.AvailableComPorts))
+                : InstallerText.Get("VciNoneDetected");
+            sb.AppendLine(String.Format(CultureInfo.InvariantCulture, InstallerText.Get("VciEnvComLine"), comText));
+
+            List<string> ptNames = new List<string>();
+            for (int i = 0; i < lastVciReport.PassThruDevices.Count; i++) {
+                ptNames.Add(lastVciReport.PassThruDevices[i].Name);
+            }
+            string ptText = ptNames.Count > 0 ? String.Join(", ", ptNames.ToArray()) : InstallerText.Get("VciNoneDetected");
+            sb.Append(String.Format(CultureInfo.InvariantCulture, InstallerText.Get("VciEnvPtLine"), ptText));
+            vciEnvSummaryBox.Text = sb.ToString();
+        }
+
+        private static string[] ToStringArray(IList<string> list)
+        {
+            string[] arr = new string[list.Count];
+            for (int i = 0; i < list.Count; i++) arr[i] = list[i];
+            return arr;
+        }
+
+        private void ApplyVciConfig()
+        {
+            if (Busy) return;
+            VciSwitchOptions opts = new VciSwitchOptions();
+            opts.SuppressConnectionLossPopup = vciSuppressLossChk.Checked;
+            if (vciRadIcom.Checked) {
+                opts.Mode = VciConnectionMode.Icom;
+                opts.IcomRemoteHost = (vciIcomHostBox.Text ?? String.Empty).Trim();
+                string portText = (vciIcomPortBox.Text ?? String.Empty).Trim();
+                if (!String.IsNullOrEmpty(portText)) {
+                    int p;
+                    if (!Int32.TryParse(portText, NumberStyles.None, CultureInfo.InvariantCulture, out p) || p < 1 || p > 65535) {
+                        lastVciStatusKey = "ErrVciInvalidParam";
+                        lastVciError = true;
+                        RenderVciStatus();
+                        return;
+                    }
+                    opts.IcomPort = p;
+                }
+            } else if (vciRadDcan.Checked) {
+                opts.Mode = VciConnectionMode.Dcan;
+                opts.DcanComPort = (vciDcanComBox.Text ?? String.Empty).Trim();
+            } else if (vciRadJ2534.Checked) {
+                opts.Mode = VciConnectionMode.J2534;
+            } else {
+                opts.Mode = VciConnectionMode.Enet;
+            }
+
+            if (opts.Mode != VciConnectionMode.J2534 && String.IsNullOrWhiteSpace(selectedRoot)) {
+                lastVciStatusKey = "ErrVciNeedIsta";
+                lastVciError = true;
+                RenderVciStatus();
+                return;
+            }
+
+            try {
+                vciManager.ApplyMode(selectedRoot, opts);
+                lastVciStatusKey = "VciApplied";
+                lastVciError = false;
+                InspectVciEnvironment(false);
+                UpdateDeployRestoreOptCheckbox();
+            }
+            catch (Exception ex) {
+                CaptureVciError(ex);
+                RenderVciStatus();
+                UpdateToolsActionButtons();
+            }
+        }
+
+        private void RestoreVciConfig()
+        {
+            if (Busy) return;
+            try {
+                int count = vciManager.RestoreAll();
+                lastVciStatusKey = "VciRestored";
+                lastVciRestoreCount = count;
+                lastVciError = false;
+                InspectVciEnvironment(false);
+                UpdateDeployRestoreOptCheckbox();
+            }
+            catch (Exception ex) {
+                CaptureVciError(ex);
+                RenderVciStatus();
+                UpdateToolsActionButtons();
+            }
+        }
+
+        private void CaptureVciError(Exception ex)
+        {
+            lastVciError = true;
+            if (ex is InvalidOperationException && ex.Message == "ErrIstaRunning") {
+                lastVciStatusKey = "ErrIstaRunning";
+            } else if (ex is FileNotFoundException) {
+                lastVciStatusKey = "ErrVciEdiabasMissing";
+            } else if (ex is ArgumentException) {
+                lastVciStatusKey = "ErrVciInvalidParam";
+            } else if (ex is UnauthorizedAccessException || ex is Win32Exception || ex is System.Security.SecurityException) {
+                lastVciStatusKey = "ErrAccessDenied";
+            } else {
+                lastVciStatusKey = "ErrVciFailed";
+            }
+        }
+
+        private void RenderVciStatus()
+        {
+            if (vciStatusLabel == null) return;
+            if (String.IsNullOrEmpty(lastVciStatusKey)) {
+                vciStatusLabel.Text = String.Empty;
+                return;
+            }
+            if (lastVciStatusKey == "VciRestored") {
+                vciStatusLabel.Text = String.Format(CultureInfo.InvariantCulture, InstallerText.Get("VciRestored"), lastVciRestoreCount);
+            } else {
+                vciStatusLabel.Text = InstallerText.Get(lastVciStatusKey);
+            }
+            vciStatusLabel.ForeColor = lastVciError ? StatusRed : StatusGreen;
+            toolTip.SetToolTip(vciStatusLabel, vciStatusLabel.Text);
+        }
+
+        private void ScanSdpDatabase(bool clearMountStatus)
+        {
+            try {
+                lastSdpReport = sdpManager.ScanDatabase(selectedRoot);
+                if (clearMountStatus) {
+                    lastSdpMountStatusKey = String.Empty;
+                    lastSdpMountError = false;
+                }
+            }
+            catch (Exception ex) {
+                lastSdpReport = null;
+                CaptureSdpMountError(ex);
+            }
+            RenderSdpReport();
+            RenderSdpMountStatus();
+            UpdateToolsActionButtons();
+        }
+
+        private void RenderSdpReport()
+        {
+            if (sdpActivePathLabel == null || sdpStatsLabel == null || sdpMountBadge == null) return;
+            if (lastSdpReport == null || !lastSdpReport.Exists) {
+                sdpMountBadge.Text = InstallerText.Get("SdpBadgeMissing");
+                sdpMountBadge.ForeColor = StatusAmber;
+                string fallbackPath = lastSdpReport != null && !String.IsNullOrEmpty(lastSdpReport.EffectivePsdzDataPath)
+                    ? lastSdpReport.EffectivePsdzDataPath
+                    : InstallerText.Get("NoDirSelected");
+                sdpActivePathLabel.Text = FormatMiddlePath(fallbackPath, sdpActivePathLabel);
+                toolTip.SetToolTip(sdpActivePathLabel, fallbackPath);
+                sdpStatsLabel.Text = String.Format(CultureInfo.InvariantCulture, InstallerText.Get("SdpStatsLine"), 0, "0 B", 0);
+                return;
+            }
+            sdpMountBadge.Text = InstallerText.Get(lastSdpReport.IsMountedExternal ? "SdpBadgeExternal" : "SdpBadgeBuiltin");
+            sdpMountBadge.ForeColor = lastSdpReport.IsMountedExternal ? PrimaryBlue : StatusGreen;
+            string p = lastSdpReport.EffectivePsdzDataPath ?? String.Empty;
+            sdpActivePathLabel.Text = FormatMiddlePath(p, sdpActivePathLabel);
+            toolTip.SetToolTip(sdpActivePathLabel, p);
+            string stats = String.Format(
+                CultureInfo.InvariantCulture,
+                InstallerText.Get("SdpStatsLine"),
+                lastSdpReport.TotalSweFiles,
+                FormatBytes(lastSdpReport.TotalSweBytes),
+                lastSdpReport.MainSeries.Count);
+            sdpStatsLabel.Text = stats;
+            toolTip.SetToolTip(sdpStatsLabel, stats);
+        }
+
+        private void BrowseSdpFolder()
+        {
+            if (Busy) return;
+            using (FolderBrowserDialog dlg = new FolderBrowserDialog()) {
+                dlg.Description = InstallerText.Get("SdpBrowseTitle");
+                string cur = (sdpExtPathBox.Text ?? String.Empty).Trim();
+                if (!String.IsNullOrEmpty(cur) && Directory.Exists(cur)) dlg.SelectedPath = cur;
+                if (dlg.ShowDialog(this) == DialogResult.OK) {
+                    sdpExtPathBox.Text = dlg.SelectedPath;
+                }
+            }
+        }
+
+        private void MountSdpExternal()
+        {
+            if (Busy) return;
+            try {
+                string mounted = sdpManager.MountExternalPsdzData((sdpExtPathBox.Text ?? String.Empty).Trim(), selectedRoot);
+                sdpExtPathBox.Text = mounted;
+                lastSdpMountStatusKey = "SdpMounted";
+                lastSdpMountError = false;
+                ScanSdpDatabase(false);
+                UpdateDeployRestoreOptCheckbox();
+            }
+            catch (Exception ex) {
+                CaptureSdpMountError(ex);
+                RenderSdpMountStatus();
+                UpdateToolsActionButtons();
+            }
+        }
+
+        private void RestoreSdpMount()
+        {
+            if (Busy) return;
+            try {
+                sdpManager.RestoreMount();
+                lastSdpMountStatusKey = "SdpRestored";
+                lastSdpMountError = false;
+                ScanSdpDatabase(false);
+                UpdateDeployRestoreOptCheckbox();
+            }
+            catch (Exception ex) {
+                CaptureSdpMountError(ex);
+                RenderSdpMountStatus();
+                UpdateToolsActionButtons();
+            }
+        }
+
+        private void CaptureSdpMountError(Exception ex)
+        {
+            lastSdpMountError = true;
+            string errKey = ex.Data != null ? (ex.Data["ErrorKey"] as string) : null;
+            if (String.Equals(errKey, "ErrReparse", StringComparison.Ordinal)) {
+                lastSdpMountStatusKey = "ErrSdpReparse";
+            } else if (!String.IsNullOrEmpty(errKey)) {
+                lastSdpMountStatusKey = errKey;
+            } else if (ex is InvalidOperationException && ex.Message == "ErrIstaRunning") {
+                lastSdpMountStatusKey = "ErrIstaRunning";
+            } else if (ex is InvalidDataException && ex.Message != null && ex.Message.IndexOf("reparse", StringComparison.OrdinalIgnoreCase) >= 0) {
+                lastSdpMountStatusKey = "ErrSdpReparse";
+            } else if (ex is UnauthorizedAccessException || ex is Win32Exception || ex is System.Security.SecurityException) {
+                lastSdpMountStatusKey = "ErrAccessDenied";
+            } else {
+                lastSdpMountStatusKey = "ErrSdpPathInvalid";
+            }
+        }
+
+        private void RenderSdpMountStatus()
+        {
+            if (sdpMountStatusLabel == null) return;
+            if (String.IsNullOrEmpty(lastSdpMountStatusKey)) {
+                sdpMountStatusLabel.Text = String.Empty;
+                return;
+            }
+            sdpMountStatusLabel.Text = InstallerText.Get(lastSdpMountStatusKey);
+            sdpMountStatusLabel.ForeColor = lastSdpMountError ? StatusRed : StatusGreen;
+            toolTip.SetToolTip(sdpMountStatusLabel, sdpMountStatusLabel.Text);
+        }
+
+        private void SelectSdpPlanFileDialog()
+        {
+            if (Busy) return;
+            using (OpenFileDialog dlg = new OpenFileDialog()) {
+                dlg.Filter = InstallerText.Get("SdpPlanFilter");
+                if (dlg.ShowDialog(this) == DialogResult.OK && !String.IsNullOrEmpty(dlg.FileName)) {
+                    RunSdpMissingCheck(dlg.FileName);
+                }
+            }
+        }
+
+        private void RunSdpMissingCheck(string planFilePath)
+        {
+            if (lastSdpReport == null) {
+                ScanSdpDatabase(false);
+            }
+            string psdzRoot = lastSdpReport != null
+                ? (!String.IsNullOrEmpty(lastSdpReport.EffectivePsdzDataPath) ? lastSdpReport.EffectivePsdzDataPath : lastSdpReport.EffectiveMountRoot)
+                : String.Empty;
+            if (String.IsNullOrEmpty(psdzRoot) || !Directory.Exists(psdzRoot)) {
+                lastMissingSweReport = null;
+                lastSdpCheckErrorKey = "ErrSdpMissingMarkers";
+                RenderSdpMissingCheck();
+                UpdateToolsActionButtons();
+                return;
+            }
+            try {
+                lastMissingSweReport = sdpManager.CheckMissingSwes(psdzRoot, planFilePath);
+                lastSdpCheckErrorKey = String.Empty;
+            }
+            catch (Exception) {
+                lastMissingSweReport = null;
+                lastSdpCheckErrorKey = "ErrSdpCheckFailed";
+            }
+            RenderSdpMissingCheck();
+            UpdateToolsActionButtons();
+        }
+
+        private void RenderSdpMissingCheck()
+        {
+            if (sdpCheckResultBox == null) return;
+            if (!String.IsNullOrEmpty(lastSdpCheckErrorKey)) {
+                sdpCheckSummaryLabel.Text = InstallerText.Get(lastSdpCheckErrorKey);
+                sdpCheckSummaryLabel.ForeColor = StatusRed;
+                sdpCheckResultBox.Text = String.Empty;
+                return;
+            }
+            if (lastMissingSweReport == null) {
+                sdpCheckSummaryLabel.Text = String.Empty;
+                sdpCheckSummaryLabel.ForeColor = TextMuted;
+                sdpCheckResultBox.Text = InstallerText.Get("SdpCheckEmpty");
+                return;
+            }
+            if (lastMissingSweReport.IsComplete) {
+                sdpCheckSummaryLabel.Text = String.Format(
+                    CultureInfo.InvariantCulture,
+                    InstallerText.Get("SdpCheckComplete"),
+                    lastMissingSweReport.PresentCount,
+                    lastMissingSweReport.TotalRequired);
+                sdpCheckSummaryLabel.ForeColor = StatusGreen;
+            } else {
+                sdpCheckSummaryLabel.Text = String.Format(
+                    CultureInfo.InvariantCulture,
+                    InstallerText.Get("SdpCheckMissing"),
+                    lastMissingSweReport.MissingCount,
+                    lastMissingSweReport.PresentCount,
+                    lastMissingSweReport.TotalRequired);
+                sdpCheckSummaryLabel.ForeColor = StatusAmber;
+            }
+            sdpCheckResultBox.Text = FormatLocalizedMissingReport(lastMissingSweReport);
+        }
+
+        private static string FormatLocalizedMissingReport(MissingSweReport report)
+        {
+            if (report == null) return String.Empty;
+            StringBuilder sb = new StringBuilder();
+            string fileName = String.IsNullOrEmpty(report.SourceFile) ? "—" : Path.GetFileName(report.SourceFile);
+            sb.Append(InstallerText.Get("SdpRepFileLbl")).Append(": ").AppendLine(fileName);
+            string kindKey = "SdpPlanKind_" + report.SourceKind.ToString();
+            sb.Append(InstallerText.Get("SdpRepKindLbl")).Append(": ").AppendLine(InstallerText.Get(kindKey, InstallerText.Get("SdpPlanKind_Unknown")));
+            if (!String.IsNullOrEmpty(report.ResolvedSweRoot)) {
+                sb.Append(InstallerText.Get("SdpRepDirLbl")).Append(": ").AppendLine(report.ResolvedSweRoot);
+            }
+            if (report.IsComplete) {
+                sb.Append(InstallerText.Get("SdpRepAllReady"));
+            } else {
+                sb.AppendLine(String.Format(CultureInfo.InvariantCulture, InstallerText.Get("SdpRepMissingHdr"), report.MissingSwes.Count));
+                for (int i = 0; i < report.MissingSwes.Count; i++) {
+                    SgbmIdEntry entry = report.MissingSwes[i];
+                    sb.Append("  - ").AppendLine(entry.DisplayId);
+                }
+            }
+            return sb.ToString().TrimEnd();
+        }
+
+        private void ExportSdpMissingReportDialog()
+        {
+            if (Busy || lastMissingSweReport == null) return;
+            using (SaveFileDialog dlg = new SaveFileDialog()) {
+                dlg.Filter = InstallerText.Get("SdpExportFilter");
+                dlg.FileName = "missing-swe-report.txt";
+                if (dlg.ShowDialog(this) == DialogResult.OK && !String.IsNullOrEmpty(dlg.FileName)) {
+                    ExportSdpMissingReportToFile(dlg.FileName);
+                }
+            }
+        }
+
+        private static bool TryValidateLocalSafeFilePath(string rawPath, out string fullPath, out string errKey)
+        {
+            fullPath = String.Empty;
+            errKey = String.Empty;
+            if (String.IsNullOrWhiteSpace(rawPath)) {
+                errKey = "ErrPkgPathEmpty";
+                return false;
+            }
+            string trimmed = rawPath.Trim();
+            if (trimmed.StartsWith(@"\\", StringComparison.Ordinal) || trimmed.StartsWith("//", StringComparison.Ordinal)) {
+                errKey = "ErrNetworkDrive";
+                return false;
+            }
+            try {
+                fullPath = Path.GetFullPath(trimmed);
+            }
+            catch (Exception) {
+                errKey = "ErrPkgPathInvalid";
+                return false;
+            }
+            string pathRoot = Path.GetPathRoot(fullPath);
+            if (String.IsNullOrEmpty(pathRoot) || fullPath.StartsWith(@"\\", StringComparison.Ordinal)) {
+                errKey = "ErrNetworkDrive";
+                return false;
+            }
+            try {
+                if (new DriveInfo(pathRoot).DriveType == DriveType.Network) {
+                    errKey = "ErrNetworkDrive";
+                    return false;
+                }
+            }
+            catch (Exception) {
+                errKey = "ErrPkgPathInvalid";
+                return false;
+            }
+            try {
+                InstallerEngine.RejectLinks(fullPath);
+                if (File.Exists(fullPath) && (File.GetAttributes(fullPath) & FileAttributes.ReparsePoint) != 0) {
+                    errKey = "ErrPkgReparse";
+                    return false;
+                }
+            }
+            catch (Exception) {
+                errKey = "ErrPkgReparse";
+                return false;
+            }
+            return true;
+        }
+
+        private static bool TryWriteLocalUtf8File(string rawDestPath, string content, out string errKey)
+        {
+            string fullDest;
+            if (!TryValidateLocalSafeFilePath(rawDestPath, out fullDest, out errKey)) {
+                return false;
+            }
+            string parentDir = Path.GetDirectoryName(fullDest);
+            if (String.IsNullOrEmpty(parentDir) || !Directory.Exists(parentDir)) {
+                errKey = "ErrPkgPathInvalid";
+                return false;
+            }
+            try {
+                using (PathGuard pg = new PathGuard()) {
+                    InstallerEngine.RejectLinks(parentDir);
+                    pg.Pin(parentDir);
+                    InstallerEngine.RejectLinks(fullDest);
+                    if (File.Exists(fullDest) && (File.GetAttributes(fullDest) & FileAttributes.ReparsePoint) != 0) {
+                        errKey = "ErrPkgReparse";
+                        return false;
+                    }
+                    File.WriteAllText(fullDest, content ?? String.Empty, new UTF8Encoding(false));
+                }
+                errKey = String.Empty;
+                return true;
+            }
+            catch (InvalidDataException) {
+                errKey = "ErrPkgReparse";
+                return false;
+            }
+            catch (IOException ex) {
+                errKey = (ex.Message != null && ex.Message.IndexOf("reparse", StringComparison.OrdinalIgnoreCase) >= 0)
+                    ? "ErrPkgReparse"
+                    : "ErrAccessDenied";
+                return false;
+            }
+            catch (Exception) {
+                errKey = "ErrAccessDenied";
+                return false;
+            }
+        }
+
+        private bool ExportSdpMissingReportToFile(string destPath)
+        {
+            if (lastMissingSweReport == null || String.IsNullOrWhiteSpace(destPath)) return false;
+            bool asJson = destPath.EndsWith(".json", StringComparison.OrdinalIgnoreCase);
+            string content = SdpDataManager.FormatMissingReport(lastMissingSweReport, asJson);
+            string errKey;
+            if (TryWriteLocalUtf8File(destPath, content, out errKey)) {
+                sdpCheckSummaryLabel.Text = InstallerText.Get("SdpExported");
+                sdpCheckSummaryLabel.ForeColor = StatusGreen;
+                return true;
+            }
+            sdpCheckSummaryLabel.Text = InstallerText.Get(String.IsNullOrEmpty(errKey) ? "ErrAccessDenied" : errKey);
+            sdpCheckSummaryLabel.ForeColor = StatusRed;
+            return false;
+        }
+
+        private void LoadVoFileDialog()
+        {
+            if (Busy) return;
+            using (OpenFileDialog dlg = new OpenFileDialog()) {
+                dlg.Filter = InstallerText.Get("VoFileFilter");
+                if (dlg.ShowDialog(this) == DialogResult.OK && !String.IsNullOrEmpty(dlg.FileName)) {
+                    LoadVoFromFile(dlg.FileName);
+                }
+            }
+        }
+
+        private bool LoadVoFromFile(string filePath)
+        {
+            VehicleOrderParseResult res = VehicleOrderCodec.ParseFile(filePath);
+            return ApplyVoParseResult(res);
+        }
+
+        private void PasteVoFromClipboard()
+        {
+            if (Busy) return;
+            string text = String.Empty;
+            try {
+                if (Clipboard.ContainsText()) text = Clipboard.GetText();
+            }
+            catch (Exception) { }
+            if (String.IsNullOrWhiteSpace(text)) {
+                lastVoStatusKey = "ErrPasteEmpty";
+                lastVoStatusArg = String.Empty;
+                lastVoError = true;
+                RenderVoStatus();
+                return;
+            }
+            ApplyVoParseResult(VehicleOrderCodec.Parse(text));
+        }
+
+        private bool ApplyVoParseResult(VehicleOrderParseResult res)
+        {
+            if (res == null || !res.Ok || res.Data == null) {
+                lastVoStatusKey = "ErrVoInvalid";
+                lastVoStatusArg = String.Empty;
+                lastVoError = true;
+                RenderVoStatus();
+                return false;
+            }
+            voBaseline = res.Data.Clone();
+            suppressVoEditEvents = true;
+            try {
+                voVinBox.Text = res.Data.Vin17 ?? String.Empty;
+                voSeriesBox.Text = res.Data.Series ?? String.Empty;
+                voTypeKeyBox.Text = res.Data.TypeKey ?? String.Empty;
+                voDateBox.Text = res.Data.Zeitkriterium ?? String.Empty;
+                voPaintBox.Text = res.Data.PaintCode ?? String.Empty;
+                voUpholBox.Text = res.Data.UpholsteryCode ?? String.Empty;
+                voSaBox.Text = String.Join(" ", res.Data.SaCodes.ToArray());
+                voEWordBox.Text = String.Join(" ", res.Data.EWords.ToArray());
+                voHoWordBox.Text = String.Join(" ", res.Data.HoWords.ToArray());
+            }
+            finally {
+                suppressVoEditEvents = false;
+            }
+            lastVoSourceFormat = res.Format;
+            voFormatBadge.Text = FormatVoSourceFormat(lastVoSourceFormat);
+            voFormatBadge.ForeColor = PrimaryBlue;
+            lastVoStatusKey = "VoLoaded";
+            lastVoStatusArg = String.Empty;
+            lastVoError = false;
+            UpdateVoDiffDisplay();
+            RenderVoStatus();
+            return true;
+        }
+
+        private static string FormatVoSourceFormat(VehicleOrderFormat fmt)
+        {
+            if (fmt == VehicleOrderFormat.EsysXml) return InstallerText.Get("VoFmtEsys");
+            if (fmt == VehicleOrderFormat.IstaXml) return InstallerText.Get("VoFmtIsta");
+            if (fmt == VehicleOrderFormat.CompactFaString) return InstallerText.Get("VoFmtCompact");
+            return String.Empty;
+        }
+
+        private static string[] SplitOptionTokens(string raw)
+        {
+            if (String.IsNullOrWhiteSpace(raw)) return new string[0];
+            string[] parts = raw.Split(new char[] { ' ', '\t', '\r', '\n', ',', ';' }, StringSplitOptions.RemoveEmptyEntries);
+            List<string> list = new List<string>(parts.Length);
+            for (int i = 0; i < parts.Length; i++) {
+                string clean = VehicleOrderCodec.NormalizeCode(parts[i]);
+                if (clean.Length > 0) list.Add(clean);
+            }
+            return list.ToArray();
+        }
+
+        private bool TryBuildVoFromUi(bool requireVin, out VehicleOrderData data, out string errKey, out string errArg)
+        {
+            data = voBaseline != null ? voBaseline.Clone() : new VehicleOrderData();
+            errKey = String.Empty;
+            errArg = String.Empty;
+
+            data.Vin17 = VehicleOrderCodec.NormalizeCode(voVinBox.Text);
+            data.Series = VehicleOrderCodec.NormalizeCode(voSeriesBox.Text);
+            data.TypeKey = VehicleOrderCodec.NormalizeCode(voTypeKeyBox.Text);
+            data.Zeitkriterium = VehicleOrderCodec.NormalizeCode(voDateBox.Text);
+            data.PaintCode = VehicleOrderCodec.NormalizeCode(voPaintBox.Text);
+            data.UpholsteryCode = VehicleOrderCodec.NormalizeCode(voUpholBox.Text);
+
+            data.SaCodes.Clear();
+            string[] saTokens = SplitOptionTokens(voSaBox.Text);
+            for (int i = 0; i < saTokens.Length; i++) {
+                if (!VehicleOrderCodec.IsValidOptionCode(saTokens[i])) {
+                    errKey = "ErrVoOptionCode";
+                    errArg = saTokens[i];
+                    return false;
+                }
+                data.AddSaCode(saTokens[i]);
+            }
+
+            data.EWords.Clear();
+            string[] eTokens = SplitOptionTokens(voEWordBox.Text);
+            for (int i = 0; i < eTokens.Length; i++) {
+                if (!VehicleOrderCodec.IsValidOptionCode(eTokens[i])) {
+                    errKey = "ErrVoOptionCode";
+                    errArg = eTokens[i];
+                    return false;
+                }
+                data.AddEWord(eTokens[i]);
+            }
+
+            data.HoWords.Clear();
+            string[] hoTokens = SplitOptionTokens(voHoWordBox.Text);
+            for (int i = 0; i < hoTokens.Length; i++) {
+                if (!VehicleOrderCodec.IsValidOptionCode(hoTokens[i])) {
+                    errKey = "ErrVoOptionCode";
+                    errArg = hoTokens[i];
+                    return false;
+                }
+                data.AddHoWord(hoTokens[i]);
+            }
+
+            VehicleOrderValidationResult val = requireVin
+                ? VehicleOrderCodec.ValidateForIstaXml(data)
+                : VehicleOrderCodec.Validate(data);
+            if (!val.IsValid) {
+                errKey = requireVin && !VehicleOrderCodec.IsValidVin17(data.Vin17) ? "ErrVoVinInvalid" : "ErrVoInvalid";
+                return false;
+            }
+            return true;
+        }
+
+        private void UpdateVoDiffDisplay()
+        {
+            if (voDiffSummaryLabel == null) return;
+            if (voBaseline == null) {
+                voDiffSummaryLabel.Text = InstallerText.Get("VoDiffNone");
+                voDiffSummaryLabel.ForeColor = TextMuted;
+                return;
+            }
+            VehicleOrderData current = voBaseline.Clone();
+            current.Vin17 = VehicleOrderCodec.NormalizeCode(voVinBox.Text);
+            current.Series = VehicleOrderCodec.NormalizeCode(voSeriesBox.Text);
+            current.TypeKey = VehicleOrderCodec.NormalizeCode(voTypeKeyBox.Text);
+            current.Zeitkriterium = VehicleOrderCodec.NormalizeCode(voDateBox.Text);
+            current.PaintCode = VehicleOrderCodec.NormalizeCode(voPaintBox.Text);
+            current.UpholsteryCode = VehicleOrderCodec.NormalizeCode(voUpholBox.Text);
+            current.SaCodes.Clear();
+            current.SaCodes.AddRange(SplitOptionTokens(voSaBox.Text));
+            current.EWords.Clear();
+            current.EWords.AddRange(SplitOptionTokens(voEWordBox.Text));
+            current.HoWords.Clear();
+            current.HoWords.AddRange(SplitOptionTokens(voHoWordBox.Text));
+
+            VehicleOrderDiff diff = VehicleOrderCodec.ComputeDiff(voBaseline, current);
+            if (!diff.HasChanges) {
+                voDiffSummaryLabel.Text = InstallerText.Get("VoDiffNone");
+                voDiffSummaryLabel.ForeColor = TextMuted;
+                return;
+            }
+            int added = diff.AddedSa.Count + diff.AddedEWords.Count + diff.AddedHoWords.Count;
+            int removed = diff.RemovedSa.Count + diff.RemovedEWords.Count + diff.RemovedHoWords.Count;
+            int total = diff.HeaderChanges.Count + added + removed;
+            voDiffSummaryLabel.Text = String.Format(
+                CultureInfo.InvariantCulture,
+                InstallerText.Get("VoDiffSummary"),
+                total,
+                diff.HeaderChanges.Count,
+                added,
+                removed);
+            voDiffSummaryLabel.ForeColor = StatusAmber;
+        }
+
+        private VehicleBagImportResult SaveVoToBag()
+        {
+            if (Busy) return null;
+            VehicleOrderData data;
+            string errKey;
+            string errArg;
+            if (!TryBuildVoFromUi(true, out data, out errKey, out errArg)) {
+                lastVoStatusKey = errKey;
+                lastVoStatusArg = errArg;
+                lastVoError = true;
+                RenderVoStatus();
+                return null;
+            }
+            string xml = VehicleOrderCodec.ToIstaXml(data);
+            string tempFile = Path.Combine(Path.GetTempPath(), "VO_" + data.Vin17 + "_" + Guid.NewGuid().ToString("N") + ".xml");
+            try {
+                File.WriteAllText(tempFile, xml, new UTF8Encoding(false));
+                VehicleBagImportResult res = VehicleBagStore.ImportFiles(new[] { tempFile }, data.Vin17);
+                ApplyBagImportResult(res);
+                if (res != null && res.Ok) {
+                    lastVoStatusKey = "VoSavedBag";
+                    lastVoStatusArg = String.Empty;
+                    lastVoError = false;
+                } else {
+                    lastVoStatusKey = (res != null && !String.IsNullOrEmpty(res.ErrorCode)) ? res.ErrorCode : "ErrVoInvalid";
+                    lastVoStatusArg = String.Empty;
+                    lastVoError = true;
+                }
+                RenderVoStatus();
+                return res;
+            }
+            catch (Exception) {
+                lastVoStatusKey = "ErrVoInvalid";
+                lastVoStatusArg = String.Empty;
+                lastVoError = true;
+                RenderVoStatus();
+                return null;
+            }
+            finally {
+                try { if (File.Exists(tempFile)) File.Delete(tempFile); }
+                catch (Exception) { }
+            }
+        }
+
+        private void ExportVoXmlDialog(bool istaFormat)
+        {
+            if (Busy) return;
+            VehicleOrderData data;
+            string errKey;
+            string errArg;
+            if (!TryBuildVoFromUi(istaFormat, out data, out errKey, out errArg)) {
+                lastVoStatusKey = errKey;
+                lastVoStatusArg = errArg;
+                lastVoError = true;
+                RenderVoStatus();
+                return;
+            }
+            using (SaveFileDialog dlg = new SaveFileDialog()) {
+                dlg.Filter = InstallerText.Get("VoXmlSaveFilter");
+                string vinPart = String.IsNullOrEmpty(data.Vin17) ? "Vehicle" : data.Vin17;
+                dlg.FileName = (istaFormat ? "ISTA_VO_" : "ESys_FA_") + vinPart + ".xml";
+                if (dlg.ShowDialog(this) == DialogResult.OK && !String.IsNullOrEmpty(dlg.FileName)) {
+                    ExportVoXmlToFile(istaFormat, dlg.FileName);
+                }
+            }
+        }
+
+        private bool ExportVoXmlToFile(bool istaFormat, string destPath)
+        {
+            VehicleOrderData data;
+            string errKey;
+            string errArg;
+            if (!TryBuildVoFromUi(istaFormat, out data, out errKey, out errArg)) {
+                lastVoStatusKey = errKey;
+                lastVoStatusArg = errArg;
+                lastVoError = true;
+                RenderVoStatus();
+                return false;
+            }
+            string xml = istaFormat ? VehicleOrderCodec.ToIstaXml(data) : VehicleOrderCodec.ToEsysXml(data);
+            string writeErr;
+            if (TryWriteLocalUtf8File(destPath, xml, out writeErr)) {
+                lastVoStatusKey = "VoExported";
+                lastVoStatusArg = String.Empty;
+                lastVoError = false;
+                RenderVoStatus();
+                return true;
+            }
+            lastVoStatusKey = String.IsNullOrEmpty(writeErr) ? "ErrAccessDenied" : writeErr;
+            lastVoStatusArg = String.Empty;
+            lastVoError = true;
+            RenderVoStatus();
+            return false;
+        }
+
+        private void RenderVoStatus()
+        {
+            if (voStatusLabel == null) return;
+            if (String.IsNullOrEmpty(lastVoStatusKey)) {
+                voStatusLabel.Text = String.Empty;
+                return;
+            }
+            string tpl = InstallerText.Get(lastVoStatusKey);
+            voStatusLabel.Text = (!String.IsNullOrEmpty(lastVoStatusArg) && tpl.IndexOf("{0}", StringComparison.Ordinal) >= 0)
+                ? String.Format(CultureInfo.InvariantCulture, tpl, lastVoStatusArg)
+                : tpl;
+            voStatusLabel.ForeColor = lastVoError ? StatusRed : StatusGreen;
+            toolTip.SetToolTip(voStatusLabel, voStatusLabel.Text);
+        }
+
+        private void AttachRescueXmlDialog()
+        {
+            if (Busy) return;
+            using (OpenFileDialog dlg = new OpenFileDialog()) {
+                dlg.Filter = InstallerText.Get("RescueAttachFilter");
+                if (dlg.ShowDialog(this) == DialogResult.OK && !String.IsNullOrEmpty(dlg.FileName)) {
+                    AttachRescueXmlFile(dlg.FileName);
+                }
+            }
+        }
+
+        private bool AttachRescueXmlFile(string filePath)
+        {
+            string fullPath;
+            string pathErrKey;
+            if (!TryValidateLocalSafeFilePath(filePath, out fullPath, out pathErrKey)) {
+                lastRescueStatusKey = pathErrKey;
+                lastRescueError = true;
+                RenderRescueStatus();
+                return false;
+            }
+            try {
+                string parentDir = Path.GetDirectoryName(fullPath);
+                byte[] rawBytes;
+                using (PathGuard pg = new PathGuard()) {
+                    if (!String.IsNullOrEmpty(parentDir) && Directory.Exists(parentDir)) {
+                        InstallerEngine.RejectLinks(parentDir);
+                        pg.Pin(parentDir);
+                    }
+                    InstallerEngine.RejectLinks(fullPath);
+                    FileInfo fi = new FileInfo(fullPath);
+                    if (!fi.Exists) {
+                        lastRescueStatusKey = "ErrPkgNotFound";
+                        lastRescueError = true;
+                        RenderRescueStatus();
+                        return false;
+                    }
+                    if ((fi.Attributes & FileAttributes.ReparsePoint) != 0) {
+                        lastRescueStatusKey = "ErrPkgReparse";
+                        lastRescueError = true;
+                        RenderRescueStatus();
+                        return false;
+                    }
+                    if (fi.Length <= 0) {
+                        lastRescueStatusKey = "ErrPkgEmpty";
+                        lastRescueError = true;
+                        RenderRescueStatus();
+                        return false;
+                    }
+                    if (fi.Length > BlankRescueProfile.MaxProfileBytes) {
+                        lastRescueStatusKey = "ErrRescueTooLarge";
+                        lastRescueError = true;
+                        RenderRescueStatus();
+                        return false;
+                    }
+                    rawBytes = File.ReadAllBytes(fullPath);
+                }
+                if (rawBytes.Length == 0) {
+                    lastRescueStatusKey = "ErrPkgEmpty";
+                    lastRescueError = true;
+                    RenderRescueStatus();
+                    return false;
+                }
+                if (rawBytes.Length > BlankRescueProfile.MaxProfileBytes) {
+                    lastRescueStatusKey = "ErrRescueTooLarge";
+                    lastRescueError = true;
+                    RenderRescueStatus();
+                    return false;
+                }
+                string xmlText;
+                if (!OfflineVehicleOrderParser.TryDecodeXmlBytes(rawBytes, out xmlText) || String.IsNullOrWhiteSpace(xmlText)) {
+                    lastRescueStatusKey = "ErrRescueAttachUnknown";
+                    lastRescueError = true;
+                    RenderRescueStatus();
+                    return false;
+                }
+                OfflineVehicleOrderData voData;
+                string voErrCode;
+                string voErrMsg;
+                if (OfflineVehicleOrderParser.TryParseXml(xmlText, out voData, out voErrCode, out voErrMsg)) {
+                    rescueAttachedFaXml = xmlText;
+                    if (String.IsNullOrWhiteSpace(rescueVinBox.Text) && !String.IsNullOrEmpty(voData.Vin17)) {
+                        rescueVinBox.Text = voData.Vin17;
+                    }
+                    if (String.IsNullOrWhiteSpace(rescueSeriesBox.Text) && !String.IsNullOrEmpty(voData.Series)) {
+                        rescueSeriesBox.Text = voData.Series;
+                    }
+                    if (String.IsNullOrWhiteSpace(rescueTypeKeyBox.Text) && !String.IsNullOrEmpty(voData.TypeKey)) {
+                        rescueTypeKeyBox.Text = voData.TypeKey;
+                    }
+                    lastRescueStatusKey = "RescueAttachedOk";
+                    lastRescueError = false;
+                    RenderRescueAttachmentLabel();
+                    UpdateRescuePreview();
+                    RenderRescueStatus();
+                    UpdateToolsActionButtons();
+                    return true;
+                }
+                IDictionary<int, IList<string>> svtSvk;
+                IDictionary<int, string> svtVariants;
+                string svtErr;
+                if (OfflineSvtXmlParser.TryParse(xmlText, out svtSvk, out svtVariants, out svtErr)) {
+                    rescueAttachedSvtXml = xmlText;
+                    lastRescueStatusKey = "RescueAttachedOk";
+                    lastRescueError = false;
+                    RenderRescueAttachmentLabel();
+                    UpdateRescuePreview();
+                    RenderRescueStatus();
+                    UpdateToolsActionButtons();
+                    return true;
+                }
+                lastRescueStatusKey = "ErrRescueAttachUnknown";
+                lastRescueError = true;
+                RenderRescueStatus();
+                return false;
+            }
+            catch (InvalidDataException) {
+                lastRescueStatusKey = "ErrPkgReparse";
+                lastRescueError = true;
+                RenderRescueStatus();
+                return false;
+            }
+            catch (Exception) {
+                lastRescueStatusKey = "ErrPkgReadFail";
+                lastRescueError = true;
+                RenderRescueStatus();
+                return false;
+            }
+        }
+
+        private void ClearRescueAttachments()
+        {
+            rescueAttachedFaXml = String.Empty;
+            rescueAttachedSvtXml = String.Empty;
+            RenderRescueAttachmentLabel();
+            UpdateRescuePreview();
+            UpdateToolsActionButtons();
+        }
+
+        private void RenderRescueAttachmentLabel()
+        {
+            if (rescueAttachLabel == null) return;
+            List<string> parts = new List<string>();
+            if (!String.IsNullOrEmpty(rescueAttachedFaXml)) parts.Add("VO/FA XML");
+            if (!String.IsNullOrEmpty(rescueAttachedSvtXml)) parts.Add("SVT XML");
+            if (parts.Count == 0) {
+                rescueAttachLabel.Text = InstallerText.Get("RescueAttachNone");
+                rescueAttachLabel.ForeColor = TextMuted;
+            } else {
+                rescueAttachLabel.Text = String.Format(CultureInfo.InvariantCulture, InstallerText.Get("RescueAttachStatus"), String.Join(" + ", parts.ToArray()));
+                rescueAttachLabel.ForeColor = StatusGreen;
+            }
+        }
+
+        private bool TryBuildRescueProfileFromUi(out BlankRescueProfile profile, out string errKey)
+        {
+            profile = null;
+            errKey = String.Empty;
+
+            string vin = (rescueVinBox.Text ?? String.Empty).Trim().ToUpperInvariant();
+            if (!BlankRescueProfile.IsValidVin17(vin)) { errKey = "ErrRescueVinInvalid"; return false; }
+
+            string series = (rescueSeriesBox.Text ?? String.Empty).Trim().ToUpperInvariant();
+            if (!BlankRescueProfile.IsValidSeries(series)) { errKey = "ErrRescueSeriesInvalid"; return false; }
+
+            string typeKey = (rescueTypeKeyBox.Text ?? String.Empty).Trim().ToUpperInvariant();
+            if (!BlankRescueProfile.IsValidTypeKey(typeKey)) { errKey = "ErrRescueTypeKeyInvalid"; return false; }
+
+            string buildLvl = (rescueBuildILevelBox.Text ?? String.Empty).Trim().ToUpperInvariant();
+            if (!BlankRescueProfile.IsValidILevel(buildLvl)) { errKey = "ErrRescueILevelInvalid"; return false; }
+
+            string targetLvl = (rescueTargetILevelBox.Text ?? String.Empty).Trim().ToUpperInvariant();
+            if (!String.IsNullOrEmpty(targetLvl) && !BlankRescueProfile.IsValidILevel(targetLvl)) {
+                errKey = "ErrRescueTargetILevelInvalid";
+                return false;
+            }
+
+            BlankRescueProfile built = new BlankRescueProfile {
+                Vin17 = vin,
+                Series = series,
+                TypeKey = typeKey,
+                BuildILevel = buildLvl,
+                TargetILevel = targetLvl,
+                FaXml = rescueAttachedFaXml ?? String.Empty,
+                SvtXml = rescueAttachedSvtXml ?? String.Empty
+            };
+
+            string rawEcus = (rescueEcuBox.Text ?? String.Empty).Trim();
+            if (!String.IsNullOrEmpty(rawEcus)) {
+                string[] tokens = rawEcus.Split(new char[] { ' ', '\t', '\r', '\n', ',', ';' }, StringSplitOptions.RemoveEmptyEntries);
+                HashSet<int> seen = new HashSet<int>();
+                for (int i = 0; i < tokens.Length; i++) {
+                    int addr;
+                    if (!BlankRescueProfile.TryParseDiagAddress(tokens[i], out addr)) {
+                        errKey = "ErrRescueEcuListInvalid";
+                        return false;
+                    }
+                    if (seen.Add(addr)) {
+                        built.EcuAddresses.Add(addr);
+                        if (built.EcuAddresses.Count > BlankRescueProfile.MaxEcuAddresses) {
+                            errKey = "ErrRescueEcuListInvalid";
+                            return false;
+                        }
+                    }
+                }
+            }
+
+            if (!String.IsNullOrWhiteSpace(built.FaXml)) {
+                OfflineVehicleOrderData voData;
+                string voErrCode;
+                string voErrMsg;
+                if (!OfflineVehicleOrderParser.TryParseXml(built.FaXml, out voData, out voErrCode, out voErrMsg)) {
+                    errKey = "ErrRescueFaXmlInvalid";
+                    return false;
+                }
+                if (!String.IsNullOrEmpty(voData.Vin17) && !String.Equals(voData.Vin17, vin, StringComparison.OrdinalIgnoreCase)) {
+                    errKey = "ErrRescueFaVinMismatch";
+                    return false;
+                }
+            }
+
+            if (!String.IsNullOrWhiteSpace(built.SvtXml)) {
+                IDictionary<int, IList<string>> svtSvk;
+                IDictionary<int, string> svtVariants;
+                string svtErr;
+                if (!OfflineSvtXmlParser.TryParse(built.SvtXml, out svtSvk, out svtVariants, out svtErr)) {
+                    errKey = "ErrRescueSvtXmlInvalid";
+                    return false;
+                }
+            }
+
+            try {
+                built.Validate();
+            }
+            catch (Exception) {
+                errKey = "ErrRescueJsonInvalid";
+                return false;
+            }
+            profile = built;
+            return true;
+        }
+
+        private void UpdateRescuePreview()
+        {
+            if (rescuePreviewBox == null) return;
+            BlankRescueProfile profile;
+            string errKey;
+            if (!TryBuildRescueProfileFromUi(out profile, out errKey)) {
+                rescuePreviewBox.Text = InstallerText.Get(errKey);
+                return;
+            }
+            StringBuilder sb = new StringBuilder();
+            sb.Append(InstallerText.Get("RescuePrevVin")).Append(": ").AppendLine(profile.Vin17);
+            sb.Append(InstallerText.Get("RescuePrevModel")).Append(": ").Append(profile.Series).Append(" / ").AppendLine(profile.TypeKey);
+            sb.Append(InstallerText.Get("RescuePrevBuild")).Append(": ").AppendLine(profile.BuildILevel);
+            if (!String.IsNullOrWhiteSpace(profile.TargetILevel)) {
+                sb.Append(InstallerText.Get("RescuePrevTarget")).Append(": ").AppendLine(profile.TargetILevel);
+            }
+            IList<int> ecus = profile.ResolveEffectiveEcuAddresses();
+            if (ecus.Count > 0) {
+                List<string> hexList = new List<string>(ecus.Count);
+                for (int i = 0; i < ecus.Count; i++) {
+                    hexList.Add(BlankRescueProfile.FormatDiagAddressHex(ecus[i]));
+                }
+                sb.Append(String.Format(CultureInfo.InvariantCulture, InstallerText.Get("RescuePrevEcus"), ecus.Count))
+                  .Append(": ").AppendLine(String.Join(", ", hexList.ToArray()));
+            }
+            List<string> attaches = new List<string>();
+            if (!String.IsNullOrWhiteSpace(profile.FaXml)) attaches.Add("VO/FA XML");
+            if (!String.IsNullOrWhiteSpace(profile.SvtXml)) attaches.Add("SVT XML");
+            sb.Append(InstallerText.Get("RescuePrevAttach")).Append(": ")
+              .AppendLine(attaches.Count > 0 ? String.Join(" + ", attaches.ToArray()) : InstallerText.Get("VciNoneDetected"));
+            sb.Append(InstallerText.Get("RescuePrevReady"));
+            rescuePreviewBox.Text = sb.ToString();
+        }
+
+        private VehicleBagImportResult SaveRescueToBag()
+        {
+            if (Busy) return null;
+            BlankRescueProfile profile;
+            string errKey;
+            if (!TryBuildRescueProfileFromUi(out profile, out errKey)) {
+                lastRescueStatusKey = errKey;
+                lastRescueError = true;
+                RenderRescueStatus();
+                return null;
+            }
+            string json = profile.ToJson();
+            string tempFile = Path.Combine(Path.GetTempPath(), "Rescue_" + profile.Vin17 + "_" + Guid.NewGuid().ToString("N") + ".json");
+            try {
+                File.WriteAllText(tempFile, json, new UTF8Encoding(false));
+                VehicleBagImportResult res = VehicleBagStore.ImportFiles(new[] { tempFile }, profile.Vin17);
+                ApplyBagImportResult(res);
+                if (res != null && res.Ok) {
+                    lastRescueStatusKey = "RescueSavedBag";
+                    lastRescueError = false;
+                } else {
+                    lastRescueStatusKey = (res != null && !String.IsNullOrEmpty(res.ErrorCode)) ? res.ErrorCode : "ErrRescueJsonInvalid";
+                    lastRescueError = true;
+                }
+                RenderRescueStatus();
+                return res;
+            }
+            catch (Exception) {
+                lastRescueStatusKey = "ErrRescueJsonInvalid";
+                lastRescueError = true;
+                RenderRescueStatus();
+                return null;
+            }
+            finally {
+                try { if (File.Exists(tempFile)) File.Delete(tempFile); }
+                catch (Exception) { }
+            }
+        }
+
+        private void ExportRescueJsonDialog()
+        {
+            if (Busy) return;
+            BlankRescueProfile profile;
+            string errKey;
+            if (!TryBuildRescueProfileFromUi(out profile, out errKey)) {
+                lastRescueStatusKey = errKey;
+                lastRescueError = true;
+                RenderRescueStatus();
+                return;
+            }
+            using (SaveFileDialog dlg = new SaveFileDialog()) {
+                dlg.Filter = InstallerText.Get("RescueExportFilter");
+                dlg.FileName = "Rescue_" + profile.Vin17 + ".json";
+                if (dlg.ShowDialog(this) == DialogResult.OK && !String.IsNullOrEmpty(dlg.FileName)) {
+                    ExportRescueJsonToFile(dlg.FileName);
+                }
+            }
+        }
+
+        private bool ExportRescueJsonToFile(string destPath)
+        {
+            BlankRescueProfile profile;
+            string errKey;
+            if (!TryBuildRescueProfileFromUi(out profile, out errKey)) {
+                lastRescueStatusKey = errKey;
+                lastRescueError = true;
+                RenderRescueStatus();
+                return false;
+            }
+            string writeErr;
+            if (TryWriteLocalUtf8File(destPath, profile.ToJson(), out writeErr)) {
+                lastRescueStatusKey = "RescueExported";
+                lastRescueError = false;
+                RenderRescueStatus();
+                return true;
+            }
+            lastRescueStatusKey = String.IsNullOrEmpty(writeErr) ? "ErrAccessDenied" : writeErr;
+            lastRescueError = true;
+            RenderRescueStatus();
+            return false;
+        }
+
+        private void RenderRescueStatus()
+        {
+            if (rescueStatusLabel == null) return;
+            if (String.IsNullOrEmpty(lastRescueStatusKey)) {
+                rescueStatusLabel.Text = String.Empty;
+                return;
+            }
+            rescueStatusLabel.Text = InstallerText.Get(lastRescueStatusKey);
+            rescueStatusLabel.ForeColor = lastRescueError ? StatusRed : StatusGreen;
+            toolTip.SetToolTip(rescueStatusLabel, rescueStatusLabel.Text);
+        }
+
+        internal void TriggerVciInspectForTest()
+        {
+            InspectVciEnvironment(true);
+        }
+
+        internal void TriggerVciApplyForTest(VciConnectionMode mode, string icomHost, string icomPort, string dcanCom, bool suppressLoss)
+        {
+            if (mode == VciConnectionMode.Icom) vciRadIcom.Checked = true;
+            else if (mode == VciConnectionMode.Dcan) vciRadDcan.Checked = true;
+            else if (mode == VciConnectionMode.J2534) vciRadJ2534.Checked = true;
+            else vciRadEnet.Checked = true;
+            vciIcomHostBox.Text = icomHost ?? String.Empty;
+            vciIcomPortBox.Text = icomPort ?? String.Empty;
+            vciDcanComBox.Text = dcanCom ?? String.Empty;
+            vciSuppressLossChk.Checked = suppressLoss;
+            ApplyVciConfig();
+        }
+
+        internal void TriggerVciRestoreForTest()
+        {
+            RestoreVciConfig();
+        }
+
+        internal void TriggerSdpScanForTest()
+        {
+            ScanSdpDatabase(false);
+        }
+
+        internal void TriggerSdpMountForTest(string externalPath)
+        {
+            sdpExtPathBox.Text = externalPath ?? String.Empty;
+            MountSdpExternal();
+        }
+
+        internal void TriggerSdpRestoreForTest()
+        {
+            RestoreSdpMount();
+        }
+
+        internal MissingSweReport TriggerSdpCheckPlanForTest(string planFilePath)
+        {
+            RunSdpMissingCheck(planFilePath);
+            return lastMissingSweReport;
+        }
+
+        internal bool TriggerSdpExportReportForTest(string destPath)
+        {
+            return ExportSdpMissingReportToFile(destPath);
+        }
+
+        internal bool TriggerVoParseTextForTest(string rawText)
+        {
+            return ApplyVoParseResult(VehicleOrderCodec.Parse(rawText));
+        }
+
+        internal bool TriggerVoLoadFileForTest(string filePath)
+        {
+            return LoadVoFromFile(filePath);
+        }
+
+        internal void SetVoFieldsForTest(string vin, string series, string typeKey, string buildDate, string paint, string uphol, string saCodes, string eWords, string hoWords)
+        {
+            if (vin != null) voVinBox.Text = vin;
+            if (series != null) voSeriesBox.Text = series;
+            if (typeKey != null) voTypeKeyBox.Text = typeKey;
+            if (buildDate != null) voDateBox.Text = buildDate;
+            if (paint != null) voPaintBox.Text = paint;
+            if (uphol != null) voUpholBox.Text = uphol;
+            if (saCodes != null) voSaBox.Text = saCodes;
+            if (eWords != null) voEWordBox.Text = eWords;
+            if (hoWords != null) voHoWordBox.Text = hoWords;
+        }
+
+        internal VehicleBagImportResult TriggerVoSaveBagForTest()
+        {
+            return SaveVoToBag();
+        }
+
+        internal bool TriggerVoExportXmlForTest(bool istaFormat, string destPath)
+        {
+            return ExportVoXmlToFile(istaFormat, destPath);
+        }
+
+        internal void SetRescueFieldsForTest(string vin, string series, string typeKey, string buildILevel, string targetILevel, string ecuHexList)
+        {
+            rescueVinBox.Text = vin ?? String.Empty;
+            rescueSeriesBox.Text = series ?? String.Empty;
+            rescueTypeKeyBox.Text = typeKey ?? String.Empty;
+            rescueBuildILevelBox.Text = buildILevel ?? String.Empty;
+            rescueTargetILevelBox.Text = targetILevel ?? String.Empty;
+            rescueEcuBox.Text = ecuHexList ?? String.Empty;
+        }
+
+        internal bool TriggerRescueAttachFileForTest(string filePath)
+        {
+            return AttachRescueXmlFile(filePath);
+        }
+
+        internal VehicleBagImportResult TriggerRescueSaveBagForTest()
+        {
+            return SaveRescueToBag();
+        }
+
+        internal bool TriggerRescueExportJsonForTest(string destPath)
+        {
+            return ExportRescueJsonToFile(destPath);
+        }
+
         private void ShowNotices()
         {
             using (Font titleFont = new Font(Font.FontFamily, 10.5f, FontStyle.Bold))
@@ -3797,6 +6116,7 @@ namespace Bridge.SfaPatch
                 textWrap.Controls.Add(box);
                 grid.Controls.Add(textWrap, 0, 1);
                 noticeForm.Controls.Add(grid);
+                DisableMnemonics(noticeForm);
                 noticeForm.ShowDialog(this);
             }
         }
