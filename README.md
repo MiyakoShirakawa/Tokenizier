@@ -6,12 +6,12 @@
 [![Platform: Windows x64](https://img.shields.io/badge/Platform-Windows%20x64-0078D6.svg)](#环境要求)
 [![Runtime: .NET Framework 4.x](https://img.shields.io/badge/.NET%20Framework-4.x%20(C%23%205.0)-512BD4.svg)](#环境要求)
 [![Modules: 13 Modules / 46 Methods](https://img.shields.io/badge/IL%20Adaptation-13%20Modules%20%2F%2046%20Methods-107C41.svg)](#13-个结构化能力模块46-个原生方法)
-[![UI Languages: ZH / EN / JA](https://img.shields.io/badge/UI%20Languages-ZH%20%7C%20EN%20%7C%20JA-4B5563.svg)](#5-标签页离线工作台ista离线工作台exe)
+[![UI Languages: ZH / EN / JA](https://img.shields.io/badge/UI%20Languages-ZH%20%7C%20EN%20%7C%20JA-4B5563.svg)](#5-标签页离线工作台)
 
-**Tokenizier** 是一套面向 ISTA 的跨版本结构化 CIL 适配工具与 **5 标签页离线工作台**（安装器编译产物为 `release\ISTA离线工作台.exe`），用于在无联网账号依赖的本地或台架环境中，完成诊断认证、安全令牌、安全设码、模块证书、FSC/SWT、KDS 防盗、车辆配置单（FA/VO）与空白网关离线急救等请求导出与回复交付，并提供安装前预校验、VCI/SDP 环境工具与可逆系统配置管理。
+**Tokenizier** 是一套面向 ISTA 的跨版本结构化 CIL 适配工具与 **5 标签页离线工作台**，用于在无联网账号依赖的本地或台架环境中，完成诊断认证、安全令牌、安全设码、模块证书、FSC/SWT、KDS 防盗、车辆配置单（FA/VO）与空白网关离线急救等请求导出与回复交付，并提供安装前预校验、VCI/SDP 环境工具与可逆系统配置管理。
 
 > [!NOTE]
-> **技术边界说明**：本仓库仅包含工具源码与公开的构建/校验脚本，不含任何第三方专有程序集、签名私钥或凭证。构建与运行时所需的官方原始程序集需由用户在本地合法提供；所有请求签名、车架号（VIN）核对、会话绑定、公钥验证及证书有效期校验均继续由 ISTA 原生流程判断，格式预校验或加密落盘通过不代表终端认证授权完成。
+> **技术边界说明**：本仓库仅包含工具源码与公开的构建/校验脚本，不含任何第三方专有程序集、签名私钥或凭证。构建与运行时所需的官方原始程序集需由用户在本地合法提供；所有请求签名、车架号（VIN）核对、会话绑定、公钥验证及证书有效期校验均继续由原生流程判断。
 
 ---
 
@@ -40,7 +40,7 @@
 - **零外部程序集强耦合**：运行期助手 `Bridge.IstaManualAuth.dll` 不引用任何 ISTA 程序集、`Newtonsoft.Json`、`BouncyCastle` 或 `WebView2`，仅保留一个通过 `Mono.Cecil` 校验的非框架依赖 `QRCoder.dll`；内部自建严格 JSON 解析（[StrictJson.cs](src/StrictJson.cs)，拒绝重复键与尾随噪声）与原生 WPF 二维码交互界面（[AuthWindow.cs](src/AuthWindow.cs)）。
 - **自适应降级与 Fail-Closed**：当早期版本 ISTA 缺少较新模块时标记 `NotPresent` 并跳过；若目标模块存在但结构无法识别，则整批置为 `Unsupported`，在修改任何磁盘文件前中止并保持原状。
 
-### 5 标签页离线工作台（`ISTA离线工作台.exe`）
+### 5 标签页离线工作台
 
 采用 `620×580` 无边框扁平窗口（支持高 DPI 缩放、多显示器可见区域定位、最小化按钮与重复打开自动唤醒置顶），支持 **中文 / English / 日本語** 实时热切换：
 
@@ -69,7 +69,7 @@
 
 ```mermaid
 flowchart LR
-    WB["5 标签页离线工作台 (工作台 / 验包 / 补丁 / 优化 / 扩展)"] -->|"VehicleBags + WatchFolder + VCI/SDP"| HOOK["13 模块结构化 IL 适配层 (46 个原生方法)"]
+    WB["5 标签页离线工作台 (工作台 / 验包 / 补丁 / 优化 / 扩展)"] -->|"VehicleBags + WatchFolder + VCI/SDP"| HOOK["13 模块结构化 IL 适配层"]
     PRE["PackageInspector + IbacVerifier 离线预校验"] -->|"校验通过存入车辆资料袋"| WB
     HOOK -->|"命中资料袋或监听目录自动喂入"| NATIVE["ISTA 原生校验链 (签名 / VIN / 会话 / 公钥 / 有效期)"]
     HOOK -->|"未命中时弹出人工交互"| AUTH["AuthWindow 交付窗口 (WPF QR / 粘贴 / 导入 / 监听)"]
@@ -80,8 +80,8 @@ flowchart LR
 
 | 路径 | 说明 |
 |---|---|
-| `src/` | 运行期助手（`AuthWindow`、`PackageInspector`、`IbacVerifier`、`VehicleBagStore`、`WatchFolderMonitor`、`StrictJson`、`PatchTool` 等） |
-| `installer/src/` | 工作台与可回滚安装器源码（`InstallerWindow`、`CapsuleWindow`、`InstallerEngine`、`InstallerPatcher`、`IstaOptimizer`、`PathGuard`、`Runner.ps1`） |
+| `src/` | 运行期助手（`AuthWindow`、`PackageInspector`、`IbacVerifier`、`VehicleOrderCodec`、`BlankGatewayRescue`、`VehicleBagStore`、`WatchFolderMonitor`、`StrictJson`、`PatchTool` 等） |
+| `installer/src/` | 工作台与可回滚安装器源码（`InstallerWindow`、`CapsuleWindow`、`InstallerEngine`、`InstallerPatcher`、`IstaOptimizer`、`VciConfigManager`、`SdpDataManager`、`PathGuard`、`Runner.ps1`） |
 | `installer/` | 安装器构建脚本（`build.ps1`）与验证套件（`installer/tests/`） |
 | `tests/` | 核心单测、包校验、适配器回归、跨版本矩阵、原生 ISTA 离线执行、CLR/JIT、回滚及 UI/代码门禁 |
 | `tools/` | 离线 pinned 构建工具包（`Mono.Cecil`、`QRCoder`）及其原始开源许可文件 |
@@ -94,8 +94,8 @@ flowchart LR
 ### 环境要求
 
 - Windows x64、Windows PowerShell 5.1
-- .NET Framework 4.x（内置 `csc.exe`，C# 5.0 语法与 `/warnaserror+` 零警告编译）
-- Python 3（用于运行代码注释与客户文案门禁 `tests\ui_code_gate.py`）
+- .NET Framework 4.x
+- Python 3
 - 本地准备原始输入程序集（未随仓库分发，默认位置如下）：
   - `inputs\originals\RheingoldVehicleCommunication.dll`
   - `inputs\originals\RheingoldProgramming.dll`
@@ -115,20 +115,13 @@ python tests\ui_code_gate.py --check-comments . --check-cs-ui src\Localization.c
 
 构建成功后将在本地生成未入库的单文件安装包 `release\ISTA离线工作台.exe` 及对应的 `release\installer-package.json`。
 
-### 当前验证基线（2026-11-29）
-
-- **IL 构建与 CLR/JIT**：13 模块共 **46** 个原生接入方法全部通过隔离 CLR 强名称验签与 JIT 准备。
-- **主测试套件**（`.\tests\run.ps1 -Ui`）：Core **116** · PackageInspector **181**（含 13 密钥版本 IBAC、VO XML 与急救档案） · VehicleOrderCodec **130** · Adapter **541** · Static **172** · Rollback **13** · OfflineNative **104**（含实库 `IBacVrf1`、`ProgrammingUtils.IsExpertModeEnabled`、4 类电池 `VoltageThreshold` 与离线 VO/空白网关急救验证） · UI 冒烟全部通过；代码门禁 **0** 违规。
-- **安装器与兼容性矩阵**（`.\installer\tests\run.ps1` + `StartupTests.ps1`）：OptimizerTests **79** · EnvToolsTests **80** · MultiVersion **64** · Installer **30025** · Startup **6** 全部通过。
-- **本机实机基线**：源码构建与原生程序集测试基线为 `E:\ISTA`（`4.60.30.33676`）（详见 [VERIFICATION.md](docs/VERIFICATION.md) 与 [MANUAL-ACCEPTANCE.md](docs/MANUAL-ACCEPTANCE.md)）。
-
 ---
 
 ## 日常使用与恢复
 
 1. **首次部署**：完全关闭 ISTA，可在任意目录运行构建生成的 `release\ISTA离线工作台.exe`（自动或手动指定包含 `TesterGUI` 的 ISTA 根目录）；在「补丁」页保持默认勾选 4 组常规优化与桌面快捷方式，点击 **「一键部署」**。
-2. **台架或实车作业前**：在「验包」页提前检验响应文件或 15 位 IBAC 激活码，或将响应导入「工作台」资料袋；如需桌面单模块编程或低电压环境运行，在「优化」页按需勾选对应条目后点击 **「应用」**。
-3. **卸载与恢复**：完全关闭 ISTA，打开工作台切至「补丁」页确认勾选同步还原优化，点击 **「恢复」** 即可无损退回原版文件与注册表设置（请勿手动删除 `_manual-auth-backup` 文件夹）。
+2. **台架或实车作业前**：在「验包」页提前检验响应文件或 15 位 IBAC 激活码，将响应或「扩展」页生成的改配单、急救档案导入「工作台」资料袋；按需在「扩展」页切换连接模式或挂载外部数据包，或在「优化」页勾选单模块编程、低电压解除后点击 **「应用」**。
+3. **卸载与恢复**：完全关闭 ISTA，打开工作台切至「补丁」页确认勾选同步还原优化与连接数据配置，点击 **「恢复」** 即可无损退回原版文件与系统设置（请勿手动删除 `_manual-auth-backup` 文件夹）。
 
 ---
 
