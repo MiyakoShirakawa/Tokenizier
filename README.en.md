@@ -5,7 +5,7 @@
 [![License: GPL-3.0](https://img.shields.io/badge/License-GPL--3.0-blue.svg)](LICENSE)
 [![Platform: Windows x64](https://img.shields.io/badge/Platform-Windows%20x64-0078D6.svg)](#prerequisites)
 [![Runtime: .NET Framework 4.x](https://img.shields.io/badge/.NET%20Framework-4.x%20(C%23%205.0)-512BD4.svg)](#prerequisites)
-[![Modules: 13 Modules / 46 Methods](https://img.shields.io/badge/IL%20Adaptation-13%20Modules%20%2F%2046%20Methods-107C41.svg)](#13-structural-capability-modules-46-native-methods)
+[![Modules: 14 Modules / 49 Methods](https://img.shields.io/badge/IL%20Adaptation-14%20Modules%20%2F%2049%20Methods-107C41.svg)](#14-structural-capability-modules-49-native-methods)
 [![UI Languages: ZH / EN / JA](https://img.shields.io/badge/UI%20Languages-ZH%20%7C%20EN%20%7C%20JA-4B5563.svg)](#5-tab-offline-workbench-ista离线工作台exe)
 
 **Tokenizier** provides cross-version structural CIL adaptation source code and a **5-tab offline workbench** (`release\ISTA离线工作台.exe` when compiled) for ISTA diagnostic, security-token, coding, certificate, FSC/SWT, KDS, offline vehicle-order (FA/VO), blank-gateway rescue, and bench workflows—combining automated watch-folder / vehicle-bag delivery, a WPF manual handoff UI, pre-connection package & 15-digit IBAC verification, VCI/SDP environment tools, and reversible registry optimization.
@@ -17,9 +17,9 @@
 
 ## Key Capabilities
 
-### 13 Structural Capability Modules (46 Native Methods)
+### 14 Structural Capability Modules (49 Native Methods)
 
-Instead of fragile SHA-256 method-body pinning, [PatchTool.cs](src/PatchTool.cs) and [InstallerPatcher.cs](installer/src/InstallerPatcher.cs) locate call anchors and stack-balanced instruction boundaries across 13 capability modules:
+Instead of fragile SHA-256 method-body pinning, [PatchTool.cs](src/PatchTool.cs) and [InstallerPatcher.cs](installer/src/InstallerPatcher.cs) locate call anchors and stack-balanced instruction boundaries across 14 capability modules:
 
 | Module ID | Scope | Methods | Target Assembly |
 |---|---|---:|---|
@@ -36,6 +36,7 @@ Instead of fragile SHA-256 method-body pinning, [PatchTool.cs](src/PatchTool.cs)
 | `HddNavFsc` | Head-unit navigation FSC loading across watch folder and vehicle bags | 3 | `RheingoldProgramming.dll` |
 | `VehicleOrderOffline` | Offline vehicle order (FA / VO) XML ingestion and handoff | 1 | `RheingoldProgramming.dll` |
 | `ZgwOfflineRescue` | Blank gateway offline rescue profile detection & SVT / I-Level / ECU list injection | 4 | `RheingoldProgramming.dll` |
+| `FastaOfflineGuard` | Guards `Fasta2ServiceNop` MAC lookup and protocol callbacks against `NotImplementedException` offline | 3 | `RheingoldFASTA.dll` |
 
 - **Zero compile-time coupling to ISTA assemblies**: `Bridge.IstaManualAuth.dll` removes compile-time references to ISTA assemblies, `Newtonsoft.Json`, `BouncyCastle`, and `WebView2`. `Mono.Cecil` asserts the sole non-framework reference is `QRCoder.dll`, paired with a built-in strict JSON parser ([StrictJson.cs](src/StrictJson.cs)) and native WPF QR UI ([AuthWindow.cs](src/AuthWindow.cs)).
 - **Version-Adaptive Degradation & Fail-Closed**: Missing modules on older builds degrade cleanly as `NotPresent`; any unrecognized structure in a present module marks `Unsupported` and aborts before touching disk files.
@@ -51,7 +52,7 @@ A `620×580` borderless WinForms utility (with high-DPI scaling, multi-monitor w
    - Top card auto-saves watch-folder settings (rejecting network paths, drive roots, system dirs, and reparse points), auto-export toggle, and `60–3600s` timeout presets (`5m / 10m / 30m`).
    - Bottom card performs offline pre-inspection ([PackageInspector.cs](src/PackageInspector.cs)) for multi-file bundles, text, `.txt` files, Vehicle Order XML, Gateway Rescue JSON, and **15-digit IBAC activation codes** ([IbacVerifier.cs](src/IbacVerifier.cs)) matching ISTA's native `Base32` + `IBacVrf1` algorithm across all 13 key versions (including order-prefixed `0084:CODE`, `IBAC:...`, 17-char or 7-char VINs, expiry alerts, and preventing IBAC codes from entering vehicle bags).
 3. **Patch**:
-   - Auto-detects the ISTA root, displays all 13 module statuses, auto-routes on unpatched startup for one-click **Deploy All** (patch + deployed workbench executable + 4 standard optimization groups + desktop shortcut, plus one-click **Shortcut** creation when already patched), supports `UpgradeReady` in-place **Update** (automatically restoring the prior applied patch if an upgrade fails), and performs transactional **Restore** (reverting DLLs, backed-up registry keys, VCI & SDP mount backups, and owned workbench shortcut/binary while preserving `_manual-auth-backup`).
+   - Auto-detects the ISTA root, displays all 14 module statuses, auto-routes on unpatched startup for one-click **Deploy All** (patch + deployed workbench executable + 4 standard optimization groups + desktop shortcut, plus one-click **Shortcut** creation when already patched), supports `UpgradeReady` in-place **Update** (automatically restoring the prior applied patch if an upgrade fails), and performs transactional **Restore** (reverting DLLs, backed-up registry keys, VCI & SDP mount backups, and owned workbench shortcut/binary while preserving `_manual-auth-backup`).
 4. **Optimize**:
    - Manages 6 reversible `HKLM\SOFTWARE\BMWGroup\ISPI\Rheingold` groups (**52 keys** total) backed by first-touch atomic JSON snapshots (`%ProgramData%\BridgeMobility\IstaManualAuth\registry-optimization-backup.json`), supporting per-group enablement and selective uncheck restoration:
      - **4 Standard Vehicle Groups (41 keys, enabled by default one-click deploy)**: `EnetProgramming` (2), `OfflineQuickActions` (15), `DiagnosticEnhancements` (4), `OfflineHygiene` (20).
@@ -68,7 +69,7 @@ A `620×580` borderless WinForms utility (with high-DPI scaling, multi-monitor w
 
 ```mermaid
 flowchart LR
-    WB["5-Tab Workbench (Workbench / Verify / Patch / Optimize / Tools)"] -->|"VehicleBags + WatchFolder + VCI/SDP"| HOOK["13-Module Structural IL Hooks (46 Native Methods)"]
+    WB["5-Tab Workbench (Workbench / Verify / Patch / Optimize / Tools)"] -->|"VehicleBags + WatchFolder + VCI/SDP"| HOOK["14-Module Structural IL Hooks (49 Native Methods)"]
     PRE["PackageInspector + IbacVerifier Pre-Check"] -->|"Validated Responses Saved to VIN Bag"| WB
     HOOK -->|"Silent Auto-Feed"| NATIVE["Native ISTA Validation Chain (Signature / VIN / Session / PubKey / Expiry)"]
     HOOK -->|"Manual Handoff on Miss"| AUTH["AuthWindow UI (WPF QR / Paste / Import / Watch)"]

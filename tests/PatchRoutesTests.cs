@@ -356,6 +356,8 @@ internal static class PatchRoutesTests
             using(var native=ModuleDefinition.ReadModule(args[5],reader)) {Programming(module,dump);SfaTransport(module,dump);count+=ProtectionRouteTests.Run(module,native);RunPhase1RouteTests(module,dump);}
             using(var module=ModuleDefinition.ReadModule(Path.Combine(args[0],"RheingoldSessionController.dll"),reader))
             using(var native=ModuleDefinition.ReadModule(args[4],reader)) OuterCertificateScope(module,native,dump);
+            using(var module=ModuleDefinition.ReadModule(Path.Combine(args[0],"RheingoldFASTA.dll"),reader))
+            using(var native=ModuleDefinition.ReadModule(args[6],reader)) FastaOfflineGuardRoutes(module,native,dump);
             File.WriteAllText(args[2],dump.ToString(),new UTF8Encoding(false));Console.WriteLine("Passed "+count+" static route checks; no native methods executed.");return 0;
         } catch(Exception error) {Console.Error.WriteLine(error);return 1;}
     }
@@ -516,5 +518,28 @@ internal static class PatchRoutesTests
         Dump(dump, getSingleFsc); Dump(dump, refreshRefFsc); Dump(dump, retActual);
         Dump(dump, kdsLegacy); Dump(dump, kdsModern); Dump(dump, hddDl); Dump(dump, hddMaps); Dump(dump, hddFscs);
         Dump(dump, downloadVo); Dump(dump, getSvk); Dump(dump, getEcuList); Dump(dump, handleZgw); Dump(dump, getBau);
+    }
+
+    private static void FastaOfflineGuardRoutes(ModuleDefinition module, ModuleDefinition native, StringBuilder dump)
+    {
+        var nop = Types(module.Types).Single(t => t.FullName == "BMW.Rheingold.FASTA.Fasta2ServiceNop");
+        var origNop = Types(native.Types).Single(t => t.FullName == "BMW.Rheingold.FASTA.Fasta2ServiceNop");
+        var mac = nop.Methods.Single(m => m.Name == "get_MacAddressForRequests" && m.Parameters.Count == 0);
+        var origMac = origNop.Methods.Single(m => m.Name == "get_MacAddressForRequests" && m.Parameters.Count == 0);
+        var perf = nop.Methods.Single(m => m.Name == "UpdateProtocolTypeItemToPerformed" && m.Parameters.Count == 1);
+        var online = nop.Methods.Single(m => m.Name == "ProtocolOnlinePatch");
+        Check(origMac.Body.Instructions.Any(i => i.OpCode == OpCodes.Throw), "native Fasta2ServiceNop.get_MacAddressForRequests originally throws");
+        Check(mac.Body.Instructions.Count == 2 && mac.Body.Instructions[0].OpCode == OpCodes.Ldstr &&
+            String.Equals(mac.Body.Instructions[0].Operand as string, "000000000000", StringComparison.Ordinal) &&
+            mac.Body.Instructions[1].OpCode == OpCodes.Ret,
+            "patched Fasta2ServiceNop.get_MacAddressForRequests returns zero MAC string without throwing");
+        Check(perf.Body.Instructions.Count == 1 && perf.Body.Instructions[0].OpCode == OpCodes.Ret,
+            "patched Fasta2ServiceNop.UpdateProtocolTypeItemToPerformed is a safe no-op");
+        Check(online.Body.Instructions.Count == 1 && online.Body.Instructions[0].OpCode == OpCodes.Ret,
+            "patched Fasta2ServiceNop.ProtocolOnlinePatch is a safe no-op");
+        Check(!nop.Methods.Any(m => m.HasBody && m.Body.Instructions.Any(i => i.Operand is MethodReference &&
+            ((MethodReference)i.Operand).DeclaringType.FullName == "System.NotImplementedException")),
+            "Fasta2ServiceNop has zero remaining NotImplementedException throws");
+        Dump(dump, mac); Dump(dump, perf); Dump(dump, online);
     }
 }

@@ -726,6 +726,7 @@ internal static class OfflineNativeExecutionTests
             count += RunPhase1NativeTests(root, watchDir, progAsm, progSession, sfaSvc, tokGen);
             count += RunPhase2NativeTests(root, watchDir, progAsm, progSession);
             count += RunVoAndZgwRescueNativeTests(root, watchDir, progAsm, progSession);
+            count += RunFastaOfflineGuardNativeTests(distDir);
             RunStage2NativeTests(progAsm);
 
             Dictionary<string, string> hkcuAfter = ReadHkcuRheingoldValues();
@@ -2052,6 +2053,36 @@ internal static class OfflineNativeExecutionTests
             foreach (string stale in Directory.GetFiles(watchDir)) { try { File.Delete(stale); } catch (Exception) { } }
         }
 
+        return added;
+    }
+
+    private static int RunFastaOfflineGuardNativeTests(string distDir)
+    {
+        int added = 0;
+        Action<bool, string> verify = delegate(bool cond, string label) {
+            if (!cond) throw new Exception("Assertion failed: " + label);
+            added++;
+            Console.WriteLine("PASS " + label);
+        };
+        Assembly fastaAsm = Assembly.LoadFrom(Path.Combine(distDir, "RheingoldFASTA.dll"));
+        Type nopType = fastaAsm.GetType("BMW.Rheingold.FASTA.Fasta2ServiceNop", true);
+        IFasta2Service nop = (IFasta2Service)Activator.CreateInstance(nopType);
+        string mac = nop.MacAddressForRequests;
+        verify(String.Equals(mac, "000000000000", StringComparison.Ordinal),
+            "Patched Fasta2ServiceNop.MacAddressForRequests returns 000000000000 without throwing NotImplementedException");
+        string prevMac = InfoProvider.MacAddress;
+        try {
+            InfoProvider.MacAddress = nop.MacAddressForRequests;
+            verify(String.Equals(InfoProvider.MacAddress, "000000000000", StringComparison.Ordinal),
+                "InfoProvider.MacAddress accepts Fasta2ServiceNop.MacAddressForRequests cleanly");
+        }
+        finally {
+            InfoProvider.MacAddress = prevMac;
+        }
+        nop.UpdateProtocolTypeItemToPerformed(null);
+        verify(true, "Patched Fasta2ServiceNop.UpdateProtocolTypeItemToPerformed returns cleanly without throwing");
+        nop.ProtocolOnlinePatch("patch-id", "1.0", null, 0);
+        verify(true, "Patched Fasta2ServiceNop.ProtocolOnlinePatch returns cleanly without throwing");
         return added;
     }
 

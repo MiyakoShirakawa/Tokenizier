@@ -30,7 +30,7 @@ function New-SfaPackage([string]$Workspace,[string]$InstallRoot,[ref]$OutModules
     try {
         $leases.Add([IO.File]::Open((Join-Path $bin 'ISTAGUI.exe'),[IO.FileMode]::Open,[IO.FileAccess]::Read,[IO.FileShare]::Read))
         $origDir=if ([string]::IsNullOrWhiteSpace($OriginalsOverride)) { $bin } else { $OriginalsOverride }
-        foreach($opt in @('RheingoldVehicleCommunication.dll','RheingoldProgramming.dll','RheingoldSessionController.dll')) {
+        foreach($opt in @('RheingoldVehicleCommunication.dll','RheingoldProgramming.dll','RheingoldSessionController.dll','RheingoldFASTA.dll')) {
             $optPath=Join-Path $origDir $opt
             if(-not (Test-Path -LiteralPath $optPath)) { $optPath=Join-Path $bin $opt }
             if(Test-Path -LiteralPath $optPath) {

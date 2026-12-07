@@ -9,6 +9,7 @@
 3. 在工作区本地放置合法持有的构建输入文件（`.gitignore` 默认忽略，**严禁提交入库**）：
    - `inputs\originals\RheingoldVehicleCommunication.dll`
    - `inputs\originals\RheingoldProgramming.dll`
+   - `inputs\originals\RheingoldFASTA.dll`
    - `inputs\RheingoldSessionController.dll`
 
 ## 编码与质量门禁 / Code & Copy Gates

@@ -101,6 +101,7 @@ function Assert-BmaFilesSchema {
         'RheingoldVehicleCommunication.dll' = 'replace'
         'RheingoldProgramming.dll' = 'replace'
         'RheingoldSessionController.dll' = 'replace'
+        'RheingoldFASTA.dll' = 'replace'
         'Bridge.IstaManualAuth.dll' = 'add'
         'QRCoder.dll' = 'add'
     }
@@ -226,7 +227,7 @@ function Assert-BmaInstallNotInUse {
             $modules = @($process.Modules)
             if ($modules.Count -eq 0) { throw 'The module list is empty.' }
             foreach ($module in $modules) {
-                if ($module.ModuleName -in @('RheingoldVehicleCommunication.dll', 'RheingoldProgramming.dll', 'RheingoldSessionController.dll', 'Bridge.IstaManualAuth.dll', 'QRCoder.dll')) {
+                if ($module.ModuleName -in @('RheingoldVehicleCommunication.dll', 'RheingoldProgramming.dll', 'RheingoldSessionController.dll', 'RheingoldFASTA.dll', 'Bridge.IstaManualAuth.dll', 'QRCoder.dll')) {
                     throw "Target module is loaded: $($module.ModuleName)"
                 }
             }

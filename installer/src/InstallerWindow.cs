@@ -18,8 +18,8 @@ using Bridge.IstaManualAuth;
 
 [assembly: AssemblyTitle("ISTA离线工作台")]
 [assembly: AssemblyProduct("ISTA离线工作台")]
-[assembly: AssemblyVersion("2.2.0.0")]
-[assembly: AssemblyFileVersion("2.2.0.0")]
+[assembly: AssemblyVersion("2.2.1.0")]
+[assembly: AssemblyFileVersion("2.2.1.0")]
 
 namespace Bridge.SfaPatch
 {
@@ -168,6 +168,7 @@ namespace Bridge.SfaPatch
                 case "Mod_HddNavFsc": zh = "HDD 导航 FSC"; en = "HDD Nav FSC"; ja = "HDD ナビ FSC"; break;
                 case "Mod_VehicleOrderOffline": zh = "配置单导入"; en = "VO Import"; ja = "VO 取込"; break;
                 case "Mod_ZgwOfflineRescue": zh = "网关离线急救"; en = "GW Rescue"; ja = "GW 復旧"; break;
+                case "Mod_FastaOfflineGuard": zh = "离线会话防护"; en = "Offline FASTA"; ja = "オフライン FASTA"; break;
 
                 case "OptEnetTitle": zh = "ENET 网线编程解锁"; en = "Enable ENET Programming"; ja = "ENET ケーブルプログラミング有効化"; break;
                 case "OptQuickTitle": zh = "显示隐藏安全与 FSC 入口"; en = "Show Hidden Security & FSC Actions"; ja = "非表示の安全・FSC メニュー表示"; break;
@@ -1391,7 +1392,7 @@ namespace Bridge.SfaPatch
             moduleGrid.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, S(12)));
             moduleGrid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50));
             moduleGrid.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, S(114)));
-            string[] modIds = { "SecureTokenAuto", "SecureTokenManual", "SfaPackage", "ProgrammingProtection", "Sec4DiagDiagnostic", "Sec4DiagPsdzAos", "SecureCoding", "EcuValidation", "FscImport", "KdsOffline", "HddNavFsc", "VehicleOrderOffline", "ZgwOfflineRescue" };
+            string[] modIds = { "SecureTokenAuto", "SecureTokenManual", "SfaPackage", "ProgrammingProtection", "Sec4DiagDiagnostic", "Sec4DiagPsdzAos", "SecureCoding", "EcuValidation", "FscImport", "KdsOffline", "HddNavFsc", "VehicleOrderOffline", "ZgwOfflineRescue", "FastaOfflineGuard" };
             for (int r = 0; r < 7; r++) {
                 moduleGrid.RowStyles.Add(new RowStyle(SizeType.Absolute, S(27)));
             }

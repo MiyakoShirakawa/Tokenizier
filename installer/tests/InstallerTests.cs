@@ -570,7 +570,7 @@ internal static class InstallerTests
                 "CapsuleExpandBtn","CapsuleRunning","CapsuleRunningVin",
                 "BrowseTitle","Browse","Install","DeployOneClickBtn","DeployUpgradeBtn","CreateShortcutBtn","ShortcutCreated","Restore","Close","Checking","Applying","Reverting",
                 "DeployChkOpt","DeployChkShortcut","DeployChkRestoreOpt","StatusUpgradeReady",
-                "Mod_VehicleOrderOffline","Mod_ZgwOfflineRescue",
+                "Mod_VehicleOrderOffline","Mod_ZgwOfflineRescue","Mod_FastaOfflineGuard",
                 "ModApplied","ModNotPresent","ModUnsupported","OptEnetTitle","OptQuickTitle","OptDiagTitle","OptHygieneTitle","OptSingleTitle","OptBenchTitle",
                 "OptEnetDesc","OptQuickDesc","OptDiagDesc","OptHygieneDesc","OptSingleDesc","OptBenchDesc",
                 "OptPreset5mBtn","OptPreset10mBtn","OptPreset30mBtn",

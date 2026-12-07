@@ -112,6 +112,7 @@ $originalHashes = @{
     'RheingoldVehicleCommunication.dll' = 'f33951829711e09eea1b7a40f326e723fcc1bd0bebc9c0d2e8a9d7808b14cf02'
     'RheingoldProgramming.dll' = '5c47338bb5df47035db239d300f1a5754b41a370660d9bb9883b6177eec7d85e'
     'RheingoldSessionController.dll' = '2f1f386a211f2487554c54f1931856f6ede23781f1a9286ce20677399452a4e7'
+    'RheingoldFASTA.dll' = '90bad435cc14b714ecab36c7b79b94d7ec96d541c6ef75a0d0f7a5ce62f7df43'
 }
 foreach ($k in $originalHashes.Keys) {
     $p = if ($k -eq 'RheingoldSessionController.dll') { $SessionSource } else { Join-Path $OriginalBin $k }
@@ -124,7 +125,7 @@ $validation = @(& $patcher $OriginalBin $output $helper $DependencyBin $SessionS
 if ($LASTEXITCODE -ne 0) { throw 'Assembly staging or semantic verification failed.' }
 $validation | ForEach-Object { Write-Output $_ }
 $files = @()
-foreach ($name in @('RheingoldVehicleCommunication.dll','RheingoldProgramming.dll','RheingoldSessionController.dll','Bridge.IstaManualAuth.dll','QRCoder.dll')) {
+foreach ($name in @('RheingoldVehicleCommunication.dll','RheingoldProgramming.dll','RheingoldSessionController.dll','RheingoldFASTA.dll','Bridge.IstaManualAuth.dll','QRCoder.dll')) {
     $entry = [ordered]@{ name = $name; action = 'add'; sha256 = (Get-FileHash -LiteralPath (Join-Path $output $name)).Hash.ToLowerInvariant() }
     if ($originalHashes.ContainsKey($name)) { $entry.action = 'replace'; $entry.originalSha256 = $originalHashes[$name] }
     $files += $entry

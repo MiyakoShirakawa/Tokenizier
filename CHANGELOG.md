@@ -2,6 +2,14 @@
 
 本文件记录 `Tokenizier` 主干分支的主要功能演进与结构变更（基于 Keep a Changelog 规范）。
 
+## [2.2.1.0] - 2026-12-07
+
+### 新增 / Added
+- **第 14 个结构化能力模块 `FastaOfflineGuard`（`RheingoldFASTA.dll`，3 个方法）**：针对离线关闭 FASTA（`FASTAEnabled=False`）或无后台 FASTA 服务时 ISTA 回落至 `BMW.Rheingold.FASTA.Fasta2ServiceNop` 触发 `NotImplementedException` 的缺陷，结构化替换 `get_MacAddressForRequests()`（返回与原生无外网卡回退一致的 `"000000000000"`）、`UpdateProtocolTypeItemToPerformed(ITherapyPlanEntry)` 与 `ProtocolOnlinePatch(...)` 为安全空操作，消除车辆识别第一步崩溃及治疗计划服务功能回报时的潜在崩溃；若新版 ISTA 已修复占位类，自动降级为 `NotPresent`。
+
+### 变更 / Changed
+- **补丁引擎与校验链路扩展至 14 模块 / 49 方法（4 个原生程序集）**：`PatchTool`、`build.ps1`、`manage.ps1`、`Runner.ps1`、CLR/JIT 验签探针、静态路由测试、事务回滚测试及跨版本变异矩阵（V1–V20）同步支持 `RheingoldFASTA.dll`；工作台「补丁」页 7×2 模块矩阵填满第 14 项 `离线会话防护 / Offline FASTA / オフライン FASTA`。
+
 ## [2.2.0.0] - 2026-11-29
 
 ### 新增 / Added
