@@ -16,7 +16,7 @@ try {
     $signatureVerified=$false
     if(-not [SfaSignatureProbe]::StrongNameSignatureVerificationEx((Join-Path $Bin 'Bridge.IstaManualAuth.dll'),$true,[ref]$signatureVerified) -or -not $signatureVerified){throw 'Adapter strong-name signature is invalid.'}
     $assemblies=@{}
-    foreach($name in @('Bridge.IstaManualAuth.dll','QRCoder.dll','RheingoldVehicleCommunication.dll','RheingoldProgramming.dll','RheingoldSessionController.dll')){
+    foreach($name in @('Bridge.IstaManualAuth.dll','QRCoder.dll','RheingoldVehicleCommunication.dll','RheingoldProgramming.dll','RheingoldSessionController.dll','RheingoldFASTA.dll')){
         $path=Join-Path $Bin $name
         if(-not (Test-Path -LiteralPath $path)){continue}
         $assembly=[Reflection.Assembly]::LoadFrom($path)

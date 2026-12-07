@@ -78,12 +78,14 @@ internal static class MultiVersionPatchTests
         File.Copy(Path.Combine(inputsRoot, @"originals\RheingoldVehicleCommunication.dll"), Path.Combine(bin, "RheingoldVehicleCommunication.dll"), true);
         File.Copy(Path.Combine(inputsRoot, @"originals\RheingoldProgramming.dll"), Path.Combine(bin, "RheingoldProgramming.dll"), true);
         File.Copy(Path.Combine(inputsRoot, @"RheingoldSessionController.dll"), Path.Combine(bin, "RheingoldSessionController.dll"), true);
+        File.Copy(Path.Combine(inputsRoot, @"originals\RheingoldFASTA.dll"), Path.Combine(bin, "RheingoldFASTA.dll"), true);
 
         foreach (string dll in Directory.GetFiles(istaBin, "*.dll")) {
             string leaf = Path.GetFileName(dll);
             if (leaf.Equals("RheingoldVehicleCommunication.dll", StringComparison.OrdinalIgnoreCase) ||
                 leaf.Equals("RheingoldProgramming.dll", StringComparison.OrdinalIgnoreCase) ||
                 leaf.Equals("RheingoldSessionController.dll", StringComparison.OrdinalIgnoreCase) ||
+                leaf.Equals("RheingoldFASTA.dll", StringComparison.OrdinalIgnoreCase) ||
                 leaf.Equals("Bridge.IstaManualAuth.dll", StringComparison.OrdinalIgnoreCase) ||
                 leaf.Equals("QRCoder.dll", StringComparison.OrdinalIgnoreCase)) continue;
             if (!copyDeps && leaf.StartsWith("Microsoft.Web.WebView2", StringComparison.OrdinalIgnoreCase)) continue;
@@ -153,8 +155,8 @@ internal static class MultiVersionPatchTests
             string bin = Path.Combine(v1, "bin"), outDir = Path.Combine(v1, "out"), rep = Path.Combine(v1, "report.json");
             Check(RunNativePatchTool(bin, outDir, rep) == 0, "V1 baseline NativePatchTool succeeds");
             var r = new JavaScriptSerializer().Deserialize<VariantReport>(File.ReadAllText(rep));
-            Check(r.ok && r.modules.Length == 13 && r.modules.All(m => m.status == "Applied") && r.modifiedMethods.Length == 46, "V1 baseline applies all 13 modules (46 methods)");
-            VerifyClrJit(outDir, bin, rep, 46, "V1 baseline");
+            Check(r.ok && r.modules.Length == 14 && r.modules.All(m => m.status == "Applied") && r.modifiedMethods.Length == 49, "V1 baseline applies all 14 modules (49 methods)");
+            VerifyClrJit(outDir, bin, rep, 49, "V1 baseline");
         }
 
         {
@@ -202,10 +204,15 @@ internal static class MultiVersionPatchTests
             RewriteModule(Path.Combine(bin, "RheingoldSessionController.dll"), mod => {
                 foreach (var r in mod.AssemblyReferences.Where(x => x.Name == "RheingoldCoreFramework")) r.Version = new Version(4, 70, 1, 0);
             });
+            RewriteModule(Path.Combine(bin, "RheingoldFASTA.dll"), mod => {
+                foreach (var r in mod.AssemblyReferences.Where(x => x.Name == "RheingoldCoreFramework")) r.Version = new Version(4, 70, 1, 0);
+                var mac = mod.Types.Single(t => t.FullName == "BMW.Rheingold.FASTA.Fasta2ServiceNop").Methods.Single(m => m.Name == "get_MacAddressForRequests");
+                mac.Body.GetILProcessor().InsertBefore(mac.Body.Instructions[0], Instruction.Create(OpCodes.Nop));
+            });
             Check(RunNativePatchTool(bin, outDir, rep) == 0, "V2 future 4.6x+ with shifted IL and bumped CoreFramework succeeds");
             var repObj = new JavaScriptSerializer().Deserialize<VariantReport>(File.ReadAllText(rep));
-            Check(repObj.ok && repObj.modules.Length == 13 && repObj.modules.All(m => m.status == "Applied") && repObj.modifiedMethods.Length == 46, "V2 future adapts all 13 modules (46 methods)");
-            VerifyClrJit(outDir, bin, rep, 46, "V2 future");
+            Check(repObj.ok && repObj.modules.Length == 14 && repObj.modules.All(m => m.status == "Applied") && repObj.modifiedMethods.Length == 49, "V2 future adapts all 14 modules (49 methods)");
+            VerifyClrJit(outDir, bin, rep, 49, "V2 future");
         }
 
         {
@@ -231,8 +238,9 @@ internal static class MultiVersionPatchTests
                 ModStatus(r, "SecureCoding") == "Applied" && ModStatus(r, "EcuValidation") == "Applied" &&
                 ModStatus(r, "FscImport") == "Applied" && ModStatus(r, "KdsOffline") == "Applied" && ModStatus(r, "HddNavFsc") == "Applied" &&
                 ModStatus(r, "VehicleOrderOffline") == "Applied" && ModStatus(r, "ZgwOfflineRescue") == "Applied" &&
-                r.modifiedMethods.Length == 42, "V3 simulated 4.5x marks Protection/AOS NotPresent and patches 42 methods");
-            VerifyClrJit(outDir, bin, rep, 42, "V3 4.5x");
+                ModStatus(r, "FastaOfflineGuard") == "Applied" &&
+                r.modifiedMethods.Length == 45, "V3 simulated 4.5x marks Protection/AOS NotPresent and patches 45 methods");
+            VerifyClrJit(outDir, bin, rep, 45, "V3 4.5x");
         }
 
         {
@@ -258,10 +266,21 @@ internal static class MultiVersionPatchTests
                 var sfa = mod.Types.Single(t => t.FullName == "BMW.Rheingold.Programming.Common.SfaService");
                 foreach (var m in sfa.Methods.Where(x => x.Name == "IsSecureFeatureActivationServerOnline").ToArray()) m.Name = "Removed_" + m.Name;
             });
+            RewriteModule(Path.Combine(bin, "RheingoldFASTA.dll"), mod => {
+                var nop = mod.Types.Single(t => t.FullName == "BMW.Rheingold.FASTA.Fasta2ServiceNop");
+                var mac = nop.Methods.Single(m => m.Name == "get_MacAddressForRequests");
+                mac.Body.Instructions.Clear();
+                mac.Body.GetILProcessor().Append(Instruction.Create(OpCodes.Ldstr, ""));
+                mac.Body.GetILProcessor().Append(Instruction.Create(OpCodes.Ret));
+                foreach (var vm in nop.Methods.Where(m => m.Name == "UpdateProtocolTypeItemToPerformed" || m.Name == "ProtocolOnlinePatch")) {
+                    vm.Body.Instructions.Clear();
+                    vm.Body.GetILProcessor().Append(Instruction.Create(OpCodes.Ret));
+                }
+            });
             Check(RunNativePatchTool(bin, outDir, rep) == 0, "V4 simulated 4.4x NativePatchTool succeeds without Sec4Diag/BouncyCastle");
             var r = new JavaScriptSerializer().Deserialize<VariantReport>(File.ReadAllText(rep));
             Check(r.ok && ModStatus(r, "Sec4DiagDiagnostic") == "NotPresent" && ModStatus(r, "ProgrammingProtection") == "NotPresent" &&
-                ModStatus(r, "Sec4DiagPsdzAos") == "NotPresent" &&
+                ModStatus(r, "Sec4DiagPsdzAos") == "NotPresent" && ModStatus(r, "FastaOfflineGuard") == "NotPresent" &&
                 ModStatus(r, "SecureTokenAuto") == "Applied" && ModStatus(r, "SecureTokenManual") == "Applied" && ModStatus(r, "SfaPackage") == "Applied" &&
                 ModStatus(r, "SecureCoding") == "Applied" && ModStatus(r, "EcuValidation") == "Applied" &&
                 ModStatus(r, "FscImport") == "Applied" && ModStatus(r, "KdsOffline") == "Applied" && ModStatus(r, "HddNavFsc") == "Applied" &&
@@ -341,11 +360,23 @@ internal static class MultiVersionPatchTests
                 var peh = mod.Types.Single(t => t.FullName == "BMW.Rheingold.Programming.Controller.ProgrammingErrorHandler");
                 foreach (var m in peh.Methods.Where(x => x.Name == "HandleZgwRepair").ToArray()) m.Name = "Removed_" + m.Name;
             });
+            RewriteModule(Path.Combine(bin, "RheingoldFASTA.dll"), mod => {
+                var nop = mod.Types.Single(t => t.FullName == "BMW.Rheingold.FASTA.Fasta2ServiceNop");
+                var mac = nop.Methods.Single(m => m.Name == "get_MacAddressForRequests");
+                mac.Body.Instructions.Clear();
+                mac.Body.GetILProcessor().Append(Instruction.Create(OpCodes.Ldstr, ""));
+                mac.Body.GetILProcessor().Append(Instruction.Create(OpCodes.Ret));
+                foreach (var vm in nop.Methods.Where(m => m.Name == "UpdateProtocolTypeItemToPerformed" || m.Name == "ProtocolOnlinePatch")) {
+                    vm.Body.Instructions.Clear();
+                    vm.Body.GetILProcessor().Append(Instruction.Create(OpCodes.Ret));
+                }
+            });
             Check(RunNativePatchTool(bin, outDir, rep) == 0, "V7 simulated build without Phase 1+2+3 modules succeeds");
             var r = new JavaScriptSerializer().Deserialize<VariantReport>(File.ReadAllText(rep));
             Check(r.ok && ModStatus(r, "SecureCoding") == "NotPresent" && ModStatus(r, "EcuValidation") == "NotPresent" &&
                 ModStatus(r, "FscImport") == "NotPresent" && ModStatus(r, "KdsOffline") == "NotPresent" && ModStatus(r, "HddNavFsc") == "NotPresent" &&
                 ModStatus(r, "VehicleOrderOffline") == "NotPresent" && ModStatus(r, "ZgwOfflineRescue") == "NotPresent" &&
+                ModStatus(r, "FastaOfflineGuard") == "NotPresent" &&
                 r.modifiedMethods.Length == 21,
                 "V7 reports Phase 1+2+3 modules NotPresent and patches original 21 methods");
             VerifyClrJit(outDir, bin, rep, 21, "V7 legacy");
@@ -427,9 +458,9 @@ internal static class MultiVersionPatchTests
             Check(RunNativePatchTool(bin, outDir, rep) == 0, "V11 absent Phase 2 methods skips cleanly");
             var r = new JavaScriptSerializer().Deserialize<VariantReport>(File.ReadAllText(rep));
             Check(r.ok && ModStatus(r, "FscImport") == "Applied" && ModStatus(r, "KdsOffline") == "NotPresent" && ModStatus(r, "HddNavFsc") == "NotPresent" &&
-                ModStatus(r, "VehicleOrderOffline") == "Applied" && ModStatus(r, "ZgwOfflineRescue") == "Applied" && r.modifiedMethods.Length == 38,
-                "V11 marks KdsOffline/HddNavFsc NotPresent and skips optional FscImport extensions (38 methods)");
-            VerifyClrJit(outDir, bin, rep, 38, "V11 no-phase2");
+                ModStatus(r, "VehicleOrderOffline") == "Applied" && ModStatus(r, "ZgwOfflineRescue") == "Applied" && ModStatus(r, "FastaOfflineGuard") == "Applied" && r.modifiedMethods.Length == 41,
+                "V11 marks KdsOffline/HddNavFsc NotPresent and skips optional FscImport extensions (41 methods)");
+            VerifyClrJit(outDir, bin, rep, 41, "V11 no-phase2");
         }
 
         {
@@ -622,6 +653,43 @@ internal static class MultiVersionPatchTests
             Check(!r.ok && ModStatus(r, "ZgwOfflineRescue") == "Unsupported" &&
                 (!Directory.Exists(outDir) || Directory.GetFiles(outDir, "Rheingold*.dll").Length == 0),
                 "V18 reports ZgwOfflineRescue=Unsupported and writes zero files");
+        }
+
+        {
+            string v19 = PrepareFixture("mv-v19", true);
+            string bin = Path.Combine(v19, "bin"), outDir = Path.Combine(v19, "out"), rep = Path.Combine(v19, "report.json");
+            RewriteModule(Path.Combine(bin, "RheingoldFASTA.dll"), mod => {
+                var nop = mod.Types.Single(t => t.FullName == "BMW.Rheingold.FASTA.Fasta2ServiceNop");
+                var mac = nop.Methods.Single(m => m.Name == "get_MacAddressForRequests");
+                mac.Body.Instructions.Clear();
+                mac.Body.GetILProcessor().Append(Instruction.Create(OpCodes.Ldstr, "000000000000"));
+                mac.Body.GetILProcessor().Append(Instruction.Create(OpCodes.Ret));
+                foreach (var vm in nop.Methods.Where(m => m.Name == "UpdateProtocolTypeItemToPerformed" || m.Name == "ProtocolOnlinePatch")) {
+                    vm.Body.Instructions.Clear();
+                    vm.Body.GetILProcessor().Append(Instruction.Create(OpCodes.Ret));
+                }
+            });
+            Check(RunNativePatchTool(bin, outDir, rep) == 0, "V19 vendor-fixed Fasta2ServiceNop degrades FastaOfflineGuard to NotPresent");
+            var r = new JavaScriptSerializer().Deserialize<VariantReport>(File.ReadAllText(rep));
+            Check(r.ok && ModStatus(r, "FastaOfflineGuard") == "NotPresent" && r.modifiedMethods.Length == 46 &&
+                !r.patchedAssemblies.Contains("RheingoldFASTA.dll"),
+                "V19 marks FastaOfflineGuard=NotPresent and does not emit RheingoldFASTA.dll (46 methods)");
+            VerifyClrJit(outDir, bin, rep, 46, "V19 fasta-fixed");
+        }
+
+        {
+            string v20 = PrepareFixture("mv-v20", true);
+            string bin = Path.Combine(v20, "bin"), outDir = Path.Combine(v20, "out"), rep = Path.Combine(v20, "report.json");
+            RewriteModule(Path.Combine(bin, "RheingoldFASTA.dll"), mod => {
+                var mac = mod.Types.Single(t => t.FullName == "BMW.Rheingold.FASTA.Fasta2ServiceNop")
+                    .Methods.Single(m => m.Name == "get_MacAddressForRequests");
+                mac.ReturnType = mod.TypeSystem.Int32;
+            });
+            Check(RunNativePatchTool(bin, outDir, rep) != 0, "V20 Fasta2ServiceNop.get_MacAddressForRequests signature drift fails closed");
+            var r = new JavaScriptSerializer().Deserialize<VariantReport>(File.ReadAllText(rep));
+            Check(!r.ok && ModStatus(r, "FastaOfflineGuard") == "Unsupported" &&
+                (!Directory.Exists(outDir) || Directory.GetFiles(outDir, "Rheingold*.dll").Length == 0),
+                "V20 reports FastaOfflineGuard=Unsupported and writes zero files");
         }
 
         Console.WriteLine("Passed " + count + " multi-version compatibility checks.");

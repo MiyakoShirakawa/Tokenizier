@@ -2231,6 +2231,55 @@ internal static class PatchTool
         return delta;
     }
 
+    private static bool IsNotImplementedStub(MethodDefinition m)
+    {
+        if (m == null || !m.HasBody) return false;
+        Instruction[] active = m.Body.Instructions.Where(i => i.OpCode != OpCodes.Nop).ToArray();
+        if (active.Length == 2 &&
+            active[0].OpCode == OpCodes.Newobj &&
+            active[0].Operand is MethodReference &&
+            ((MethodReference)active[0].Operand).DeclaringType.FullName == "System.NotImplementedException" &&
+            active[1].OpCode == OpCodes.Throw)
+            return true;
+        if (active.Length == 3 &&
+            active[0].OpCode == OpCodes.Ldstr &&
+            active[1].OpCode == OpCodes.Newobj &&
+            active[1].Operand is MethodReference &&
+            ((MethodReference)active[1].Operand).DeclaringType.FullName == "System.NotImplementedException" &&
+            active[2].OpCode == OpCodes.Throw)
+            return true;
+        return false;
+    }
+
+    private static Delta PatchFastaNopMacAddress(MethodDefinition m)
+    {
+        if (m.Parameters.Count != 0 || m.ReturnType.FullName != "System.String")
+            throw new InvalidOperationException("Unsupported Fasta2ServiceNop.get_MacAddressForRequests signature.");
+        Delta d = new Delta(m) { FullReplacement = true };
+        m.Body.Instructions.Clear();
+        m.Body.ExceptionHandlers.Clear();
+        m.Body.Variables.Clear();
+        ILProcessor il = m.Body.GetILProcessor();
+        il.Append(Instruction.Create(OpCodes.Ldstr, "000000000000"));
+        il.Append(Instruction.Create(OpCodes.Ret));
+        d.VerifyNativeProjection();
+        return d;
+    }
+
+    private static Delta PatchFastaNopVoid(MethodDefinition m)
+    {
+        if (m.ReturnType.MetadataType != MetadataType.Void)
+            throw new InvalidOperationException("Unsupported Fasta2ServiceNop void stub return type: " + m.Name);
+        Delta d = new Delta(m) { FullReplacement = true };
+        m.Body.Instructions.Clear();
+        m.Body.ExceptionHandlers.Clear();
+        m.Body.Variables.Clear();
+        ILProcessor il = m.Body.GetILProcessor();
+        il.Append(Instruction.Create(OpCodes.Ret));
+        d.VerifyNativeProjection();
+        return d;
+    }
+
     private static FieldDefinition FindFieldInHierarchy(TypeDefinition type, string[] preferredNames, string typeSuffix)
     {
         for (TypeDefinition cur = type; cur != null; cur = cur.BaseType != null ? cur.BaseType.Resolve() : null) {
@@ -2346,7 +2395,7 @@ internal static class PatchTool
             resolver.AddSearchDirectory(Path.GetDirectoryName(args[2]));
             ReaderParameters reader = new ReaderParameters { AssemblyResolver = resolver, InMemory = true, ReadSymbols = false };
 
-            string[] assemblyFiles = { "RheingoldVehicleCommunication.dll", "RheingoldProgramming.dll", "RheingoldSessionController.dll" };
+            string[] assemblyFiles = { "RheingoldVehicleCommunication.dll", "RheingoldProgramming.dll", "RheingoldSessionController.dll", "RheingoldFASTA.dll" };
             Dictionary<string, ModuleDefinition> modules = new Dictionary<string, ModuleDefinition>(StringComparer.OrdinalIgnoreCase);
             Dictionary<string, Dictionary<string, string>> beforeFingerprints = new Dictionary<string, Dictionary<string, string>>(StringComparer.OrdinalIgnoreCase);
             Dictionary<string, string[]> beforeResources = new Dictionary<string, string[]>(StringComparer.OrdinalIgnoreCase);
@@ -2702,6 +2751,30 @@ internal static class PatchTool
                         }
                         moduleDeltas["RheingoldProgramming.dll"].AddRange(deltas);
                         foreach (Delta d in deltas) methods.Add("RheingoldProgramming.dll::" + d.Method.FullName);
+                        return "Applied";
+                    });
+
+                    ApplyCapability(report, "FastaOfflineGuard", modules, moduleDeltas, delegate(List<string> methods) {
+                        ModuleDefinition fasta;
+                        if (!modules.TryGetValue("RheingoldFASTA.dll", out fasta)) return "NotPresent";
+                        TypeDefinition nop = FindType(fasta, "BMW.Rheingold.FASTA.Fasta2ServiceNop");
+                        if (nop == null) return "NotPresent";
+                        List<Delta> deltas = new List<Delta>();
+                        foreach (MethodDefinition m in nop.Methods) {
+                            if (!IsNotImplementedStub(m)) continue;
+                            if (m.Name == "get_MacAddressForRequests") {
+                                deltas.Add(PatchFastaNopMacAddress(m));
+                            } else if (m.Name == "UpdateProtocolTypeItemToPerformed") {
+                                if (m.Parameters.Count != 1)
+                                    throw new InvalidOperationException("Unsupported Fasta2ServiceNop.UpdateProtocolTypeItemToPerformed signature.");
+                                deltas.Add(PatchFastaNopVoid(m));
+                            } else if (m.Name == "ProtocolOnlinePatch") {
+                                deltas.Add(PatchFastaNopVoid(m));
+                            }
+                        }
+                        if (deltas.Count == 0) return "NotPresent";
+                        moduleDeltas["RheingoldFASTA.dll"].AddRange(deltas);
+                        foreach (Delta d in deltas) methods.Add("RheingoldFASTA.dll::" + d.Method.FullName);
                         return "Applied";
                     });
 

@@ -5,7 +5,7 @@
 [![License: GPL-3.0](https://img.shields.io/badge/License-GPL--3.0-blue.svg)](LICENSE)
 [![Platform: Windows x64](https://img.shields.io/badge/Platform-Windows%20x64-0078D6.svg)](#环境要求)
 [![Runtime: .NET Framework 4.x](https://img.shields.io/badge/.NET%20Framework-4.x%20(C%23%205.0)-512BD4.svg)](#环境要求)
-[![Modules: 13 Modules / 46 Methods](https://img.shields.io/badge/IL%20Adaptation-13%20Modules%20%2F%2046%20Methods-107C41.svg)](#13-个结构化能力模块46-个原生方法)
+[![Modules: 14 Modules / 49 Methods](https://img.shields.io/badge/IL%20Adaptation-14%20Modules%20%2F%2049%20Methods-107C41.svg)](#14-个结构化能力模块49-个原生方法)
 [![UI Languages: ZH / EN / JA](https://img.shields.io/badge/UI%20Languages-ZH%20%7C%20EN%20%7C%20JA-4B5563.svg)](#5-标签页离线工作台)
 
 **Tokenizier** 是一套面向 ISTA 的跨版本结构化 CIL 适配工具与 **5 标签页离线工作台**，用于在无联网账号依赖的本地或台架环境中，完成诊断认证、安全令牌、安全设码、模块证书、FSC/SWT、KDS 防盗、车辆配置单（FA/VO）与空白网关离线急救等请求导出与回复交付，并提供安装前预校验、VCI/SDP 环境工具与可逆系统配置管理。
@@ -17,7 +17,7 @@
 
 ## 核心特性
 
-### 13 个结构化能力模块（46 个原生方法）
+### 14 个结构化能力模块（49 个原生方法）
 
 放弃脆弱的原版 IL 字节指纹校验，改用基于调用锚点与栈深语句边界的 **结构化 CIL 匹配引擎**（[PatchTool.cs](src/PatchTool.cs) 与 [InstallerPatcher.cs](installer/src/InstallerPatcher.cs)）：
 
@@ -36,6 +36,7 @@
 | `HddNavFsc` | 主机导航本地 FSC 加载、监听目录与车辆资料袋联合匹配 | 3 | `RheingoldProgramming.dll` |
 | `VehicleOrderOffline` | 离线车辆配置单（FA / VO）XML 解析与交付 | 1 | `RheingoldProgramming.dll` |
 | `ZgwOfflineRescue` | 空白网关离线急救档案识别与 SVT / I-Level / 模块清单注入 | 4 | `RheingoldProgramming.dll` |
+| `FastaOfflineGuard` | 离线关闭 FASTA 时修复 `Fasta2ServiceNop` 的 MAC 读取与回报未实现崩溃 | 3 | `RheingoldFASTA.dll` |
 
 - **零外部程序集强耦合**：运行期助手 `Bridge.IstaManualAuth.dll` 不引用任何 ISTA 程序集、`Newtonsoft.Json`、`BouncyCastle` 或 `WebView2`，仅保留一个通过 `Mono.Cecil` 校验的非框架依赖 `QRCoder.dll`；内部自建严格 JSON 解析（[StrictJson.cs](src/StrictJson.cs)，拒绝重复键与尾随噪声）与原生 WPF 二维码交互界面（[AuthWindow.cs](src/AuthWindow.cs)）。
 - **自适应降级与 Fail-Closed**：当早期版本 ISTA 缺少较新模块时标记 `NotPresent` 并跳过；若目标模块存在但结构无法识别，则整批置为 `Unsupported`，在修改任何磁盘文件前中止并保持原状。
@@ -51,7 +52,7 @@
    - 上区实时自动保存监听目录（拒绝网络路径、盘符根目录、系统目录与符号链接/联接）、自动导出开关与 `60–3600` 秒超时预设（5 / 10 / 30 分钟快捷档）。
    - 下区支持多文件、粘贴或 `.txt` 离线预校验（[PackageInspector.cs](src/PackageInspector.cs)），覆盖 SFA、KDS、SEM、Sec4Diag、安全设码 JSON / `.ncd` `.zip`、ECU 证书、FSC XML / `.fsc` + `.der`/`.cer`/`.crt`、X.509 证书、车辆配置单 XML、网关离线急救档案及 **15 位 IBAC 激活码**（[IbacVerifier.cs](src/IbacVerifier.cs)，全面对齐 ISTA `Base32` 与 `IBacVrf1` 全 13 个密钥版本，校验工单号与有效期，并禁止 IBAC 误入车辆资料袋）。
 3. **补丁（Patch）**：
-   - 自动探测本机 ISTA 目录，展示全部 13 项模块兼容性矩阵；未打补丁环境自动引导至本页，默认勾选 **4 组常规离线优化（41 项）** 与 **桌面快捷方式** 一键部署（自动将工作台部署至 ISTA 根目录并可随时补建快捷方式）。
+   - 自动探测本机 ISTA 目录，展示全部 14 项模块兼容性矩阵；未打补丁环境自动引导至本页，默认勾选 **4 组常规离线优化（41 项）** 与 **桌面快捷方式** 一键部署（自动将工作台部署至 ISTA 根目录并可随时补建快捷方式）。
    - 自动识别旧版补丁为 `UpgradeReady` 并无缝「更新」（更新失败自动回退原补丁版本）；「恢复」支持事务原子回滚原版（保留 `_manual-auth-backup`）、同步还原已备份的注册表优化、VCI 连接配置与外部 SDP 挂载，并自动移除受管快捷方式与部署的工作台程序。
 4. **优化（Optimize）**：
    - 通过首次触达原子 JSON 快照（`%ProgramData%\BridgeMobility\IstaManualAuth\registry-optimization-backup.json`）管理 6 组共 **52 项** 可逆 `HKLM\SOFTWARE\BMWGroup\ISPI\Rheingold` 注册表优化，支持按组独立勾选应用或取消勾选逐组还原：
@@ -69,7 +70,7 @@
 
 ```mermaid
 flowchart LR
-    WB["5 标签页离线工作台 (工作台 / 验包 / 补丁 / 优化 / 扩展)"] -->|"VehicleBags + WatchFolder + VCI/SDP"| HOOK["13 模块结构化 IL 适配层"]
+    WB["5 标签页离线工作台 (工作台 / 验包 / 补丁 / 优化 / 扩展)"] -->|"VehicleBags + WatchFolder + VCI/SDP"| HOOK["14 模块结构化 IL 适配层"]
     PRE["PackageInspector + IbacVerifier 离线预校验"] -->|"校验通过存入车辆资料袋"| WB
     HOOK -->|"命中资料袋或监听目录自动喂入"| NATIVE["ISTA 原生校验链 (签名 / VIN / 会话 / 公钥 / 有效期)"]
     HOOK -->|"未命中时弹出人工交互"| AUTH["AuthWindow 交付窗口 (WPF QR / 粘贴 / 导入 / 监听)"]
@@ -99,6 +100,7 @@ flowchart LR
 - 本地准备原始输入程序集（未随仓库分发，默认位置如下）：
   - `inputs\originals\RheingoldVehicleCommunication.dll`
   - `inputs\originals\RheingoldProgramming.dll`
+  - `inputs\originals\RheingoldFASTA.dll`
   - `inputs\RheingoldSessionController.dll`
 - 离线构建依赖包位于 `tools\`（构建时校验 SHA-256，不联网下载）。
 

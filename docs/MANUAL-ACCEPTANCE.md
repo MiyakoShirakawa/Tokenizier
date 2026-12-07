@@ -1,16 +1,16 @@
 # ISTA 离线工作台与人工接入验收
 
-## 已验证范围（2026-11-29）
+## 已验证范围（2026-12-07）
 
-- **13 模块全链路离线原生调用链**：在完全无 AOS 账号及无外网环境下，通过真实 `AuthWindow` + 本地监听文件夹（支持 `.json` / `.zip` / `.xml` / `.fsc` / `.der` / `.cer` / `.crt`）配合真实修补后的 ISTA 4.60 程序集（46 个原生接入方法），离线跑通：
+- **14 模块全链路离线原生调用链**：在完全无 AOS 账号及无外网环境下，通过真实 `AuthWindow` + 本地监听文件夹（支持 `.json` / `.zip` / `.xml` / `.fsc` / `.der` / `.cer` / `.crt`）配合真实修补后的 ISTA 4.60 程序集（49 个原生接入方法），离线跑通：
   - 模块 1–6：ECU 自动/手动 SFA 令牌、SFA 整车包、编程保护令牌（SEM）、Sec4Diag 诊断认证、PSdZ AOS S29 证书；
   - 模块 7–9：安全设码 2.0（`SecureCoding` SCB JSON 与离线 `.ncd` `.zip`）、模块证书校验（`EcuValidation` / IPB 自动续期）、SWT / FSC 导入与缓存边缘钩子；
-  - 模块 10–13：`KdsOffline` 部件防盗保护离线导入与释放锁清理、`HddNavFsc` 本地卡/监听目录导航 FSC 注入、`VehicleOrderOffline` 离线车辆配置单（FA/VO）XML 注入、`ZgwOfflineRescue` 空白/占位 VIN 网关离线急救档案识别与 SVT / I-Level / 模块清单注入。
-- **5 标签页离线工作台与跨版本验证**：通过 V1–V14 及扩展变异矩阵、核心与包检验全套单测（`PackageInspector` 分种别车架号校验与运行期对齐，NCD/FSC 压缩包 32 MB 与 KDS 16 MB 解压上限一致，支持 15 位 IBAC 激活码 13 个密钥版本离线预校验、配置单 XML 与急救档案预校验）、`VehicleOrderCodec`（E-Sys / ISTA / 紧凑 FA 双向互转与改配差异统计）、`VciConfigManager`（ENET / ICOM / DCAN / J2534 切换与可逆备份还原）、`SdpDataManager`（外部 `psdzdata` 安全挂载还原与 TAL / SVT / 设码缺包预检）、`IstaOptimizer`（6 组 52 项实效键可逆备份还原：首次一键部署默认应用 4 组 41 项常规优化，台架可选开启单模块编程与设码切换及桌面低电压限制解除，`enforcePrivateTree=true` 私有目录权限验证及损坏备份复位恢复）、无边框工作台 UI 与零注释/文案门禁；并在本机 `E:\ISTA`（4.60.30.33676）通过 46/46 隔离 CLR/JIT 全方法校验、优化项还原往返及 `ISTAGUI.exe` 离线启动零崩溃实测。
+  - 模块 10–14：`KdsOffline` 部件防盗保护离线导入与释放锁清理、`HddNavFsc` 本地卡/监听目录导航 FSC 注入、`VehicleOrderOffline` 离线车辆配置单（FA/VO）XML 注入、`ZgwOfflineRescue` 空白/占位 VIN 网关离线急救档案识别与 SVT / I-Level / 模块清单注入、`FastaOfflineGuard` 离线 `Fasta2ServiceNop` 占位未实现异常防护。
+- **5 标签页离线工作台与跨版本验证**：通过 V1–V20 跨版本变异矩阵、核心与包检验全套单测（`PackageInspector` 分种别车架号校验与运行期对齐，NCD/FSC 压缩包 32 MB 与 KDS 16 MB 解压上限一致，支持 15 位 IBAC 激活码 13 个密钥版本离线预校验、配置单 XML 与急救档案预校验）、`VehicleOrderCodec`（E-Sys / ISTA / 紧凑 FA 双向互转与改配差异统计）、`VciConfigManager`（ENET / ICOM / DCAN / J2534 切换与可逆备份还原）、`SdpDataManager`（外部 `psdzdata` 安全挂载还原与 TAL / SVT / 设码缺包预检）、`IstaOptimizer`（6 组 52 项实效键可逆备份还原：首次一键部署默认应用 4 组 41 项常规优化，台架可选开启单模块编程与设码切换及桌面低电压限制解除，`enforcePrivateTree=true` 私有目录权限验证及损坏备份复位恢复）、无边框工作台 UI 与零注释/文案门禁；并在本机 `E:\ISTA`（4.60.30.33676）通过 49/49 隔离 CLR/JIT 全方法校验、优化项还原往返及 `ISTAGUI.exe` 离线启动零崩溃实测。
 
 ## 实车验收与日常工作流步骤
 
-1. **首次部署与升级补丁（标签 3「补丁」）**：关闭 ISTA，以管理员权限运行 `ISTA离线工作台.exe`，未安装环境自动进入「补丁」页，确认 13 项模块兼容性状态后点击「一键部署」（默认部署工作台程序、同步应用 4 组 41 项常规优化并创建桌面快捷方式；已安装但缺少快捷方式时可点击「快捷方式」一键补建；若已安装旧版补丁则显示「更新」可无缝升级），并保留 `_manual-auth-backup` 备份。
+1. **首次部署与升级补丁（标签 3「补丁」）**：关闭 ISTA，以管理员权限运行 `ISTA离线工作台.exe`，未安装环境自动进入「补丁」页，确认 14 项模块兼容性状态后点击「一键部署」（默认部署工作台程序、同步应用 4 组 41 项常规优化并创建桌面快捷方式；已安装但缺少快捷方式时可点击「快捷方式」一键补建；若已安装旧版补丁则显示「更新」可无缝升级），并保留 `_manual-auth-backup` 备份。
 2. **调整离线优化预设（标签 4「优化」）**：在连接车辆或桌面台架作业前勾选需要的预设组（4 组常规优化默认勾选：ENET 网线编程解锁 / 显示隐藏安全与 FSC 入口 / 显示隐藏诊断与未知故障码 / 纯离线提速与关闭诊断上报；另可选勾「单模块编程与设码切换」与「桌面低电压限制解除」用于单模块刷写与桌面作业），点击「应用」（取消勾选任意组后点击「应用」可单独还原该组设置）。工具会在 `%ProgramData%\BridgeMobility\IstaManualAuth\registry-optimization-backup.json` 记录原始值快照；需要全部恢复出厂状态时点击「还原」或于「补丁」页恢复时勾选同步还原即可无损还原（含注册表优化、VCI 连接配置与外部 SDP 挂载），并自动移除受管桌面快捷方式与部署的工作台程序。
 3. **连接、数据包、改配与急救准备（标签 5「扩展」）**：
    - 连接（VCI）：查看当前网卡 IPv4/APIPA、可用串口与 J2534 驱动状态，按实际线材切换 `ENET / ICOM / DCAN / J2534` 或开启抑止掉线弹窗，首次修改自动生成原子备份并支持一键还原。

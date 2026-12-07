@@ -30,7 +30,7 @@ function New-TestFixture {
     [void](New-Item -ItemType Directory -Path $bin -ErrorAction Stop)
     [void](New-Item -ItemType Directory -Path $package -ErrorAction Stop)
     $files = @()
-    foreach ($name in @('RheingoldVehicleCommunication.dll', 'RheingoldProgramming.dll', 'RheingoldSessionController.dll', 'Bridge.IstaManualAuth.dll', 'QRCoder.dll')) {
+    foreach ($name in @('RheingoldVehicleCommunication.dll', 'RheingoldProgramming.dll', 'RheingoldSessionController.dll', 'RheingoldFASTA.dll', 'Bridge.IstaManualAuth.dll', 'QRCoder.dll')) {
         $replacement = $name.StartsWith('Rheingold')
         $record = [ordered]@{ name = $name; action = $(if ($replacement) { 'replace' } else { 'add' }); sha256 = $null }
         if ($replacement) {
@@ -108,7 +108,7 @@ try {
     Assert-FixtureApplied $fixture
     $state = Read-BmaState $fixture.Install $fixture.Backup
     Assert-BmaBackup $fixture.Backup $state
-    Assert-Test ($state.files.Count -eq 5) 'journal contains all files'
+    Assert-Test ($state.files.Count -eq 6) 'journal contains all files'
     Assert-Test (@($state.files | Where-Object { $_.action -eq 'add' -and -not $_.originalExists }).Count -eq 2) 'journal records added files as previously absent'
     $afterApply = Get-TestSnapshot $fixture.Root
     $result = Invoke-IstaManualAuthManagement -Action Apply -IstaPath $fixture.Install -PackagePath $fixture.Package
@@ -224,6 +224,8 @@ try {
         Assert-TestThrows { & $script:BmaTestOriginalProcessProbe } 'a service host with a target module blocks changes' 'Target module is loaded'
         $script:BmaTestProcesses[0].Modules = @([pscustomobject]@{ ModuleName = 'RheingoldSessionController.dll' })
         Assert-TestThrows { & $script:BmaTestOriginalProcessProbe } 'a service host with SessionController blocks changes' 'Target module is loaded'
+        $script:BmaTestProcesses[0].Modules = @([pscustomobject]@{ ModuleName = 'RheingoldFASTA.dll' })
+        Assert-TestThrows { & $script:BmaTestOriginalProcessProbe } 'a service host with RheingoldFASTA blocks changes' 'Target module is loaded'
         $script:BmaTestProcesses[0].Modules = @([pscustomobject]@{ ModuleName = 'Bridge.IstaManualAuth.dll' })
         Assert-TestThrows { & $script:BmaTestOriginalProcessProbe } 'a service host with Bridge.IstaManualAuth.dll blocks changes' 'Target module is loaded'
         $script:BmaTestProcesses[0].Modules = @([pscustomobject]@{ ModuleName = 'QRCoder.dll' })
@@ -318,7 +320,7 @@ try {
     [IO.File]::WriteAllBytes((Join-Path $v2Workspace 'Bridge.IstaManualAuth.dll'), [Text.Encoding]::UTF8.GetBytes("v2 Bridge.IstaManualAuth.dll`n"))
     [IO.File]::WriteAllBytes((Join-Path $v2Workspace 'QRCoder.dll'), [Text.Encoding]::UTF8.GetBytes("v2 QRCoder.dll`n"))
     $mockToolSrc = Join-Path $upgFixture.Root 'MockPatchTool.cs'
-    $mockToolCode = 'using System; using System.IO; using System.Text; internal static class MockPatchTool { private static int Main(string[] a) { string outDir = a[1]; string report = a[3]; string ws = Path.GetDirectoryName(a[2]); foreach (string n in new[] { "RheingoldVehicleCommunication.dll", "RheingoldProgramming.dll", "RheingoldSessionController.dll" }) { File.WriteAllBytes(Path.Combine(outDir, n), Encoding.UTF8.GetBytes("v2 " + n + "\n")); } File.Copy(Path.Combine(ws, "Bridge.IstaManualAuth.dll"), Path.Combine(outDir, "Bridge.IstaManualAuth.dll"), true); File.Copy(Path.Combine(ws, "QRCoder.dll"), Path.Combine(outDir, "QRCoder.dll"), true); File.WriteAllText(report, "{\"patchedAssemblies\":[\"RheingoldVehicleCommunication.dll\",\"RheingoldProgramming.dll\",\"RheingoldSessionController.dll\"],\"modules\":[]}", new UTF8Encoding(false)); return 0; } }'
+    $mockToolCode = 'using System; using System.IO; using System.Text; internal static class MockPatchTool { private static int Main(string[] a) { string outDir = a[1]; string report = a[3]; string ws = Path.GetDirectoryName(a[2]); foreach (string n in new[] { "RheingoldVehicleCommunication.dll", "RheingoldProgramming.dll", "RheingoldSessionController.dll", "RheingoldFASTA.dll" }) { File.WriteAllBytes(Path.Combine(outDir, n), Encoding.UTF8.GetBytes("v2 " + n + "\n")); } File.Copy(Path.Combine(ws, "Bridge.IstaManualAuth.dll"), Path.Combine(outDir, "Bridge.IstaManualAuth.dll"), true); File.Copy(Path.Combine(ws, "QRCoder.dll"), Path.Combine(outDir, "QRCoder.dll"), true); File.WriteAllText(report, "{\"patchedAssemblies\":[\"RheingoldVehicleCommunication.dll\",\"RheingoldProgramming.dll\",\"RheingoldSessionController.dll\",\"RheingoldFASTA.dll\"],\"modules\":[]}", new UTF8Encoding(false)); return 0; } }'
     [IO.File]::WriteAllText($mockToolSrc, $mockToolCode, (New-Object Text.UTF8Encoding($false)))
     $cscPath = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
     & $cscPath /nologo /target:exe ('/out:' + (Join-Path $v2Workspace 'NativePatchTool.exe')) $mockToolSrc
@@ -348,6 +350,55 @@ try {
     finally {
         $env:SFA_PATCH_ID = $prevPatchEnv
         Set-Item -Path Function:\Copy-BmaTargetFile -Value $script:BmaTestOriginalCopy
+    }
+    $checks++
+
+    $legacyUpgRoot = Join-Path $script:BmaTestRoot ([guid]::NewGuid().ToString('N'))
+    $legacyInstall = Join-Path $legacyUpgRoot 'install'
+    $legacyBin = Join-Path $legacyInstall 'TesterGUI\bin\Release'
+    $legacyPkg = Join-Path $legacyUpgRoot 'package-v220'
+    [void](New-Item -ItemType Directory -Path $legacyBin -ErrorAction Stop)
+    [void](New-Item -ItemType Directory -Path $legacyPkg -ErrorAction Stop)
+    $legacyFiles = @()
+    foreach ($name in @('RheingoldVehicleCommunication.dll', 'RheingoldProgramming.dll', 'RheingoldSessionController.dll', 'Bridge.IstaManualAuth.dll', 'QRCoder.dll')) {
+        $replacement = $name.StartsWith('Rheingold')
+        $rec = [ordered]@{ name = $name; action = $(if ($replacement) { 'replace' } else { 'add' }); sha256 = $null }
+        if ($replacement) {
+            [IO.File]::WriteAllBytes((Join-Path $legacyBin $name), [Text.Encoding]::UTF8.GetBytes("original $name`r`n"))
+            $rec.originalSha256 = Get-BmaHash (Join-Path $legacyBin $name)
+        }
+        [IO.File]::WriteAllBytes((Join-Path $legacyPkg $name), [Text.Encoding]::UTF8.GetBytes("v220 $name`n"))
+        $rec.sha256 = Get-BmaHash (Join-Path $legacyPkg $name)
+        $legacyFiles += [pscustomobject]$rec
+    }
+    $origFastaBytes = [Text.Encoding]::UTF8.GetBytes("original RheingoldFASTA.dll`r`n")
+    [IO.File]::WriteAllBytes((Join-Path $legacyBin 'RheingoldFASTA.dll'), $origFastaBytes)
+    $origFastaHash = Get-BmaHash (Join-Path $legacyBin 'RheingoldFASTA.dll')
+    [IO.File]::WriteAllText((Join-Path $legacyBin 'ISTAGUI.exe'), 'synthetic istagui v220')
+    $legacyManifest = [pscustomobject]@{
+        schemaVersion = 1
+        targetVersion = '4.60.30.33676'
+        patchId = ('3' * 64)
+        files = $legacyFiles
+        requirements = @([pscustomobject]@{ name = 'ISTAGUI.exe'; sha256 = (Get-BmaHash (Join-Path $legacyBin 'ISTAGUI.exe')) })
+    }
+    [IO.File]::WriteAllText((Join-Path $legacyPkg 'package.json'), ($legacyManifest | ConvertTo-Json -Depth 6), (New-Object Text.UTF8Encoding($false)))
+    $null = Invoke-IstaManualAuthManagement -Action Apply -IstaPath $legacyInstall -PackagePath $legacyPkg
+    $prevPatchEnv2 = $env:SFA_PATCH_ID
+    $env:SFA_PATCH_ID = ('4' * 64)
+    try {
+        $inspectObj = (& $runnerBlock -Root $legacyInstall -PackagePath $v2Workspace -Action 'Inspect') | ConvertFrom-Json
+        Assert-Test ($inspectObj.ok -and $inspectObj.status -eq 'UpgradeReady') "5-file v2.2.0.0 backup without RheingoldFASTA.dll inspects as UpgradeReady"
+        $applyObj = (& $runnerBlock -Root $legacyInstall -PackagePath $v2Workspace -Action 'Apply') | ConvertFrom-Json
+        Assert-Test ($applyObj.ok -and $applyObj.status -eq 'Applied') "5-file v2.2.0.0 upgrades cleanly to 6-file v2.2.1.0 with RheingoldFASTA.dll"
+        $newState = Read-BmaState $legacyInstall (Join-Path $legacyInstall '_manual-auth-backup')
+        Assert-Test ($newState.files.Count -eq 6) 'upgraded journal tracks all 6 files including RheingoldFASTA.dll'
+        $revertObj = (& $runnerBlock -Root $legacyInstall -PackagePath $v2Workspace -Action 'Revert') | ConvertFrom-Json
+        Assert-Test ($revertObj.ok -and $revertObj.status -eq 'Reverted') 'upgraded 6-file v2.2.1.0 reverts cleanly'
+        Assert-Test ((Get-BmaHash (Join-Path $legacyBin 'RheingoldFASTA.dll')) -ceq $origFastaHash) 'RheingoldFASTA.dll restored byte-for-byte to original after upgrade revert'
+    }
+    finally {
+        $env:SFA_PATCH_ID = $prevPatchEnv2
     }
     $checks++
     $passed = $true
