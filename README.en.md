@@ -99,6 +99,7 @@ flowchart LR
 - Locally supplied original ISTA input assemblies (not tracked in Git):
   - `inputs\originals\RheingoldVehicleCommunication.dll`
   - `inputs\originals\RheingoldProgramming.dll`
+  - `inputs\originals\RheingoldFASTA.dll`
   - `inputs\RheingoldSessionController.dll`
 - Offline pinned packages in `tools\` (SHA-256 verified at build time, zero network downloads).
 
@@ -115,11 +116,11 @@ python tests\ui_code_gate.py --check-comments . --check-cs-ui src\Localization.c
 
 Compiling `.\installer\build.ps1` writes the standalone installer `release\ISTA离线工作台.exe` and `release\installer-package.json` locally (gitignored).
 
-### Verified Baseline (2026-11-29)
+### Verified Baseline (2026-12-07)
 
-- **IL Build & CLR/JIT**: All **46** native integration methods across 13 modules pass strong-name verification and isolated CLR JIT preparation.
-- **Core & Native Suite** (`.\tests\run.ps1 -Ui`): Core **116** · PackageInspector **181** · VehicleOrderCodec **130** · Adapter **541** · Static **172** · Rollback **13** · OfflineNative **104** · UI smoke passed; `ui_code_gate.py` **0** violations.
-- **Installer & Matrix** (`.\installer\tests\run.ps1` + `StartupTests.ps1`): OptimizerTests **79** · EnvToolsTests **84** · MultiVersion **64** · Installer **30056** · Startup **6** passed.
+- **IL Build & CLR/JIT**: All **49** native integration methods across 14 modules pass strong-name verification and isolated CLR JIT preparation.
+- **Core & Native Suite** (`.\tests\run.ps1 -Ui`): Core **116** · PackageInspector **181** · VehicleOrderCodec **130** · Adapter **541** · Static **177** · Rollback **14** · OfflineNative **108** · UI smoke passed; `ui_code_gate.py` **0** violations.
+- **Installer & Matrix** (`.\installer\tests\run.ps1` + `StartupTests.ps1`): OptimizerTests **79** · EnvToolsTests **84** · MultiVersion **70** · Installer **30146** · Startup **6** passed.
 - **Native Reference Baseline**: Built and tested against `E:\ISTA` (`4.60.30.33676`). See [VERIFICATION.md](docs/VERIFICATION.md) and [MANUAL-ACCEPTANCE.md](docs/MANUAL-ACCEPTANCE.md).
 
 ---

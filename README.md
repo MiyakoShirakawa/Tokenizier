@@ -100,6 +100,7 @@ flowchart LR
 - 本地准备原始输入程序集（未随仓库分发，默认位置如下）：
   - `inputs\originals\RheingoldVehicleCommunication.dll`
   - `inputs\originals\RheingoldProgramming.dll`
+  - `inputs\originals\RheingoldFASTA.dll`
   - `inputs\RheingoldSessionController.dll`
 - 离线构建依赖包位于 `tools\`（构建时校验 SHA-256，不联网下载）。
 

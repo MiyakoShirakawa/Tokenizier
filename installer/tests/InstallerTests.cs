@@ -744,16 +744,17 @@ internal static class InstallerTests
                 if(phase==0) {
                     Check(window.ActiveTabIndex==2,"unpatched startup auto-routes to Patch onboarding tab (index 2)");
                     Label[] modReadyLabels=Controls(window).OfType<Label>().Where(l=>l.Text=="✓ 已适配").ToArray();
-                    Check(modReadyLabels.Length==13 && modReadyLabels.All(l=>l.Visible && l.Bottom<=l.Parent.ClientSize.Height),
-                        "Patch tab renders all 13 module compatibility statuses without vertical clipping");
+                    Check(modReadyLabels.Length==14 && modReadyLabels.All(l=>l.Visible && l.Bottom<=l.Parent.ClientSize.Height),
+                        "Patch tab renders all 14 module compatibility statuses without vertical clipping");
                     Check(Controls(window).OfType<Label>().Any(l=>l.Text=="安全设码 2.0") &&
                         Controls(window).OfType<Label>().Any(l=>l.Text=="模块证书校验") &&
                         Controls(window).OfType<Label>().Any(l=>l.Text=="FSC / SWT 导入") &&
                         Controls(window).OfType<Label>().Any(l=>l.Text=="KDS 离线防盗") &&
                         Controls(window).OfType<Label>().Any(l=>l.Text=="HDD 导航 FSC") &&
                         Controls(window).OfType<Label>().Any(l=>l.Text=="配置单导入") &&
-                        Controls(window).OfType<Label>().Any(l=>l.Text=="网关离线急救"),
-                        "Patch tab shows ZH labels for Modules 7 through 13");
+                        Controls(window).OfType<Label>().Any(l=>l.Text=="网关离线急救") &&
+                        Controls(window).OfType<Label>().Any(l=>l.Text=="离线会话防护"),
+                        "Patch tab shows ZH labels for Modules 7 through 14");
                     Check(Controls(window).OfType<Button>().Any(b=>b.Text=="一键部署"),
                         "Patch onboarding primary button defaults to one-click deploy");
                     VerifyMnemonicsDisabled(window,"InstallerWindow");

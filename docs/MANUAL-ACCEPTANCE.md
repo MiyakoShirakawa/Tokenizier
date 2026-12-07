@@ -6,7 +6,7 @@
   - 模块 1–6：ECU 自动/手动 SFA 令牌、SFA 整车包、编程保护令牌（SEM）、Sec4Diag 诊断认证、PSdZ AOS S29 证书；
   - 模块 7–9：安全设码 2.0（`SecureCoding` SCB JSON 与离线 `.ncd` `.zip`）、模块证书校验（`EcuValidation` / IPB 自动续期）、SWT / FSC 导入与缓存边缘钩子；
   - 模块 10–14：`KdsOffline` 部件防盗保护离线导入与释放锁清理、`HddNavFsc` 本地卡/监听目录导航 FSC 注入、`VehicleOrderOffline` 离线车辆配置单（FA/VO）XML 注入、`ZgwOfflineRescue` 空白/占位 VIN 网关离线急救档案识别与 SVT / I-Level / 模块清单注入、`FastaOfflineGuard` 离线 `Fasta2ServiceNop` 占位未实现异常防护。
-- **5 标签页离线工作台与跨版本验证**：通过 V1–V14 及扩展变异矩阵、核心与包检验全套单测（`PackageInspector` 分种别车架号校验与运行期对齐，NCD/FSC 压缩包 32 MB 与 KDS 16 MB 解压上限一致，支持 15 位 IBAC 激活码 13 个密钥版本离线预校验、配置单 XML 与急救档案预校验）、`VehicleOrderCodec`（E-Sys / ISTA / 紧凑 FA 双向互转与改配差异统计）、`VciConfigManager`（ENET / ICOM / DCAN / J2534 切换与可逆备份还原）、`SdpDataManager`（外部 `psdzdata` 安全挂载还原与 TAL / SVT / 设码缺包预检）、`IstaOptimizer`（6 组 52 项实效键可逆备份还原：首次一键部署默认应用 4 组 41 项常规优化，台架可选开启单模块编程与设码切换及桌面低电压限制解除，`enforcePrivateTree=true` 私有目录权限验证及损坏备份复位恢复）、无边框工作台 UI 与零注释/文案门禁；并在本机 `E:\ISTA`（4.60.30.33676）通过 46/46 隔离 CLR/JIT 全方法校验、优化项还原往返及 `ISTAGUI.exe` 离线启动零崩溃实测。
+- **5 标签页离线工作台与跨版本验证**：通过 V1–V20 跨版本变异矩阵、核心与包检验全套单测（`PackageInspector` 分种别车架号校验与运行期对齐，NCD/FSC 压缩包 32 MB 与 KDS 16 MB 解压上限一致，支持 15 位 IBAC 激活码 13 个密钥版本离线预校验、配置单 XML 与急救档案预校验）、`VehicleOrderCodec`（E-Sys / ISTA / 紧凑 FA 双向互转与改配差异统计）、`VciConfigManager`（ENET / ICOM / DCAN / J2534 切换与可逆备份还原）、`SdpDataManager`（外部 `psdzdata` 安全挂载还原与 TAL / SVT / 设码缺包预检）、`IstaOptimizer`（6 组 52 项实效键可逆备份还原：首次一键部署默认应用 4 组 41 项常规优化，台架可选开启单模块编程与设码切换及桌面低电压限制解除，`enforcePrivateTree=true` 私有目录权限验证及损坏备份复位恢复）、无边框工作台 UI 与零注释/文案门禁；并在本机 `E:\ISTA`（4.60.30.33676）通过 49/49 隔离 CLR/JIT 全方法校验、优化项还原往返及 `ISTAGUI.exe` 离线启动零崩溃实测。
 
 ## 实车验收与日常工作流步骤
 
